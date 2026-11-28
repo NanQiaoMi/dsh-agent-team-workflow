@@ -36,6 +36,56 @@ import {
   syncTaskReopen,
 } from './shared.js'
 
+async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, now, toolName, allowDeviation = false }) {
+  const hostVerifyEnabled = snapshot?.settings?.hostVerifyOnReport ?? settings.hostVerifyOnReport
+  const verifyCommands = Array.isArray(snapshot?.settings?.gitVerifyCommands)
+    ? snapshot.settings.gitVerifyCommands.filter((c) => typeof c === 'string' && c.trim().length > 0)
+    : []
+  if (hostVerifyEnabled === false || verifyCommands.length === 0) return null
+  const verifyCwd = item.git?.worktreePath || cwd
+  const sha = await readHeadSha(verifyCwd)
+  const verified = await G.gitVerify({ cwd: verifyCwd, commands: verifyCommands, timeoutMs: 60_000 })
+  const hostVerified = {
+    ok: verified.ok === true,
+    sha,
+    cwd: verifyCwd,
+    capturedAt: now,
+    commands: (verified.results ?? []).map((r) => ({
+      command: r.command,
+      exitCode: r.exitCode,
+      outputTail: clip(String(r.outputTail ?? ''), 300),
+    })),
+  }
+  if (!hostVerified.ok && settings.preReportCheck !== false && !allowDeviation) {
+    const failing = hostVerified.commands.filter((c) => c.exitCode !== 0)
+    const summary = failing.length > 0
+      ? failing.map((c) => `"${c.command}" (exit ${c.exitCode})`).join(', ')
+      : (verified.error ?? 'verification command failed')
+    throw new Error(
+      formatToolValidationError({
+        tool: toolName,
+        reason: `host verification failed: ${summary}`,
+        missing: ['passing verification commands'],
+        example: `Fix the failing command(s) in your workspace and re-run ${toolName}.`,
+      }),
+    )
+  }
+  return hostVerified
+}
+
+async function mergeAndProvisionAfterApproval({ cwd, state, itemId, agent, store }) {
+  await autoMergeApprovedWorktree({ cwd, state, itemId, agent, store }).catch(() => {})
+  let nextState = (await store.readState(agent)) ?? state
+  if (
+    nextState?.settings?.worktreeIsolation === 'serial' ||
+    (nextState?.settings?.worktreeIsolation === 'parallel' && nextState?.settings?.lazyWorktreeProvision !== false)
+  ) {
+    await autoProvisionWorktrees({ cwd, state: nextState, agent, store }).catch(() => {})
+    nextState = (await store.readState(agent)) ?? nextState
+  }
+  return nextState
+}
+
 export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOrchestrator }) {
   return [
     {
@@ -132,40 +182,15 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
               }
             }
           }
-          const hostVerifyEnabled = snapshot?.settings?.hostVerifyOnReport ?? settings.hostVerifyOnReport
-          const verifyCommands = Array.isArray(snapshot?.settings?.gitVerifyCommands)
-            ? snapshot.settings.gitVerifyCommands.filter((c) => typeof c === 'string' && c.trim().length > 0)
-            : []
-          if (hostVerifyEnabled !== false && verifyCommands.length > 0) {
-            const verifyCwd = targetItem.git?.worktreePath || cwd
-            const sha = await readHeadSha(verifyCwd)
-            const verified = await G.gitVerify({ cwd: verifyCwd, commands: verifyCommands, timeoutMs: 60_000 })
-            hostVerified = {
-              ok: verified.ok === true,
-              sha,
-              cwd: verifyCwd,
-              capturedAt: now,
-              commands: (verified.results ?? []).map((r) => ({
-                command: r.command,
-                exitCode: r.exitCode,
-                outputTail: clip(String(r.outputTail ?? ''), 300),
-              })),
-            }
-            if (!hostVerified.ok && settings.preReportCheck !== false && !args.deviation) {
-              const failing = hostVerified.commands.filter((c) => c.exitCode !== 0)
-              const summary = failing.length > 0
-                ? failing.map((c) => `"${c.command}" (exit ${c.exitCode})`).join(', ')
-                : (verified.error ?? 'verification command failed')
-              throw new Error(
-                formatToolValidationError({
-                  tool: 'team_flow_report',
-                  reason: `host verification failed: ${summary}`,
-                  missing: ['passing verification commands'],
-                  example: 'Fix the failing command(s) in your workspace and re-run team_flow_report, or explain in "deviation".',
-                }),
-              )
-            }
-          }
+          hostVerified = await runHostVerifyIfEnabled({
+            cwd,
+            snapshot,
+            item: targetItem,
+            settings,
+            now,
+            toolName: 'team_flow_report',
+            allowDeviation: Boolean(args.deviation),
+          })
         }
         const handoffPacket = args.handoff_packet && typeof args.handoff_packet === 'object'
           ? {
@@ -295,6 +320,8 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
             notified.push('lead')
             orchestrator?.markNotified?.(teamKey, 'arbitrate-escalation', 'lead', item.id, state.rev)
           } else syncWarnings.push(failure)
+        } else if (item.status === W.ITEM_STATUS.APPROVED) {
+          state = await mergeAndProvisionAfterApproval({ cwd, state, itemId: item.id, agent, store })
         } else {
           const reviewTargets = Array.isArray(outcome.nextReviewers) && outcome.nextReviewers.length > 0
             ? outcome.nextReviewers
@@ -531,16 +558,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           const failure = settings.autoNotify ? await sendPeer(ctx, agent, item.owner, approvedMessage(state, item, outcome.review), exec.signal) : null
           if (failure === null && settings.autoNotify) notified.push(item.owner)
           else if (failure !== null) syncWarnings.push(failure)
-          const cwd = store.workingDir(agent)
-          await autoMergeApprovedWorktree({ cwd, state, itemId: item.id, agent, store }).catch(() => {})
-          state = (await store.readState(agent)) ?? state
-          if (
-            state?.settings?.worktreeIsolation === 'serial' ||
-            (state?.settings?.worktreeIsolation === 'parallel' && state?.settings?.lazyWorktreeProvision !== false)
-          ) {
-            await autoProvisionWorktrees({ cwd, state, agent, store }).catch(() => {})
-            state = (await store.readState(agent)) ?? state
-          }
+          state = await mergeAndProvisionAfterApproval({ cwd: store.workingDir(agent), state, itemId: item.id, agent, store })
         }
         if (outcome.nextReviewOpened === true && outcome.nextReviewer !== null && outcome.nextReviewer !== undefined) {
           if (!isLiveMember(ctx, agent, outcome.nextReviewer)) {
@@ -643,6 +661,29 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
             )
           }
         }
+        const cwd = store.workingDir(agent)
+        const snapshot = await store.readState(agent)
+        const targetItem = snapshot?.items?.find((it) => it.id === String(args.item_id ?? ''))
+        let autoCommit = null
+        let hostVerified = null
+        if (targetItem && targetItem.owner === membership.name && targetItem.status !== W.ITEM_STATUS.APPROVED) {
+          autoCommit = await autoCommitWorktreeIfSafe({ cwd, state: snapshot, item: targetItem })
+          if (autoCommit.ok === false) {
+            if (autoCommit.outOfScope) {
+              throw new Error(`team_flow_review_respond rejected: worktree has uncommitted changes outside declared writeScopes (${autoCommit.outside.join(', ')}).`)
+            }
+            throw new Error(`team_flow_review_respond rejected: failed to auto-commit worktree changes: ${autoCommit.error}`)
+          }
+          hostVerified = await runHostVerifyIfEnabled({
+            cwd,
+            snapshot,
+            item: targetItem,
+            settings,
+            now,
+            toolName: 'team_flow_review_respond',
+            allowDeviation: false,
+          })
+        }
         let outcome = null
         let state = await store.mutateState(agent, async (current) => {
           if (current === null) throw new Error('no workflow run exists yet')
@@ -650,6 +691,27 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           const item = W.findItem(current, String(args.item_id ?? ''))
           if (item.owner !== membership.name) throw new Error(`item "${item.id}" belongs to "${item.owner}"; only the author may answer its review`)
           outcome = W.applyReviewRespond(current, { itemId: item.id, author: membership.name, responses, now, settings: current.settings })
+          if (autoCommit?.committed === true) {
+            outcome.item.git = {
+              ...(outcome.item.git ?? {}),
+              lastAutoCommitSha: autoCommit.sha ?? null,
+              autoCommitCount: (outcome.item.git?.autoCommitCount ?? 0) + 1,
+            }
+            if (outcome.item.report && Array.isArray(autoCommit.files)) {
+              const mergedFiles = Array.isArray(outcome.item.report.files) ? [...outcome.item.report.files] : []
+              for (const committedFile of autoCommit.files) {
+                const normalized = W.normalizePath(committedFile)
+                if (normalized.length > 0 && !mergedFiles.includes(normalized)) mergedFiles.push(normalized)
+              }
+              outcome.item.report.files = mergedFiles
+              outcome.item.resolvedReview = classifyDiffRisk({ files: mergedFiles, item: outcome.item, settings: current.settings })
+            }
+            W.appendEvent(current, { at: now, type: 'git/auto-commit', actor: 'worktree-manager', detail: `${item.id} (${autoCommit.files.length} file(s), ${autoCommit.sha?.slice(0, 7) ?? ''})` })
+          }
+          if (hostVerified !== null) {
+            if (outcome.item.report) outcome.item.report.hostVerified = hostVerified
+            W.appendEvent(current, { at: now, type: 'git/host-verified', actor: 'host', detail: `${item.id} ${hostVerified.ok ? 'passed' : 'failed'} (${hostVerified.commands.length} command(s), ${hostVerified.sha?.slice(0, 7) ?? 'workspace'})` })
+          }
           return current
         })
         const item = outcome.item
@@ -673,7 +735,6 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           const targets = Array.isArray(outcome.nextReviewers) && outcome.nextReviewers.length > 0
             ? outcome.nextReviewers
             : (outcome.nextReviewer !== null && outcome.nextReviewer !== undefined ? [outcome.nextReviewer] : [])
-          const cwd = store.workingDir(agent)
           for (const targetReviewer of targets) {
             if (!isLiveMember(ctx, agent, targetReviewer)) {
               if (!settings.lazyStaffing) syncWarnings.push(`reviewer "${targetReviewer}" is not in the roster`)
