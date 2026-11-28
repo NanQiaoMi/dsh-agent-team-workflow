@@ -39,3 +39,9 @@ This file records key architectural choices and trade-offs across the repository
 
 - **Decision**: Defer splitting `packages/agent-team-workflow/client.js` (5,595 lines) and `packages/dsh-git-graph/client.js` (2,000 lines) during the v2.4 backend modularization.
 - **Rationale**: Both files execute inside the Host webview sandbox with a strict zero-external-require contract verified by `test/client.contract.test.mjs`. Splitting them cleanly would require introducing either a client bundler or a multi-file loader contract in DSH, which conflicts with ADR-001 unless specifically scoped as a separate UI milestone.
+
+## ADR-006: Automated Architecture Guardrails in CI
+
+- **Decision**: Add `packages/agent-team-workflow/bench/check-architecture.mjs --check` to CI to verify zero external `dependencies` across all packages, an acyclic ESM import graph across `packages/agent-team-workflow/lib/**/*.js`, and strict line-count budgets for barrel facades (`<= 120` lines) and domain modules.
+- **Rationale**: After breaking `lib/tools.js`, `lib/workflow.js`, and `lib/dashboard.js` into layered submodules (ADR-002), automated checks prevent accidental circular imports, barrel bloat, or third-party runtime dependency creep in future PRs.
+- **Trade-off**: Existing large legacy modules (`lib/git.js`, `lib/orchestrator.js`, `lib/tools/plan-and-gate.js`, etc.) carry explicit tight headroom overrides until they are decomposed further.

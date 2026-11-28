@@ -40,6 +40,10 @@ jobs:
         working-directory: packages/agent-team-workflow
         run: node bench/measure-payloads.mjs --check
 
+      - name: architecture guardrails
+        working-directory: packages/agent-team-workflow
+        run: node bench/check-architecture.mjs --check
+
       - name: agent-team-workflow full test suite
         working-directory: packages/agent-team-workflow
         run: node --test test/*.test.mjs

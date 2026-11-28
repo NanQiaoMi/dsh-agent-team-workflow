@@ -18,7 +18,8 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   ├── client.js               # Live dashboard webview bundle (must obey zero-require sandbox)
     │   ├── cordis.patch.yml        # Default deployment patch overrides
     │   ├── bench/
-    │   │   └── measure-payloads.mjs # Prompt/tool payload size budget gate (--check)
+    │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check)
+    │   │   └── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
     │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, scan-devkit.mjs)
     │   ├── lib/
     │   │   ├── config.js           # Settings resolution, presets, reversible feature switches
@@ -75,12 +76,13 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
 
 ## 3. Local Verification Commands (Run All Before Pushing)
 
-All 4 gates run in `.github/workflows/ci.yml` on Node 22 & Node 24 and must pass locally before pushing:
+All 5 gates run in `.github/workflows/ci.yml` on Node 22 & Node 24 and must pass locally before pushing:
 
 ```bash
 cd packages/tool-guard-kit && node --test test/*.test.mjs
 cd packages/dsh-git-graph && node --test test/*.test.mjs
 cd packages/agent-team-workflow && node bench/measure-payloads.mjs --check
+cd packages/agent-team-workflow && node bench/check-architecture.mjs --check
 cd packages/agent-team-workflow && node --test test/*.test.mjs
 ```
 
