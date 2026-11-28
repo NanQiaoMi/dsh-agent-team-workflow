@@ -24,7 +24,7 @@ import {
   stallNudgeMessage,
 } from './protocol.js'
 import { computeUsage } from './telemetry.js'
-import { autoCleanupRunWorktrees, ensureItemWorktree, getWorktreeDiffSummary, runIntegrationVerify, toIntegrationGateRecord } from './worktree-manager.js'
+import { autoCleanupRunWorktrees, autoMergeApprovedWorktree, ensureItemWorktree, getWorktreeDiffSummary, readRunHeadSha, runIntegrationVerify, toIntegrationGateRecord } from './worktree-manager.js'
 
 /**
  * Build an orchestrator instance bound to the plugin context and store.
@@ -696,7 +696,28 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
 
     // 5. Check team convergence
     const allApproved = state.items.length > 0 && state.items.every((it) => it.status === ITEM_STATUS.APPROVED)
-    const allApprovedAndMerged = allApproved && state.items.every((it) => !it.git?.worktreeMergeError)
+    const requiresWorktreeMerge = Boolean(
+      state.settings?.gitEnabled &&
+      (state.settings?.worktreeIsolation ?? 'off') !== 'off' &&
+      state.settings?.autoMergeWorktree !== false,
+    )
+    if (allApproved && requiresWorktreeMerge) {
+      const unmergedReady = state.items.filter(
+        (it) => it.git?.worktreeBranch && !it.git?.worktreeMergedAt && !it.git?.worktreeMergeError,
+      )
+      if (unmergedReady.length > 0) {
+        const cwd = store.workingDir(root)
+        for (const it of unmergedReady) {
+          await autoMergeApprovedWorktree({ cwd, state, itemId: it.id, agent: root, store }).catch(() => {})
+          state = (await store.readState(root)) ?? state
+          stateRev = state?.rev ?? stateRev
+        }
+      }
+    }
+    const allApprovedAndMerged = allApproved && state.items.every((it) =>
+      !it.git?.worktreeMergeError &&
+      (!requiresWorktreeMerge || !it.git?.worktreeBranch || Boolean(it.git?.worktreeMergedAt)),
+    )
     const converged = allApproved || state.phase === RUN_PHASE.CONVERGED
 
     if (converged && state.phase !== RUN_PHASE.FINALIZED) {
@@ -731,16 +752,29 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
           if (gate.teamFailures.length > 0) gate.pass = false
         }
         if (gate.pass) {
+          const itemsSignature = state.items
+            .map((it) => `${it.id}:${it.status}:${it.approvedAt ?? ''}:${it.git?.worktreeMergeSha ?? ''}`)
+            .join('|')
+          const currentRunSha = await readRunHeadSha(store.workingDir(root), state.git?.branch ?? null)
+          const prevIntegration = state.integrationGate
+          if (
+            prevIntegration?.pass === false &&
+            prevIntegration.itemsSignature === itemsSignature &&
+            (prevIntegration.runSha == null || prevIntegration.runSha === currentRunSha)
+          ) {
+            return { actionsTaken, converged: true, finalized: false, integrationFailed: true, skippedDuplicate: true }
+          }
+
           let integrationGate = null
           const integration = await runIntegrationVerify({ cwd: store.workingDir(root), state })
           if (integration.skipped !== true) {
-            integrationGate = toIntegrationGateRecord(integration)
+            integrationGate = toIntegrationGateRecord({ ...integration, itemsSignature })
             gate.integration = integrationGate
             if (!integration.ok) {
               const failureDetail = integration.summary || integration.error || 'integration verification failed'
               gate.pass = false
               gate.teamFailures.push(`integration gate failed: ${failureDetail}`)
-              await store.mutateState(root, (current) => {
+              const updated = await store.mutateState(root, (current) => {
                 current.integrationGate = integrationGate
                 current.gate = gate
                 current.updatedAt = now
@@ -752,6 +786,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
                 })
                 return current
               })
+              stateRev = updated?.rev ?? stateRev
               const leadMember = members.find((m) => m.role === 'lead') ?? { name: 'lead' }
               if (options.force || (!isThrottled(teamId, 'integration-gate-failed', leadMember.name, '') && !alreadySentForRev(teamId, 'integration-gate-failed', leadMember.name, '', stateRev))) {
                 const msg = `[INTEGRATION_GATE_FAILED] All ${state.items.length} work items in run "${state.runId}" were approved, but post-merge integration verification failed on branch "${integration.branch ?? 'workspace'}".\nFailure: ${failureDetail}\nAuto-finalize was blocked. Inspect the failure and repair via team_flow_repair or create a fix item.`

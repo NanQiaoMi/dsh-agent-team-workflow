@@ -548,6 +548,17 @@ function execGitResult(cwd, args, timeout = 15_000) {
 }
 
 /**
+ * Read the HEAD SHA for a run branch (or workspace HEAD if runBranch is null).
+ * @param cwd - git working directory.
+ * @param runBranch - optional branch name.
+ * @returns Promise<string | null>
+ */
+export async function readRunHeadSha(cwd, runBranch = null) {
+  if (typeof cwd !== 'string' || cwd.length === 0) return null
+  return execGit(cwd, ['rev-parse', runBranch || 'HEAD'])
+}
+
+/**
  * Normalize a `runIntegrationVerify` result into the persisted `state.integrationGate`
  * and `gate.integration` structure.
  */
@@ -555,10 +566,12 @@ export function toIntegrationGateRecord(integration) {
   return {
     pass: integration.ok === true,
     branch: integration.branch ?? null,
+    runSha: integration.runSha ?? null,
     ranAt: integration.ranAt ?? new Date().toISOString(),
     durationMs: Number.isFinite(integration.durationMs) ? integration.durationMs : 0,
     results: Array.isArray(integration.results) ? integration.results : [],
     summary: integration.summary ?? null,
+    ...(integration.itemsSignature ? { itemsSignature: integration.itemsSignature } : {}),
   }
 }
 
@@ -566,7 +579,7 @@ export function toIntegrationGateRecord(integration) {
  * Run post-merge integration verification commands against the run branch (using
  * an isolated detached temporary worktree when the main checkout is on another branch).
  * @param options - `{ cwd, state, timeoutMs? }`
- * @returns `{ ok, skipped, branch, ranAt?, durationMs?, results, error?, summary? }`
+ * @returns `{ ok, skipped, branch, runSha?, ranAt?, durationMs?, results, error?, summary? }`
  */
 export async function runIntegrationVerify({ cwd, state, timeoutMs = 120_000 } = {}) {
   const commands = Array.isArray(state?.settings?.integrationVerifyCommands)
@@ -582,6 +595,7 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = 120_000 } =
       ok: false,
       skipped: false,
       branch: runBranch,
+      runSha: null,
       ranAt: new Date().toISOString(),
       durationMs: 0,
       results: [],
@@ -590,6 +604,7 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = 120_000 } =
     }
   }
 
+  const runSha = await readRunHeadSha(cwd, runBranch)
   const startedAt = Date.now()
   let verifyCwd = cwd
   let tempWorktreeRel = null
@@ -607,6 +622,7 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = 120_000 } =
           ok: false,
           skipped: false,
           branch: runBranch,
+          runSha,
           ranAt: new Date().toISOString(),
           durationMs: Date.now() - startedAt,
           results: [],
@@ -624,7 +640,7 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = 120_000 } =
     const ranAt = new Date().toISOString()
     const results = Array.isArray(verified.results) ? verified.results : []
     if (verified.ok === true) {
-      return { ok: true, skipped: false, branch: runBranch, ranAt, durationMs, results }
+      return { ok: true, skipped: false, branch: runBranch, runSha, ranAt, durationMs, results }
     }
     const failing = results.filter((r) => r.exitCode !== 0)
     const summary = failing.length > 0
@@ -639,6 +655,7 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = 120_000 } =
       ok: false,
       skipped: false,
       branch: runBranch,
+      runSha,
       ranAt,
       durationMs,
       results,

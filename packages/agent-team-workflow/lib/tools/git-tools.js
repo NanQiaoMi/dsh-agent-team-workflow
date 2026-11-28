@@ -8,6 +8,10 @@ import * as G from '../git.js'
 import { classifyDiffRisk, formatPrReviewMarkdown, renderReviewRubric } from '../review-policy.js'
 import * as W from '../workflow.js'
 import {
+  autoMergeApprovedWorktree,
+  autoProvisionWorktrees,
+} from '../worktree-manager.js'
+import {
   assertRoleAllowed,
   jsonOutput,
   requireLead,
@@ -204,6 +208,43 @@ export function buildDomainTools({ ctx, settings, store }) {
             }
             throw new Error(`worktree sync failed: ${syncResult.error}`)
           }
+          let nextState = await store.mutateState(agent, (current) => {
+            W.ensureCollaboration(current)
+            const item = W.findItem(current, target.id)
+            if (item.git) {
+              item.git = {
+                ...item.git,
+                worktreeMergeError: null,
+                worktreeMergeErrorAt: null,
+                worktreeConflictedFiles: null,
+              }
+            }
+            W.appendEvent(current, { at: new Date().toISOString(), type: 'git/worktree-synced', actor: membership.name, detail: `${item.id} ← ${fromBranch}` })
+            return current
+          })
+          const refreshedTarget = W.findItem(nextState, target.id)
+          let mergeRetried = false
+          let mergeOk = false
+          if (
+            refreshedTarget.status === W.ITEM_STATUS.APPROVED &&
+            !refreshedTarget.git?.worktreeMergedAt &&
+            nextState.settings?.autoMergeWorktree !== false
+          ) {
+            mergeRetried = true
+            const mergeRes = await autoMergeApprovedWorktree({ cwd, state: nextState, itemId: refreshedTarget.id, agent, store })
+            mergeOk = mergeRes.ok === true
+            if (mergeOk) {
+              nextState = (await store.readState(agent)) ?? nextState
+              if (
+                nextState?.settings?.worktreeIsolation === 'serial' ||
+                (nextState?.settings?.worktreeIsolation === 'parallel' && nextState?.settings?.lazyWorktreeProvision !== false)
+              ) {
+                await autoProvisionWorktrees({ cwd, state: nextState, agent, store }).catch(() => {})
+              }
+            } else if (mergeRes.error) {
+              warnings.push(`post-sync merge retry did not complete: ${mergeRes.error}`)
+            }
+          }
           return {
             action,
             item_id: target.id,
@@ -211,6 +252,7 @@ export function buildDomainTools({ ctx, settings, store }) {
             up_to_date: syncResult.upToDate,
             conflict: false,
             conflicted_files: [],
+            ...(mergeRetried ? { merge_retried: true, merge_ok: mergeOk } : {}),
             detail: syncResult,
             warnings,
           }

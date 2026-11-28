@@ -275,12 +275,13 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
         const cwd = store.workingDir(agent)
         await autoProvisionWorktrees({ cwd, state, agent, store }).catch(() => {})
         state = (await store.readState(agent)) ?? state
+        const currentItems = Array.isArray(state?.items) ? state.items : items
 
-        const openItems = items.filter((item) => item.assignment === 'open')
-        const assignedItems = items.filter((item) => item.assignment !== 'open')
+        const openItems = currentItems.filter((item) => item.assignment === 'open')
+        const assignedItems = currentItems.filter((item) => item.assignment !== 'open')
         const workerNames = new Set(assignedItems.map((item) => item.owner))
         const workerSpawn = assignedItems.map((item) => {
-          const reviewing = items.filter((other) => other.reviewers.includes(item.owner)).map((other) => other.id)
+          const reviewing = currentItems.filter((other) => other.reviewers.includes(item.owner)).map((other) => other.id)
           const brief = renderWorkerBrief(state, item, reviewing, settings.workerContext)
           const role = roleAssignments[item.owner] ?? (settings.roles[item.role] === undefined ? '' : item.role)
           return {
@@ -305,11 +306,11 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
             prompt: brief.prompt + roleGuidance(settings, role),
           }
         })
-        const allReviewers = W.collectReviewers(items)
+        const allReviewers = W.collectReviewers(currentItems)
         const reviewerSpawn = allReviewers
           .filter((reviewer) => reviewer !== 'lead' && !workerNames.has(reviewer) && !poolNames.includes(reviewer))
           .map((reviewer) => {
-            const reviewed = items.filter((item) => item.reviewers.includes(reviewer))
+            const reviewed = currentItems.filter((item) => item.reviewers.includes(reviewer))
             const brief = renderReviewerBrief(state, reviewer, reviewed)
             const role = roleAssignments[reviewer] ?? (settings.roles.reviewer === undefined ? '' : 'reviewer')
             return {
@@ -402,7 +403,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           run_id: state.runId,
           phase: state.phase,
           waves: validation.waves,
-          items: items.map((item) => ({ id: item.id, subject: item.subject, owner: item.owner, task_id: item.taskId, reviewers: item.reviewers, write_scopes: item.writeScopes })),
+          items: currentItems.map((item) => ({ id: item.id, subject: item.subject, owner: item.owner, task_id: item.taskId, reviewers: item.reviewers, write_scopes: item.writeScopes })),
           spawn: workerSpawn,
           queue_spawn: queueSpawn,
           staffed,
@@ -643,8 +644,20 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
             gate.pass = false
             gate.teamFailures.push(`run used ${tokenTotal(usage.totals)} tokens (budget ${budget.perRun})`)
           }
-          if (args.finalize === true && gate.pass) {
-            const integration = await runIntegrationVerify({ cwd: store.workingDir(agent), state: current })
+          current.gate = gate
+          current.updatedAt = now
+          if (args.finalize === true && !gate.pass) {
+            W.appendEvent(current, { at: now, type: 'gate/failed', actor: membership.name, detail: `${gate.itemGates.filter((entry) => !entry.pass).length} item gate(s) failed` })
+          }
+          return current
+        })
+
+        if (args.finalize === true && gate.pass) {
+          // Run post-merge integration verification outside the state lock so
+          // teammates and status checks are never blocked for up to 120s.
+          const integration = await runIntegrationVerify({ cwd: store.workingDir(agent), state })
+          state = await store.mutateState(agent, async (current) => {
+            if (current === null) throw new Error('no workflow run exists yet')
             if (integration.skipped !== true) {
               const integrationGate = toIntegrationGateRecord(integration)
               current.integrationGate = integrationGate
@@ -663,29 +676,27 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
                 })
               }
             }
-          }
-          if (args.finalize === true && gate.pass) {
-            for (const override of overrides) {
-              const item = W.findItem(current, override.itemId)
-              item.overrideReason = override.reason
-            }
-          }
-          current.gate = gate
-          current.updatedAt = now
-          if (args.finalize === true) {
-            if (!gate.pass) {
+            if (gate.pass) {
+              for (const override of overrides) {
+                const item = W.findItem(current, override.itemId)
+                item.overrideReason = override.reason
+              }
+              current.gate = gate
+              current.updatedAt = now
+              current.phase = W.RUN_PHASE.FINALIZED
+              current.finalizedAt = now
+              const markdown = renderReportMarkdown(current, gate)
+              reportPath = await store.writeArtifact(agent, `teams/${store.teamIdOf(agent)}/report.md`, markdown)
+              current.artifacts = { ...(current.artifacts ?? {}), reportPath }
+              W.appendEvent(current, { at: now, type: 'run/finalized', actor: membership.name, detail: reportPath === null ? 'finalized' : `report at ${reportPath}` })
+            } else {
+              current.gate = gate
+              current.updatedAt = now
               W.appendEvent(current, { at: now, type: 'gate/failed', actor: membership.name, detail: `${gate.itemGates.filter((entry) => !entry.pass).length} item gate(s) failed` })
-              return current
             }
-            current.phase = W.RUN_PHASE.FINALIZED
-            current.finalizedAt = now
-            const markdown = renderReportMarkdown(current, gate)
-            reportPath = await store.writeArtifact(agent, `teams/${store.teamIdOf(agent)}/report.md`, markdown)
-            current.artifacts = { ...(current.artifacts ?? {}), reportPath }
-            W.appendEvent(current, { at: now, type: 'run/finalized', actor: membership.name, detail: reportPath === null ? 'finalized' : `report at ${reportPath}` })
-          }
-          return current
-        })
+            return current
+          })
+        }
 
         if (args.finalize === true && !gate.pass) {
           const failures = gate.itemGates
@@ -786,6 +797,15 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
             item.overrideReason = null
             item.archived = false
             item.updatedAt = now
+            if (item.git) {
+              item.git = {
+                ...item.git,
+                worktreeMergedAt: null,
+                worktreeMergeSha: null,
+                worktreeMergeError: null,
+                worktreeMergeErrorAt: null,
+              }
+            }
             for (const review of item.reviews) if (review.status === 'pending') review.status = 'superseded'
             entry.detail = 'report cleared; earlier verdicts invalidated by a new report version'
           } else if (action === 'reassign') {
