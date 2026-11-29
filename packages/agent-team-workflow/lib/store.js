@@ -113,6 +113,11 @@ export function createStore({ ctx, settings }) {
     return join(artifactRoot(agent), 'teams', teamIdOf(agent))
   }
 
+  /** @returns the absolute path of one Team's verification cache. */
+  function verifyCachePath(agent) {
+    return join(teamDir(agent), 'verify-cache.json')
+  }
+
   /**
    * Read the current run state.
    * @param agent - exact live Agent.
@@ -315,6 +320,7 @@ export function createStore({ ctx, settings }) {
     artifactRoot,
     statePath,
     teamDir,
+    verifyCachePath,
     teamIdOf,
     workingDir,
     cachedState,

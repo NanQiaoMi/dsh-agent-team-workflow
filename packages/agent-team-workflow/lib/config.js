@@ -151,6 +151,20 @@ export const DEFAULT_SETTINGS = Object.freeze({
   gitRequireVerify: false,
   /** Execute configured gitVerifyCommands on the host during team_flow_report to attach a tamper-proof snapshot. */
   hostVerifyOnReport: true,
+  /** Reuse verification results for the same (tree SHA, command, cwd). */
+  verifyCache: true,
+  /** How long a successful verification result stays reusable. */
+  verifyCacheTtlSeconds: 1800,
+  /** How long a failed verification result stays reusable. */
+  verifyFailureTtlSeconds: 60,
+  /** Maximum number of cached verification results per run. */
+  verifyCacheMaxEntries: 200,
+  /** Timeout for one host verification command during report/review. */
+  hostVerifyTimeoutSeconds: 600,
+  /** Timeout for one post-merge integration verification command. */
+  integrationVerifyTimeoutSeconds: 900,
+  /** How many verification commands may run at once (1 keeps the old behavior). */
+  verifyCommandConcurrency: 1,
   /** DSH provider name used when spawning a fresh teammate. */
   freshProvider: 'spawn',
   /** DSH provider name used when spawning a teammate that inherits the Lead. */
@@ -324,9 +338,26 @@ function normalizeToolPolicyList(value) {
   return [...new Set(entries)].slice(0, 64)
 }
 
+/** Normalize one command setting; strings keep their legacy shape. */
+function readCommandEntry(entry) {
+  if (typeof entry === 'string') {
+    const command = entry.trim()
+    return command.length > 0 ? command : null
+  }
+  if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return null
+  const command = typeof entry.command === 'string' ? entry.command.trim() : ''
+  if (command.length === 0) return null
+  const normalized = { command }
+  if (Number.isFinite(entry.timeoutSeconds) && entry.timeoutSeconds > 0) {
+    normalized.timeoutSeconds = Math.min(3600, Math.max(1, Math.trunc(entry.timeoutSeconds)))
+  }
+  if (entry.allowedFailure === true) normalized.allowedFailure = true
+  return normalized
+}
+
 function readCommands(value) {
   if (!Array.isArray(value)) return []
-  return value.map((entry) => (typeof entry === 'string' ? entry.trim() : '')).filter((entry) => entry.length > 0).slice(0, 16)
+  return value.map(readCommandEntry).filter((entry) => entry !== null).slice(0, 16)
 }
 
 /** @returns one of 'off' | 'serial' | 'parallel' (booleans kept for compat). */
@@ -384,6 +415,13 @@ export function resolveSettings(raw = {}) {
     integrationVerifyCommands: readCommands(config.integrationVerifyCommands),
     gitRequireVerify: readBool(config.gitRequireVerify, DEFAULT_SETTINGS.gitRequireVerify),
     hostVerifyOnReport: readBool(config.hostVerifyOnReport, DEFAULT_SETTINGS.hostVerifyOnReport),
+    verifyCache: readBool(config.verifyCache, DEFAULT_SETTINGS.verifyCache),
+    verifyCacheTtlSeconds: clampInt(config.verifyCacheTtlSeconds, DEFAULT_SETTINGS.verifyCacheTtlSeconds, 0, 86_400),
+    verifyFailureTtlSeconds: clampInt(config.verifyFailureTtlSeconds, DEFAULT_SETTINGS.verifyFailureTtlSeconds, 0, 86_400),
+    verifyCacheMaxEntries: clampInt(config.verifyCacheMaxEntries, DEFAULT_SETTINGS.verifyCacheMaxEntries, 1, 2_000),
+    hostVerifyTimeoutSeconds: clampInt(config.hostVerifyTimeoutSeconds, DEFAULT_SETTINGS.hostVerifyTimeoutSeconds, 1, 3_600),
+    integrationVerifyTimeoutSeconds: clampInt(config.integrationVerifyTimeoutSeconds, DEFAULT_SETTINGS.integrationVerifyTimeoutSeconds, 1, 7_200),
+    verifyCommandConcurrency: clampInt(config.verifyCommandConcurrency, DEFAULT_SETTINGS.verifyCommandConcurrency, 1, 8),
     freshProvider: readString(config.freshProvider, DEFAULT_SETTINGS.freshProvider, 200),
     forkProvider: readString(config.forkProvider, DEFAULT_SETTINGS.forkProvider, 200),
     roles: readRoles(config.roles),
@@ -457,10 +495,17 @@ export function runSettings(settings) {
     gitBaseBranch: settings.gitBaseBranch,
     gitRemote: settings.gitRemote,
     gitBranchPrefix: settings.gitBranchPrefix,
-    gitVerifyCommands: [...settings.gitVerifyCommands],
-    integrationVerifyCommands: [...settings.integrationVerifyCommands],
+    gitVerifyCommands: settings.gitVerifyCommands.map((entry) => (typeof entry === 'string' ? entry : { ...entry })),
+    integrationVerifyCommands: settings.integrationVerifyCommands.map((entry) => (typeof entry === 'string' ? entry : { ...entry })),
     gitRequireVerify: settings.gitRequireVerify,
     hostVerifyOnReport: settings.hostVerifyOnReport,
+    verifyCache: settings.verifyCache,
+    verifyCacheTtlSeconds: settings.verifyCacheTtlSeconds,
+    verifyFailureTtlSeconds: settings.verifyFailureTtlSeconds,
+    verifyCacheMaxEntries: settings.verifyCacheMaxEntries,
+    hostVerifyTimeoutSeconds: settings.hostVerifyTimeoutSeconds,
+    integrationVerifyTimeoutSeconds: settings.integrationVerifyTimeoutSeconds,
+    verifyCommandConcurrency: settings.verifyCommandConcurrency,
     freshProvider: settings.freshProvider,
     forkProvider: settings.forkProvider,
     roles: { ...settings.roles },

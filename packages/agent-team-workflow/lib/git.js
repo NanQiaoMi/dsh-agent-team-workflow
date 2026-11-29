@@ -22,6 +22,8 @@
 
 import { execFile } from 'node:child_process'
 
+import { normalizeVerifyCommands } from './verify-command.js'
+
 /** Timeout for one git/gh command. */
 const GIT_TIMEOUT_MS = 60_000
 /** Timeout for one verify command (tests can be slow). */
@@ -537,26 +539,69 @@ export async function gitCommit(input = {}) {
 
 /**
  * Run the configured verify commands through `/bin/sh -c`.
- * @param input - `{ cwd, commands, timeoutMs, exec }`.
- * @returns `{ ok, results: [{ command, exitCode, outputTail }] }`.
+ *
+ * Commands are de-duplicated by trimmed text, optionally run with bounded
+ * concurrency, and results preserve first-appearance order. `failFast` skips
+ * commands that have not started yet after the first disallowed failure.
+ *
+ * @param input - `{ cwd, commands, timeoutMs, concurrency, failFast, exec }`.
+ * @returns `{ ok, results: [{ command, exitCode, outputTail, durationMs, allowedFailure?, skipped? }] }`.
  */
 export async function gitVerify(input = {}) {
   try {
     const cwd = textOf(input.cwd).trim() || process.cwd()
-    const commands = Array.isArray(input.commands) ? input.commands.map((command) => textOf(command)).filter((command) => command.trim().length > 0) : []
+    const commands = normalizeVerifyCommands(input.commands)
     if (commands.length === 0) return { ok: false, error: 'no verify commands are configured', results: [] }
     const timeout = Number.isFinite(input.timeoutMs) && input.timeoutMs > 0 ? Math.trunc(input.timeoutMs) : VERIFY_TIMEOUT_MS
-    const results = []
-    let failed = null
-    for (const command of commands) {
-      const run = await invoke(input.exec, SHELL, ['-c', command], { cwd, timeout })
-      const outputTail = tailOf(`${run.stdout}${run.stderr}`)
-      const passed = run.exitCode === 0
-      if (!passed && failed === null) failed = command
-      results.push({ command, exitCode: run.exitCode, outputTail })
+    const concurrency = Number.isFinite(input.concurrency) && input.concurrency > 0 ? Math.max(1, Math.trunc(input.concurrency)) : 1
+    const failFast = input.failFast === true
+
+    const runOne = async (entry) => {
+      const startedAt = Date.now()
+      const commandTimeout = Number.isFinite(entry.timeoutSeconds) && entry.timeoutSeconds > 0 ? Math.trunc(entry.timeoutSeconds * 1000) : timeout
+      const run = await invoke(input.exec, SHELL, ['-c', entry.command], { cwd, timeout: commandTimeout })
+      return {
+        command: entry.command,
+        exitCode: run.exitCode,
+        outputTail: tailOf(`${run.stdout}${run.stderr}`),
+        durationMs: Math.max(0, Date.now() - startedAt),
+        ...(entry.allowedFailure === true ? { allowedFailure: true } : {}),
+      }
     }
-    if (failed === null) return { ok: true, results }
-    return { ok: false, error: `verify command failed: ${failed}`, results }
+
+    const results = new Array(commands.length)
+    let stop = false
+    if (concurrency === 1) {
+      for (let index = 0; index < commands.length; index += 1) {
+        if (stop) {
+          results[index] = { command: commands[index].command, exitCode: null, outputTail: '', skipped: true }
+          continue
+        }
+        results[index] = await runOne(commands[index])
+        if (failFast && results[index].exitCode !== 0 && results[index].allowedFailure !== true) stop = true
+      }
+    } else {
+      let next = 0
+      const worker = async () => {
+        while (true) {
+          if (stop) return
+          const index = next
+          next += 1
+          if (index >= commands.length) return
+          const result = await runOne(commands[index])
+          results[index] = result
+          if (failFast && result.exitCode !== 0 && result.allowedFailure !== true) stop = true
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(concurrency, commands.length) }, () => worker()))
+      for (let index = 0; index < results.length; index += 1) {
+        if (results[index] === undefined) results[index] = { command: commands[index].command, exitCode: null, outputTail: '', skipped: true }
+      }
+    }
+
+    const failed = results.find((result) => result.exitCode !== 0 && result.allowedFailure !== true)
+    if (failed === undefined) return { ok: true, results }
+    return { ok: false, error: `verify command failed: ${failed.command}`, results }
   } catch (error) {
     return { ok: false, error: `gitVerify failed: ${messageOf(error)}`, results: [] }
   }

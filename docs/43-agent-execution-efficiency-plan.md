@@ -38,7 +38,7 @@
 
 ### 1.2 测试与仓库状态
 
-- `packages/agent-team-workflow`：`origin/main` 实测 **332/332 通过，27.1s**；PR-1 新增 4 条运行时计数器测试后 **336/336 通过，32.3s**（2026-11-29）。早期在主工作区测到的 336 条包含了当时未提交的 sandbox 测试，不计入本基线。
+- `packages/agent-team-workflow`：`origin/main` 实测 **332/332 通过，27.1s**；PR-1 新增 4 条运行时计数器测试后 **336/336**；PR-2 新增 11 条验证经济性测试后 **347/347 通过，34.1s**（2026-11-29）。早期在主工作区测到的 336 条包含了当时未提交的 sandbox 测试，不计入本基线。
 - 工作区当前存在未提交的 sandbox 修复分支改动（`fix/sandbox-workflow-prefix-and-worktree-scope-guard`）；本计划落地时应先让该修复合并，再从最新 `main` 切分支。
 - `bench/measure-payloads.mjs` 只测静态字节，**没有墙钟、subprocess 次数、重复执行次数等运行时门禁**。
 
@@ -71,7 +71,7 @@
 | `tools.lead`（协调阶段） | 14,153 B | **≤11,800 B（-17%）**；阶段化后 ≤10,800 B | `measure-payloads --check` 新增行 |
 | `state.json` 体积（20 items + 200 条满长事件） | **987,586 B** | **≤700,000 B（-29%）**（紧凑 JSON + 事件截断 + 冷数据归档） | runtime bench 夹具 |
 | 运行时回归门禁 | 无 | `bench/measure-runtime.mjs --check` 纳入 CI | CI |
-| 全量测试 | 336/336（PR-1 后；origin/main 基线 332，新增 4 条） | **保持全绿并新增 ≥30 条回归** | `node --test` |
+| 全量测试 | 347/347（PR-2 后；origin/main 332，PR-1 +4，PR-2 +11） | **保持全绿并新增 ≥30 条回归** | `node --test` |
 
 > 说明：token 与墙钟的绝对值依赖具体仓库的测试套件时长，因此上表只锁定**可确定性复现的结构性指标**（执行次数、子进程数、读取次数、时延上界、字节数）。真实收益用 PR-1 建立的 bench 与 PR-7 的 live A/B 记录，不用估算值代替实测。
 >
@@ -94,9 +94,19 @@
 
 耗时类指标（首次 pass 3–4ms、worktree 创建 1.3s、批准合并 2.0s、state 读取 3.4ms）只记录不 gate，避免 CI 抖动。完整数据见 `docs/evidence/runtime-baseline.md`。
 
+#### 2.1.2 PR-2 实测（2026-11-29，Node 22.14 / macOS）
+
+| 指标 | PR-1 基线 | PR-2 实测 | 回归预算 | v2.5 目标 |
+|---|---:|---:|---:|---:|
+| `verify.executions`（3 stages × 2 cmds） | 6 runs | **1 run** | ≤1 | 1 |
+| `verify.cache-hits`（3 stages） | 0 | **2 hits** | 记录不 gate | 2 |
+| `state.bytes`（20 items） | 987,586 B | 987,831 B | ≤2,000,000 B | ≤700,000 B |
+
+`state.bytes` 的 +245 B 来自新增的 run-scoped 验证配置字段，属于一次性成本。PR-2 新增 11 条测试，全量 347/347 通过，payload 与 architecture 门禁通过。
+
 ### 2.2 明确不做（Non-Goals）
 
-- **不降低验证强度**：缓存只在 `(tree SHA, command)` 完全一致且缓存未过期时复用；失败结果不缓存；`deep` 评审仍可要求抽检。
+- **不降低验证强度**：缓存只在 `(tree SHA, command, cwd)` 完全一致且缓存未过期时复用；失败结果只做 60s 短缓存，且不会污染成功结果；脏工作区不落缓存；`deep` 评审仍可要求抽检。
 - **不引入外部依赖**：继续保持纯 Node ESM、零 `dependencies`（ADR-001）。
 - **不破坏 `state.json` 兼容**：所有新字段可选、有安全默认；旧状态可读。
 - **不做自动审批、自动放宽门禁**：只优化执行路径，不改变质量判定语义。
@@ -113,21 +123,21 @@
 
 核心不变量：**同一仓库内容（tree SHA）+ 同一命令字符串 ⇒ 结果可复用**。
 
-- 新增 `lib/verify-cache.js`（零依赖）：
+- 新增 `lib/verify-cache.js` 与 `lib/verify-command.js`（零依赖）：
   - key：`sha256(treeSha + '\0' + command + '\0' + cwd)`（cwd 参与是因为测试可能依赖执行目录；同一 worktree 在 run 内路径稳定）。
   - `treeSha` 通过 `git rev-parse HEAD^{tree}` 获取；若工作区不干净（`git status --porcelain` 非空），**不落缓存**（避免把未提交内容误判为已验证）。
   - 值：`{ ok, exitCode, outputTail, durationMs, verifiedAt, hits }`，失败结果保留 `verifyFailureTtlSeconds`（默认 60s），成功结果保留 `verifyCacheTtlSeconds`（默认 1800s）。
-  - 存储：`.agentteam/teams/<teamId>/verify-cache.json`，原子写（复用 store 的 tmp+rename），最多 `verifyCacheMaxEntries`（默认 200）条，LRU 淘汰；读取失败一律 fail-open（视为 miss）。
-- `gitVerify` 增加可选 `cache` 参数；`runHostVerifyIfEnabled` 与 `runIntegrationVerify` 接入。
-  - 命中时结果标记 `cached: true`、`cachedAt`，写入 `hostVerified.cacheHits` 与事件 `verify/cache-hit`。
-  - `runIntegrationVerify` 额外以 `runSha`（run branch HEAD）作为 key 的一部分，finalize 重试不重复跑。
-- 协议层：`lib/protocol.js:326-333` 的 host-verified 区块增加缓存来源说明；轻量评审免复跑文案保持，标准评审可复用（见 Track G）。
+  - 存储：`.agentteam/teams/<teamId>/verify-cache.json`（`store.verifyCachePath`），原子写，最多 `verifyCacheMaxEntries`（默认 200）条，按 `verifiedAt` 淘汰；读取失败一律 fail-open（视为 miss）。
+- 执行层不把缓存塞进 `gitVerify`：新增 `verifyWithCache` 包装器负责“查缓存 / 跑 miss / 写缓存”，`gitVerify` 只负责规范化、去重与执行，避免 git 层依赖文件系统缓存。
+  - `runHostVerifyIfEnabled` 与 `runIntegrationVerify` 接入；命中时结果标记 `cached: true`、`cachedAt`，写入 `hostVerified.cacheHits` / `integrationGate.cacheHits` 与事件 `verify/cache-hit`。
+  - `runIntegrationVerify` 用 run branch 的 tree SHA 作为内容指纹，key 的 cwd 固定为主工作区；临时 detached worktree 路径不参与 key，finalize 重试才能命中。
+- 协议层：`lib/protocol.js` 的可靠性区块展示 `verifyCacheHits`；轻量评审免复跑文案保持，标准评审可复用（见 Track G）。
 - 开关：`verifyCache`（默认 `true`）、`verifyCacheTtlSeconds`、`verifyFailureTtlSeconds`、`verifyCacheMaxEntries`。
-- 收益：2-item + 1 次返工 + 2 位 Reviewer 的典型 run，验证真跑次数从 5–8 次降到「唯一 (tree, cwd) 数」（典型 3–4 次）。
+- 收益：3 stages × 2 条相同命令的 bench 从 6 次真跑降到 1 次（后两阶段命中缓存）；典型 run 的验证真跑次数降到「唯一 (tree, cwd) 数」。
 
 #### A2. 命令去重与超时修正
 
-- `gitVerify` 执行前对命令列表做**规范化去重**（trim + 合并连续空白），相同命令只跑一次，结果按首次出现位置返回。
+- `gitVerify` 执行前对命令列表做**规范化去重**（只 trim 首尾空白，不合并内部空白），相同命令只跑一次，结果按首次出现位置返回。内部空白可能位于引号内，合并会改变 shell 语义，因此不做。
 - `runHostVerifyIfEnabled` 目前硬编码 `timeoutMs: 60_000`（`lib/tools/execution-and-review.js:47`），而 `gitVerify` 默认超时是 10 分钟（`lib/git.js:28`）。改为 `hostVerifyTimeoutSeconds`（默认 **600s**），并支持命令级覆盖（见 A3）。
 - `runIntegrationVerify` 的 `timeoutMs` 默认 120s（`lib/worktree-manager.js:584`）对真实测试套件过短，改为 `integrationVerifyTimeoutSeconds`（默认 **900s**）。
 - 收益：消除「测试本身要 3 分钟、60s 超时直接判失败 → 空转返工」这类高代价误判。
@@ -138,13 +148,18 @@
 - 配置 `verifyCommandConcurrency`（默认 `1`；PR-1 bench 后再决定是否把默认提到 `2`）。
 - 命令级配置扩展：`gitVerifyCommands` 支持 `{ command, timeoutSeconds, allowedFailure }` 对象形式（字符串形式保持兼容）。`allowedFailure` 用于「预期会失败」的诊断命令，避免误阻断。
 
-**验收**：新增 `test/verify-cache.test.mjs`：
+**验收**：新增 `test/verify-cache.test.mjs`（11 条）：
 1. 同一 tree + 同一命令第二次执行命中缓存（用计数脚本验证只跑一次）；
 2. tree 改变后缓存失效；
-3. 失败结果不进入成功缓存 / TTL 生效；
-4. 缓存文件损坏时 fail-open 重跑；
-5. 命令去重与对象形式命令解析；
-6. `hostVerifyTimeoutSeconds` 生效（模拟慢命令）。
+3. 失败结果短缓存 / TTL 过期后重跑；
+4. 缓存文件损坏时 fail-open 重跑并修复；
+5. 脏工作区不落缓存；
+6. 命令去重与对象形式命令解析、`allowedFailure`；
+7. 配置项（缓存开关、TTL、条数、host/integration 超时、并发度）；
+8. 命令级 `timeoutSeconds` 覆盖全局超时；
+9. host verification 第二次报告命中缓存；
+10. integration verification 在 run branch 内容不变时跨重试命中缓存；
+11. integration verification 在主工作区脏时不读取 run-branch 缓存。
 
 ---
 
@@ -358,7 +373,7 @@
 |---|---|---|---|---|
 | **PR-0** | `docs/agent-execution-efficiency-plan` | 本计划入库 | `docs/43-agent-execution-efficiency-plan.md` | 文档评审通过，CI 全绿 |
 | **PR-1** | `perf/runtime-bench-and-metrics` | Track H：运行时 bench + telemetry 计数器 + 基线证据 | `bench/measure-runtime.mjs`、`lib/telemetry.js`、`lib/orchestrator.js`、`lib/tools/plan-and-gate.js`、`lib/protocol.js`、`test/runtime-metrics.test.mjs`、`.github/workflows/ci.yml`、`docs/evidence/runtime-baseline.md` | bench 本地/CI 可跑；`--check` 结构性预算通过；基线数据入库 |
-| **PR-2** | `perf/content-addressed-verify-cache` | Track A：验证缓存 + 去重 + 超时配置 + 可选并行 | `lib/verify-cache.js`、`lib/git.js`、`lib/tools/execution-and-review.js`、`lib/worktree-manager.js`、`lib/config.js`、`test/verify-cache.test.mjs` | 同 tree 只真跑一次；失败不缓存；超时开关生效；PR-1 bench 显示验证次数下降 |
+| **PR-2** | `perf/content-addressed-verify-cache` | Track A：验证缓存 + 去重 + 超时配置 + 可选并行 | `lib/verify-cache.js`、`lib/verify-command.js`、`lib/git.js`、`lib/store.js`、`lib/tools/execution-and-review.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`lib/tools/plan-and-gate.js`、`lib/config.js`、`bench/measure-runtime.mjs`、`test/verify-cache.test.mjs` | 同 tree 只真跑一次；失败只短缓存；超时/并发开关生效；PR-1 bench 从 6 次降到 1 次；全量测试绿 |
 | **PR-3** | `perf/approval-hot-path-and-state-io` | Track B + C1/C2：批准路径瘦身、presync 短路、批量状态、diff 复用、读缓存、紧凑状态 | `lib/tools/execution-and-review.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`lib/store.js`、`lib/config.js`、对应测试 | 批准路径 git 子进程 ≤12（每 worktree ≤6，bench 2 items）；8-item pass 读状态 ≤2/轮；state 体积 ≤700KB；全量测试绿 |
 | **PR-4** | `perf/stall-deadline-scheduling` | Track D：按最早截止时间调度看门狗 | `lib/orchestrator.js`、`lib/config.js`、`test/orchestrator.test.mjs` | 假时钟下单测：卡死恢复 ≤60s；无 stall 行为不变 |
 | **PR-5** | `perf/lead-tool-surface-and-schema-slimming` | Track E：Schema 压缩 + Lead 阶段化 | `lib/tools/*.js`、`lib/tool-matrix.js`、`index.js`、`bench/measure-payloads.mjs`、`test/plugin.test.mjs` | `tools.lead ≤ 11,800B`；协调阶段 ≤10,800B；回退开关有效 |

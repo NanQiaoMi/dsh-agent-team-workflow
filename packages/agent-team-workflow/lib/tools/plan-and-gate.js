@@ -657,8 +657,13 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
 
         if (args.finalize === true && gate.pass) {
           // Run post-merge integration verification outside the state lock so
-          // teammates and status checks are never blocked for up to 120s.
-          const integration = await runIntegrationVerify({ cwd: store.workingDir(agent), state })
+          // teammates and status checks are never blocked for the configured
+          // integration timeout.
+          const integration = await runIntegrationVerify({
+            cwd: store.workingDir(agent),
+            state,
+            cacheFile: settings.writeArtifacts === false ? null : (store.verifyCachePath?.(agent) ?? null),
+          })
           state = await store.mutateState(agent, async (current) => {
             if (current === null) throw new Error('no workflow run exists yet')
             if (integration.skipped !== true) {
@@ -677,6 +682,9 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
                   actor: membership.name,
                   detail: `${integrationGate.results.length} command(s) passed (${integrationGate.durationMs}ms)`,
                 })
+              }
+              if ((integrationGate.cacheHits ?? 0) > 0) {
+                W.appendEvent(current, { at: now, type: 'verify/cache-hit', actor: 'host', detail: `integration ${integrationGate.cacheHits} command(s)` })
               }
             }
             if (gate.pass) {

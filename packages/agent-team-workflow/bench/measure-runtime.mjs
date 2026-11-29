@@ -24,6 +24,7 @@ import { resolveSettings } from '../lib/config.js'
 import { createOrchestrator } from '../lib/orchestrator.js'
 import { createStore } from '../lib/store.js'
 import * as G from '../lib/git.js'
+import { verifyWithCache } from '../lib/verify-cache.js'
 import * as W from '../lib/workflow.js'
 import { autoMergeApprovedWorktree, ensureItemWorktree } from '../lib/worktree-manager.js'
 
@@ -356,13 +357,16 @@ async function scenarioProvisionAndMerge(repo) {
 
 async function scenarioVerifyChain(repo) {
   const command = "printf 'x\\n' >> verify-runs.log"
+  const cacheFile = join(repo, '.agentteam', 'verify-cache.json')
   const started = performance.now()
+  let cacheHits = 0
   for (let stage = 0; stage < 3; stage += 1) {
-    const result = await G.gitVerify({ cwd: repo, commands: [command, command], timeoutMs: 30_000 })
-    if (!result.ok) throw new Error(`gitVerify stage ${stage + 1} failed: ${result.error ?? 'unknown'}`)
+    const result = await verifyWithCache({ cwd: repo, commands: [command, command], timeoutMs: 30_000, cacheFile })
+    if (!result.ok) throw new Error(`verifyWithCache stage ${stage + 1} failed: ${result.error ?? 'unknown'}`)
+    cacheHits += result.cacheHits
   }
   const runs = (await readFile(join(repo, 'verify-runs.log'), 'utf8')).split('\n').filter(Boolean).length
-  return { executions: runs, durationMs: performance.now() - started }
+  return { executions: runs, cacheHits, durationMs: performance.now() - started }
 }
 
 async function scenarioStateSize() {
@@ -447,7 +451,8 @@ addRow('approval.git-calls.2-items', worktrees.merge.gitCalls, 'calls', 80, 12)
 addRow('approval.duration.2-items', Math.round(worktrees.merge.durationMs), 'ms', null)
 
 const verify = await withRepo(async ({ repo }) => scenarioVerifyChain(repo))
-addRow('verify.executions.3-stages-2-cmds', verify.executions, 'runs', 6, 1)
+addRow('verify.executions.3-stages-2-cmds', verify.executions, 'runs', 1, 1)
+addRow('verify.cache-hits.3-stages', verify.cacheHits, 'hits', null, 2)
 addRow('verify.duration.3-stages', Math.round(verify.durationMs), 'ms', null)
 
 const stateSize = await scenarioStateSize()
@@ -483,7 +488,7 @@ if (WRITE) {
   lines.push('Notes:')
   lines.push('')
   lines.push('- Timings are single-run observations and are informational, not gated; structural counts are gated.')
-  lines.push('- `verify.executions` baseline is 3 stages × 2 identical commands = 6 real runs; PR-2 (content-addressed cache + dedupe) tightens the budget to 1.')
+  lines.push('- `verify.executions` is 3 stages × 2 identical commands; after PR-2 dedupe + content-addressed cache, only the first stage really runs (1 execution, 2 cache hits).')
   lines.push('- `provision.*` and `approval.*` targets come from PR-3 (batch provisioning, deferred worktree creation, presync short-circuit). The plan\'s "≤6 git subprocesses per approval" is per worktree; this scenario approves 2 items, so its target is 12.')
   lines.push('- Budgets are regression ceilings measured today, not the v2.5 targets. PR-2/PR-3 tighten them as each optimization lands.')
   lines.push('')

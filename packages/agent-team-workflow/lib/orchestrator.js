@@ -776,7 +776,11 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
           }
 
           let integrationGate = null
-          const integration = await runIntegrationVerify({ cwd: store.workingDir(root), state })
+          const integration = await runIntegrationVerify({
+            cwd: store.workingDir(root),
+            state,
+            cacheFile: settings.writeArtifacts === false ? null : (store.verifyCachePath?.(root) ?? null),
+          })
           if (integration.skipped !== true) {
             integrationGate = toIntegrationGateRecord({ ...integration, itemsSignature })
             gate.integration = integrationGate
@@ -795,6 +799,9 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
                   actor: 'orchestrator',
                   detail: failureDetail,
                 })
+                if ((integrationGate.cacheHits ?? 0) > 0) {
+                  appendEvent(current, { at: now, type: 'verify/cache-hit', actor: 'host', detail: `integration ${integrationGate.cacheHits} command(s)` })
+                }
                 return current
               })
               stateRev = updated?.rev ?? stateRev
@@ -825,6 +832,9 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
                 actor: 'orchestrator',
                 detail: `${integrationGate.results.length} command(s) passed (${integrationGate.durationMs}ms)`,
               })
+              if ((integrationGate.cacheHits ?? 0) > 0) {
+                appendEvent(current, { at: now, type: 'verify/cache-hit', actor: 'host', detail: `integration ${integrationGate.cacheHits} command(s)` })
+              }
             }
             const markdown = renderReportMarkdown(current, gate)
             reportPath = await store.writeArtifact(root, `teams/${store.teamIdOf(root)}/report.md`, markdown)
