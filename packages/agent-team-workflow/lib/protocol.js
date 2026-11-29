@@ -9,6 +9,7 @@
 import { outstandingReviewers, pendingReview, submittedRounds, unresolvedFindings } from './workflow.js'
 import { classifyDiffRisk, renderReviewRubric } from './review-policy.js'
 import { computeReliabilityMetrics } from './telemetry.js'
+import { normalizeVerifyCommands } from './verify-command.js'
 
 /** Role names with a dedicated duty line; other roles get a generic duty. */
 export const ROLE_DUTIES = Object.freeze({
@@ -309,12 +310,64 @@ export function findingDigest(review, maxFindings = 8) {
 }
 
 /**
+ * Build the optional standard-review reuse hint. It requires the opt-in flag,
+ * a standard-depth review, a snapshot SHA that still matches the current HEAD,
+ * and full coverage of the run's configured verification commands.
+ * @param options - `{ state, item, depth, headSha }`
+ * @returns hint text with a leading newline, or ''.
+ */
+export function hostVerifyReuseHint({ state, item, depth = null, headSha = null } = {}) {
+  if (state?.settings?.reviewReuseHostVerify !== true) return ''
+  const effectiveDepth = depth ?? item?.resolvedReview?.depth
+  if (effectiveDepth !== 'standard') return ''
+  const hv = item?.report?.hostVerified
+  if (!hv || hv.ok !== true || !Array.isArray(hv.commands) || hv.commands.length === 0) return ''
+  if (typeof hv.sha !== 'string' || hv.sha.length === 0) return ''
+  if (typeof headSha !== 'string' || headSha.length === 0 || hv.sha !== headSha) return ''
+  const expected = normalizeVerifyCommands(state?.settings?.gitVerifyCommands)
+  if (expected.length === 0) return ''
+  const verified = new Map(hv.commands.map((entry) => [String(entry?.command ?? '').trim(), entry]))
+  const uncovered = expected.filter((entry) => {
+    const result = verified.get(entry.command)
+    return result === undefined || (result.exitCode !== 0 && result.allowedFailure !== true)
+  })
+  if (uncovered.length > 0) return ''
+  const shaTag = hv.sha.slice(0, 7)
+  return `\nStandard-review reuse: host snapshot ${shaTag} matches the current HEAD and covers every configured verification command. You may reuse it instead of re-running the full suite, but you must sample-check at least one command or one key file yourself, and cite "hostVerified:${shaTag}" plus that sample in evidence_checked.`
+}
+
+/**
+ * Async review request that resolves the current HEAD only when the reuse flag
+ * and depth make the extra git probe worthwhile.
+ * @param state - run state.
+ * @param item - item under review.
+ * @param diff - optional diff text.
+ * @param risk - optional resolved review risk.
+ * @param options - `{ readHead }` where readHead is `(item) => Promise<string|null>`.
+ * @returns self-contained message text.
+ */
+export async function reviewRequestMessageWithHead(state, item, diff = null, risk = null, options = {}) {
+  const readHead = typeof options.readHead === 'function' ? options.readHead : null
+  const depth = (risk ?? item?.resolvedReview)?.depth
+  const headSha = state?.settings?.reviewReuseHostVerify === true &&
+    depth === 'standard' &&
+    item?.report?.hostVerified?.ok === true &&
+    readHead !== null
+    ? await readHead(item).catch(() => null)
+    : null
+  return reviewRequestMessage(state, item, diff, risk, { headSha })
+}
+
+/**
  * Render the message the engine sends when a review becomes pending.
  * @param state - run state.
  * @param item - item under review.
+ * @param diff - optional diff text.
+ * @param risk - optional resolved review risk.
+ * @param options - `{ headSha }` current HEAD used by the standard-review hint.
  * @returns self-contained message text.
  */
-export function reviewRequestMessage(state, item, diff = null, risk = null) {
+export function reviewRequestMessage(state, item, diff = null, risk = null, options = {}) {
   const review = pendingReview(item)
   const report = item.report
   const effectiveRisk = risk ?? item.resolvedReview ?? classifyDiffRisk({ files: report?.files ?? [], diff, item, settings: state?.settings })
@@ -335,7 +388,8 @@ export function reviewRequestMessage(state, item, diff = null, risk = null) {
     const cacheHint = Number.isFinite(hv.cacheHits) && hv.cacheHits > 0
       ? `\nCache: ${hv.cacheHits} command(s) reused for this exact repository content.`
       : ''
-    hostVerifiedSection = `\n\n# Host-Verified Evidence (Tamper-Proof)\nSnapshot SHA: ${hv.sha ? hv.sha.slice(0, 7) : 'workspace'}\n${bullets(hv.commands.map((c) => `\`${c.command}\` → exit ${c.exitCode}${c.allowedFailure === true ? ' (allowed)' : ''}${c.cached === true ? ' (cached)' : ''}`))}${cacheHint}${fastPathHint}`
+    const reuseHint = hostVerifyReuseHint({ state, item, depth: effectiveRisk.depth, headSha: options?.headSha ?? null })
+    hostVerifiedSection = `\n\n# Host-Verified Evidence (Tamper-Proof)\nSnapshot SHA: ${hv.sha ? hv.sha.slice(0, 7) : 'workspace'}\n${bullets(hv.commands.map((c) => `\`${c.command}\` → exit ${c.exitCode}${c.allowedFailure === true ? ' (allowed)' : ''}${c.cached === true ? ' (cached)' : ''}`))}${cacheHint}${fastPathHint}${reuseHint}`
   }
   const diffSection = diff ? `\n\n# Code Changes (Diff)\n${diff}` : ''
   return `[REVIEW] ${item.id} "${item.subject}" is ready for your review (round ${review?.round ?? '?'}).${wt}
@@ -627,6 +681,7 @@ export function renderReportMarkdown(state, gate) {
   if (rel.verifyCacheHits > 0) lines.push(`- Verify cache hits: ${rel.verifyCacheHits}`)
   if (rel.integrationGateRuns > 0) lines.push(`- Integration gate runs: ${rel.integrationGateRuns}`)
   if (rel.reconcilePasses > 0) lines.push(`- Orchestrator passes: ${rel.reconcilePasses} (${rel.reconcileDurationMs}ms)`)
+  if (rel.dispatchSuppressed > 0) lines.push(`- Dispatches suppressed by the concurrency governor: ${rel.dispatchSuppressed}`)
   lines.push('')
   lines.push('## Audit trail (tail)')
   lines.push('')

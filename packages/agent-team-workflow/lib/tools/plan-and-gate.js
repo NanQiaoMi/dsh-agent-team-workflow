@@ -11,7 +11,7 @@ import {
   renderReportMarkdown,
   renderReviewerBrief,
   renderWorkerBrief,
-  reviewRequestMessage,
+  reviewRequestMessageWithHead,
   roleGuidance,
 } from '../protocol.js'
 import { computeUsage } from '../telemetry.js'
@@ -21,6 +21,7 @@ import {
   autoProvisionWorktrees,
   runIntegrationVerify,
   toIntegrationGateRecord,
+  worktreeHeadReader,
 } from '../worktree-manager.js'
 import {
   assertMemberName,
@@ -886,7 +887,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           if (!isLiveMember(ctx, agent, target)) {
             syncWarnings.push(`reviewer "${target}" is not in the roster; spawn it, then reset the review again`)
           } else {
-            const failure = await sendPeer(ctx, agent, target, reviewRequestMessage(state, item), exec.signal)
+            const failure = await sendPeer(ctx, agent, target, await reviewRequestMessageWithHead(state, item, null, item.resolvedReview, { readHead: worktreeHeadReader(store.workingDir(agent)) }), exec.signal)
             if (failure === null) notified.push(target)
             else syncWarnings.push(failure)
           }

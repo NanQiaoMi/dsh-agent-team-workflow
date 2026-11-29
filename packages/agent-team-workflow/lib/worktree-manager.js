@@ -602,6 +602,32 @@ export async function readRunHeadSha(cwd, runBranch = null) {
 }
 
 /**
+ * Read the current HEAD inside an item's isolated worktree, falling back to the
+ * team workspace when worktree isolation is off.
+ * @param item - workflow item.
+ * @param fallbackCwd - workspace directory used when the item has no worktree.
+ * @returns Promise<string | null>
+ */
+export async function readWorktreeHeadSha(item, fallbackCwd = null) {
+  const wtPath = item?.git?.worktreePath
+  const cwd = typeof wtPath === 'string' && wtPath.length > 0
+    ? wtPath
+    : (typeof fallbackCwd === 'string' && fallbackCwd.length > 0 ? fallbackCwd : null)
+  if (cwd === null) return item?.git?.sha ?? null
+  return (await execGit(cwd, ['rev-parse', 'HEAD'])) ?? item?.git?.sha ?? null
+}
+
+/**
+ * Build a reader bound to one workspace, for review messages that need to
+ * compare a host-verified snapshot against the item's current HEAD.
+ * @param cwd - team workspace directory.
+ * @returns `(item) => Promise<string | null>`
+ */
+export function worktreeHeadReader(cwd) {
+  return (item) => readWorktreeHeadSha(item, cwd)
+}
+
+/**
  * Normalize a `runIntegrationVerify` result into the persisted `state.integrationGate`
  * and `gate.integration` structure.
  */
