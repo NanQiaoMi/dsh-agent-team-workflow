@@ -8,7 +8,7 @@
  * matches the runtime: a Team lives in exactly one Host process.
  */
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 
 /** Pending tail promise per state file, so mutations serialize in arrival order. */
@@ -57,12 +57,24 @@ export function createStore({ ctx, settings }) {
    * run; disk stays authoritative whenever it has a readable value.
    */
   const memoryStates = new Map()
+  /** Last observed `{ mtimeMs, size }` per state file, used by the read cache. */
+  const fileStamps = new Map()
   /** Memory cache for archived item details. */
   const memoryArchives = new Map()
 
   /** Deep-clone one JSON value so callers can never mutate cached state. */
   function cloneJson(value) {
     return JSON.parse(JSON.stringify(value))
+  }
+
+  /** @returns `{ mtimeMs, size }` for one file, or null when it cannot be statted. */
+  async function fileStamp(path) {
+    try {
+      const info = await stat(path)
+      return { mtimeMs: info.mtimeMs, size: info.size }
+    } catch {
+      return null
+    }
   }
 
   /**
@@ -127,11 +139,26 @@ export function createStore({ ctx, settings }) {
     const path = statePath(agent)
     const memorized = memoryStates.get(path)
     if (!settings.writeArtifacts && memorized !== undefined) return cloneJson(memorized)
+    // One Host process writes a Team's state, so an unchanged (mtime, size)
+    // pair means the in-memory copy is still authoritative. The stat is taken
+    // before the read: if the file changes between the two, the recorded stamp
+    // is older than the content and the next read misses instead of going stale.
+    const cacheEnabled = settings.stateReadCache !== false
+    const stamp = cacheEnabled ? await fileStamp(path) : null
+    if (cacheEnabled && stamp !== null && memorized !== undefined) {
+      const recorded = fileStamps.get(path)
+      if (recorded !== undefined && recorded.mtimeMs === stamp.mtimeMs && recorded.size === stamp.size) {
+        return cloneJson(memorized)
+      }
+    }
     let raw
     try {
       raw = await readFile(path, 'utf8')
     } catch (error) {
-      if (error?.code === 'ENOENT') return memorized === undefined ? null : cloneJson(memorized)
+      if (error?.code === 'ENOENT') {
+        fileStamps.delete(path)
+        return memorized === undefined ? null : cloneJson(memorized)
+      }
       throw new RunStateError(`cannot read workflow state at ${path}: ${error.message}`, 'WORKFLOW_STATE_UNREADABLE')
     }
     let parsed
@@ -145,7 +172,11 @@ export function createStore({ ctx, settings }) {
     }
     memoryStates.set(path, parsed)
     summaries.set(path, summarize(parsed))
-    return parsed
+    if (cacheEnabled) {
+      if (stamp === null) fileStamps.delete(path)
+      else fileStamps.set(path, stamp)
+    }
+    return cloneJson(parsed)
   }
 
   /** @returns the cached synchronous summary for prompt context, or `undefined`. */
@@ -169,13 +200,25 @@ export function createStore({ ctx, settings }) {
     // the whole board. Every persisted mutation increments it exactly once.
     state.rev = Number.isInteger(state.rev) && state.rev > 0 ? state.rev + 1 : 1
     state.updatedAt = typeof state.updatedAt === 'string' ? state.updatedAt : new Date().toISOString()
-    memoryStates.set(path, cloneJson(state))
-    summaries.set(path, summarize(state))
-    if (!settings.writeArtifacts) return
+    if (!settings.writeArtifacts) {
+      memoryStates.set(path, cloneJson(state))
+      summaries.set(path, summarize(state))
+      fileStamps.delete(path)
+      return
+    }
     await mkdir(dirname(path), { recursive: true })
     const temporary = `${path}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
-    await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+    // Compact JSON keeps large boards cheap to read, clone, and write; the
+    // report and status views remain the human-readable surface.
+    await writeFile(temporary, `${JSON.stringify(state)}\n`, 'utf8')
     await rename(temporary, path)
+    memoryStates.set(path, cloneJson(state))
+    summaries.set(path, summarize(state))
+    if (settings.stateReadCache !== false) {
+      const stamp = await fileStamp(path)
+      if (stamp === null) fileStamps.delete(path)
+      else fileStamps.set(path, stamp)
+    }
   }
 
   /**

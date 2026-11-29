@@ -38,7 +38,7 @@
 
 ### 1.2 测试与仓库状态
 
-- `packages/agent-team-workflow`：`origin/main` 实测 **332/332 通过，27.1s**；PR-1 新增 4 条运行时计数器测试后 **336/336**；PR-2 新增 11 条验证经济性测试后 **347/347 通过，34.1s**（2026-11-29）。早期在主工作区测到的 336 条包含了当时未提交的 sandbox 测试，不计入本基线。
+- `packages/agent-team-workflow`：`origin/main` 实测 **332/332 通过，27.1s**；PR-1 新增 4 条运行时计数器测试后 **336/336**；PR-2 新增 11 条验证经济性测试后 **347/347 通过，34.1s**；PR-3 新增 5 条关键路径/状态 I/O 测试后 **352/352 通过，35.4s**（2026-11-29）。早期在主工作区测到的 336 条包含了当时未提交的 sandbox 测试，不计入本基线。
 - 工作区当前存在未提交的 sandbox 修复分支改动（`fix/sandbox-workflow-prefix-and-worktree-scope-guard`）；本计划落地时应先让该修复合并，再从最新 `main` 切分支。
 - `bench/measure-payloads.mjs` 只测静态字节，**没有墙钟、subprocess 次数、重复执行次数等运行时门禁**。
 
@@ -71,7 +71,7 @@
 | `tools.lead`（协调阶段） | 14,153 B | **≤11,800 B（-17%）**；阶段化后 ≤10,800 B | `measure-payloads --check` 新增行 |
 | `state.json` 体积（20 items + 200 条满长事件） | **987,586 B** | **≤700,000 B（-29%）**（紧凑 JSON + 事件截断 + 冷数据归档） | runtime bench 夹具 |
 | 运行时回归门禁 | 无 | `bench/measure-runtime.mjs --check` 纳入 CI | CI |
-| 全量测试 | 347/347（PR-2 后；origin/main 332，PR-1 +4，PR-2 +11） | **保持全绿并新增 ≥30 条回归** | `node --test` |
+| 全量测试 | 352/352（PR-3 后；origin/main 332，PR-1 +4，PR-2 +11，PR-3 +5） | **保持全绿并新增 ≥30 条回归** | `node --test` |
 
 > 说明：token 与墙钟的绝对值依赖具体仓库的测试套件时长，因此上表只锁定**可确定性复现的结构性指标**（执行次数、子进程数、读取次数、时延上界、字节数）。真实收益用 PR-1 建立的 bench 与 PR-7 的 live A/B 记录，不用估算值代替实测。
 >
@@ -103,6 +103,22 @@
 | `state.bytes`（20 items） | 987,586 B | 987,831 B | ≤2,000,000 B | ≤700,000 B |
 
 `state.bytes` 的 +245 B 来自新增的 run-scoped 验证配置字段，属于一次性成本。PR-2 新增 11 条测试，全量 347/347 通过，payload 与 architecture 门禁通过。
+
+#### 2.1.3 PR-3 实测（2026-11-29，Node 22.14 / macOS）
+
+| 指标 | 之前基线 | PR-3 实测 | 回归预算 | v2.5 目标 |
+|---|---:|---:|---:|---:|
+| `provision.state-writes`（4 items） | 5 writes | **1 write** | ≤2 | 1 |
+| `provision.git-calls`（4 items） | 26 calls | **12 calls** | ≤20 | 12 |
+| `approval.state-reads`（2 items） | 4 calls | **1 call** | ≤2 | 1 |
+| `approval.git-calls`（2 items） | 64 calls | **17 calls** | ≤28 | 12 |
+| `reconcile.state-reads`（8 items / 5 轮） | 5 calls | 5 calls（1/轮） | ≤10 | 每轮 ≤2 |
+| `state.bytes`（20 items） | 987,831 B | **314,801 B** | ≤400,000 B | ≤700,000 B |
+
+- 批准路径从 64 降到 17，**未达到 12 的目标**：剩余调用主要是仓库/分支探针（`gitStatus`、当前分支、`rev-parse`）、脏工作区检查、merge+commit，以及第二个 item 在第一个 merge 之后确实需要的 presync。预算先设 28 防回退，12 的目标保留给后续 PR 继续压缩探针，不把本次差额说成已达成。
+- `state.bytes` 的下降来自紧凑 JSON 与 800 字事件截断；bench 夹具也改为走生产路径 `appendEvent`（200 条事件、每条 4000 字输入被截到 800），与旧夹具的 200×4000 字构造不再完全同口径。新写入的状态稳定在 ~315KB；**升级前已存在的长事件状态**要等事件随 `MAX_EVENTS` 轮换后才会降到同一水平。
+- 批量 provisioning 的瞬时耗时在 0.7–2.8s 间波动（git 冷热缓存差异），耗时类只记录不 gate。
+- PR-3 新增 5 条测试（`test/pr3-performance.test.mjs`），全量 352/352 通过（35.4s）；architecture、payload、runtime bench `--check` 全绿。
 
 ### 2.2 明确不做（Non-Goals）
 
@@ -374,7 +390,7 @@
 | **PR-0** | `docs/agent-execution-efficiency-plan` | 本计划入库 | `docs/43-agent-execution-efficiency-plan.md` | 文档评审通过，CI 全绿 |
 | **PR-1** | `perf/runtime-bench-and-metrics` | Track H：运行时 bench + telemetry 计数器 + 基线证据 | `bench/measure-runtime.mjs`、`lib/telemetry.js`、`lib/orchestrator.js`、`lib/tools/plan-and-gate.js`、`lib/protocol.js`、`test/runtime-metrics.test.mjs`、`.github/workflows/ci.yml`、`docs/evidence/runtime-baseline.md` | bench 本地/CI 可跑；`--check` 结构性预算通过；基线数据入库 |
 | **PR-2** | `perf/content-addressed-verify-cache` | Track A：验证缓存 + 去重 + 超时配置 + 可选并行 | `lib/verify-cache.js`、`lib/verify-command.js`、`lib/git.js`、`lib/store.js`、`lib/tools/execution-and-review.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`lib/tools/plan-and-gate.js`、`lib/config.js`、`bench/measure-runtime.mjs`、`test/verify-cache.test.mjs` | 同 tree 只真跑一次；失败只短缓存；超时/并发开关生效；PR-1 bench 从 6 次降到 1 次；全量测试绿 |
-| **PR-3** | `perf/approval-hot-path-and-state-io` | Track B + C1/C2：批准路径瘦身、presync 短路、批量状态、diff 复用、读缓存、紧凑状态 | `lib/tools/execution-and-review.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`lib/store.js`、`lib/config.js`、对应测试 | 批准路径 git 子进程 ≤12（每 worktree ≤6，bench 2 items）；8-item pass 读状态 ≤2/轮；state 体积 ≤700KB；全量测试绿 |
+| **PR-3** | `perf/approval-hot-path-and-state-io` | Track B + C1/C2：批准路径瘦身、presync 短路、批量状态、diff 复用、读缓存、紧凑状态 | `lib/tools/execution-and-review.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`lib/store.js`、`lib/config.js`、对应测试 | 批准路径 git 子进程 64→17（预算 ≤28；目标 ≤12 未达，差额为仓库/分支探针与必要的后置 presync）；批量 provisioning 状态写 5→1；8-item pass 读状态 1/轮；新写入状态体积 314,801B（≤700KB）；全量 352/352 绿 |
 | **PR-4** | `perf/stall-deadline-scheduling` | Track D：按最早截止时间调度看门狗 | `lib/orchestrator.js`、`lib/config.js`、`test/orchestrator.test.mjs` | 假时钟下单测：卡死恢复 ≤60s；无 stall 行为不变 |
 | **PR-5** | `perf/lead-tool-surface-and-schema-slimming` | Track E：Schema 压缩 + Lead 阶段化 | `lib/tools/*.js`、`lib/tool-matrix.js`、`index.js`、`bench/measure-payloads.mjs`、`test/plugin.test.mjs` | `tools.lead ≤ 11,800B`；协调阶段 ≤10,800B；回退开关有效 |
 | **PR-6** | `perf/state-hygiene-and-dispatch-governor` | Track C3 + F + G：冷数据默认策略评估、并发阀门、标准评审复用（默认关） | `lib/config.js`、`lib/orchestrator.js`、`lib/protocol.js`、`lib/tools/execution-and-review.js`、测试 | 20-item 状态体积目标；并发阀门单测；协议提示单测 |

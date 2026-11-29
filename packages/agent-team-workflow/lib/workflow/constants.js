@@ -72,6 +72,7 @@ export const PROPOSAL_TIMEOUT_MAX = 1440
 
 const MAX_EVENTS = 200
 const MAX_TEXT = 4000
+const DEFAULT_EVENT_DETAIL_MAX = 800
 
 /** Stable workflow error with a machine-readable code. */
 export class WorkflowError extends Error {
@@ -193,7 +194,11 @@ export function scopesOverlap(left, right) {
  * @param event - `{ type, actor, detail }`.
  */
 export function appendEvent(state, event) {
-  state.events.push({ at: event.at ?? new Date().toISOString(), type: event.type, actor: event.actor ?? 'system', detail: String(event.detail ?? '').slice(0, MAX_TEXT) })
+  const configured = Number(state?.settings?.eventDetailMaxChars)
+  const limit = Number.isFinite(configured) && configured > 0
+    ? Math.min(MAX_TEXT, Math.max(1, Math.trunc(configured)))
+    : DEFAULT_EVENT_DETAIL_MAX
+  state.events.push({ at: event.at ?? new Date().toISOString(), type: event.type, actor: event.actor ?? 'system', detail: String(event.detail ?? '').slice(0, limit) })
   if (state.events.length > MAX_EVENTS) state.events.splice(0, state.events.length - MAX_EVENTS)
 }
 
