@@ -24,6 +24,7 @@ import {
   stallNudgeMessage,
 } from './protocol.js'
 import { computeUsage } from './telemetry.js'
+import { computeWatchdogDelayMs } from './watchdog-scheduler.js'
 import { autoCleanupRunWorktrees, autoMergeApprovedWorktree, getWorktreeDiffSummary, provisionWorktrees, readRunHeadSha, runIntegrationVerify, toIntegrationGateRecord } from './worktree-manager.js'
 
 /**
@@ -41,6 +42,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
       startWatchdog: () => {},
       stopWatchdog: () => {},
       isWatchdogRunning: () => false,
+      nextWatchdogDelayMs: () => null,
       metricsSnapshot: () => ({ reconcilePasses: 0, reconcileDurationMs: 0, dispatchSuppressed: 0 }),
     }
   }
@@ -54,6 +56,8 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
   const lastRevByTeam = new Map()
   // Per-(team, action, target, item) stall tracking for graduated nudging & Lead escalation
   const stallTracker = new Map()
+  // Per-team nudge delay captured from run settings, used to schedule the next tick
+  const stallDelayByTeam = new Map()
   // Single-flight concurrency guards per team
   const inFlight = new Set()
   const inFlightPromises = new Map()
@@ -136,6 +140,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
           progress,
           firstWokenAt: currentNow,
           lastSentAt: currentNow,
+          delayMs: stallDelayByTeam.get(teamId) ?? (settings.stallNudgeDelaySeconds ?? 45) * 1000,
           nudgesSent: 0,
           sawRunning: false,
           escalated: false,
@@ -210,6 +215,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
     const memberMap = new Map(members.map((m) => [m.name, m]))
     let stateRev = Number.isInteger(state.rev) ? state.rev : 0
     lastRevByTeam.set(teamId, stateRev)
+    stallDelayByTeam.set(teamId, (state.settings?.stallNudgeDelaySeconds ?? settings.stallNudgeDelaySeconds ?? 45) * 1000)
 
     // Refresh stall tracking against current item progress and member activity
     const currentNow = now()
@@ -227,10 +233,13 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
         continue
       }
       if (entry.progress === null) entry.progress = currProg
+      entry.delayMs = stallDelayByTeam.get(teamId) ?? entry.delayMs
       const trackedMember = memberMap.get(entry.target)
       if (trackedMember?.status === 'running') {
         entry.sawRunning = true
         entry.lastSentAt = currentNow
+      } else if (trackedMember) {
+        entry.sawRunning = false
       }
     }
 
@@ -1022,10 +1031,8 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
   function computeNextWatchdogDelayMs() {
     const baseSec = settings.watchdogIntervalSeconds
     const maxSec = Math.max(baseSec, settings.watchdogMaxIntervalSeconds ?? 180)
-    if (idleStreaks.size === 0) return baseSec * 1000
-    const minStreak = Math.min(...idleStreaks.values())
-    const factor = Math.min(8, 2 ** Math.min(minStreak, 3))
-    return Math.min(maxSec, baseSec * factor) * 1000
+    const idleStreak = idleStreaks.size === 0 ? 0 : Math.min(...idleStreaks.values())
+    return computeWatchdogDelayMs({ baseSec, maxSec, idleStreak, stallEntries: stallTracker.values(), nowMs: now() })
   }
 
   function scheduleNextWatchdogTick() {
@@ -1047,7 +1054,8 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
             const prevRev = lastRevByTeam.get(teamKey)
             const res = await reconcile(agent, { watchdog: true })
             const currRev = lastRevByTeam.get(teamKey)
-            if ((res?.actionsTaken?.length ?? 0) > 0 || (currRev !== undefined && currRev !== prevRev)) {
+            const pendingStall = [...stallTracker.values()].some((entry) => entry.teamId === teamKey && !entry.escalated && !entry.sawRunning)
+            if ((res?.actionsTaken?.length ?? 0) > 0 || (currRev !== undefined && currRev !== prevRev) || pendingStall) {
               idleStreaks.set(teamKey, 0)
             } else {
               idleStreaks.set(teamKey, (idleStreaks.get(teamKey) ?? 0) + 1)
@@ -1089,6 +1097,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
     startWatchdog,
     stopWatchdog,
     isWatchdogRunning: () => watchdogRunning,
+    nextWatchdogDelayMs: () => computeNextWatchdogDelayMs(),
     metricsSnapshot,
   }
 }
