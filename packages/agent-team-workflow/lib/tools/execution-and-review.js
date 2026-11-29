@@ -108,13 +108,13 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
     {
       name: 'team_flow_report',
       description:
-        'Owner-only. Submit work report (summary, files, commands with exit_code, evidence) to hand item to reviewer.',
+        'Owner-only. Submit the work report to start review.',
       parameters: {
         type: 'object',
         properties: {
           item_id: { type: 'string' },
           summary: { type: 'string' },
-          files: { type: 'array', items: { type: 'string' }, description: 'Modified relative paths.' },
+          files: { type: 'array', items: { type: 'string' } },
           commands: {
             type: 'array',
             items: {
@@ -126,15 +126,13 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
               },
               required: ['command', 'exit_code'],
             },
-            description: 'Ran verification commands.',
           },
-          evidence: { type: 'array', items: { type: 'string' }, description: 'Quoted outputs/tests.' },
+          evidence: { type: 'array', items: { type: 'string' } },
           open_questions: { type: 'array', items: { type: 'string' } },
           risks: { type: 'array', items: { type: 'string' } },
-          deviation: { type: 'string', description: 'Brief/DoD deviation and rationale.' },
+          deviation: { type: 'string' },
           handoff_packet: {
             type: 'object',
-            description: 'Optional handoff metadata.',
             properties: {
               contract_id: { type: 'string' },
               entry: { type: 'string' },
@@ -407,7 +405,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
     {
       name: 'team_flow_review_submit',
       description:
-        'Reviewer-only. Submit verdict, findings, and evidence_checked (non-approvals require >=1 finding).',
+        'Reviewer verdict',
       parameters: {
         type: 'object',
         properties: {
@@ -419,14 +417,12 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
             items: {
               type: 'object',
               properties: {
-                id: { type: 'string' },
                 severity: { type: 'string', enum: ['blocker', 'major', 'minor', 'nit'] },
                 file: { type: 'string' },
                 line: { type: 'integer' },
                 claim: { type: 'string' },
-                suggestion: { type: 'string' },
               },
-              required: ['id', 'severity', 'claim'],
+              required: ['severity', 'claim'],
             },
           },
           evidence_checked: { type: 'array', items: { type: 'string' } },
@@ -616,7 +612,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
     {
       name: 'team_flow_review_respond',
       description:
-        'Owner-only. Answer open findings (fixed|rebut|accepted_risk) with evidence; all answered triggers next round.',
+        'Owner answers open findings with evidence.',
       parameters: {
         type: 'object',
         properties: {
@@ -629,11 +625,10 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
                 finding_id: { type: 'string' },
                 state: { type: 'string', enum: ['fixed', 'rebut', 'accepted_risk'] },
                 evidence: { type: 'string' },
-                note: { type: 'string', description: 'Required for rebut/accepted_risk.' },
+                note: { type: 'string' },
               },
               required: ['finding_id', 'state'],
             },
-            description: 'One per open finding.',
           },
         },
         required: ['item_id', 'responses'],
@@ -801,17 +796,17 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
     {
       name: 'team_flow_escalate',
       description:
-        'Raise a structured escalation to the Lead (blocking pauses gate) or, as Lead, resolve one.',
+        'Raise an escalation to the Lead, or resolve one as Lead.',
       parameters: {
         type: 'object',
         properties: {
           kind: { type: 'string', enum: ['blocker', 'conflict', 'scope_change', 'decision', 'arbitration'] },
           subject: { type: 'string' },
-          detail: { type: 'string', description: 'Context and attempts so far.' },
-          blocking: { type: 'boolean', description: 'Default true.' },
+          detail: { type: 'string' },
+          blocking: { type: 'boolean' },
           item_id: { type: 'string' },
-          escalation_id: { type: 'string', description: 'Lead-only: escalation to resolve.' },
-          resolution: { type: 'string', description: 'Lead-only: decision and rationale.' },
+          escalation_id: { type: 'string' },
+          resolution: { type: 'string' },
         },
       },
       output: jsonOutput({

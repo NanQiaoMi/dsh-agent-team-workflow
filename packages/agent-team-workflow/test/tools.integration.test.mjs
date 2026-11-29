@@ -1539,7 +1539,14 @@ test('plan-first: submit, block, approve, then report', () => {
     const planSettings = resolveSettings({ planFirst: true, autoApprovePlan: false, planApprover: 'lead' })
     const harness = createHarness(cwd)
     const store = createStore({ ctx: harness.ctx, settings: planSettings })
-    const tools = buildTools({ ctx: harness.ctx, settings: planSettings, store, version: 'test' })
+    const leadRefreshes = []
+    const tools = buildTools({
+      ctx: harness.ctx,
+      settings: planSettings,
+      store,
+      version: 'test',
+      refreshMemberTools: (_agent, memberName) => leadRefreshes.push(memberName),
+    })
     const impl = harness.addTeammate('impl')
     const rev = harness.addTeammate('rev')
     await byName(tools, 'team_flow_plan').execute(
@@ -1562,10 +1569,13 @@ test('plan-first: submit, block, approve, then report', () => {
     )
     assertOutput(byName(tools, 'team_flow_plan_approval'), submitted)
     assert.equal(submitted.plan.status, 'pending')
+    assert.ok(leadRefreshes.includes('lead'), 'submitting a plan refreshes the Lead tool surface')
     const blockedStatus = await byName(tools, 'team_flow_status').execute({}, { agent: harness.lead, signal: EXEC_SIGNAL })
     assert.ok(blockedStatus.next_actions.some((action) => action.includes('Plans awaiting approval')), 'the Lead is told a plan awaits approval')
+    const refreshesBeforeApproval = leadRefreshes.filter((name) => name === 'lead').length
     const approved = await byName(tools, 'team_flow_plan_approval').execute({ action: 'approve', item_id: 'W1' }, { agent: harness.lead, signal: EXEC_SIGNAL })
     assert.equal(approved.plan.status, 'approved')
+    assert.ok(leadRefreshes.filter((name) => name === 'lead').length > refreshesBeforeApproval, 'settling a plan refreshes the Lead tool surface')
     const reported = await byName(tools, 'team_flow_report').execute(reportArgs, { agent: impl, signal: EXEC_SIGNAL })
     assert.equal(reported.status, 'in_review')
   })

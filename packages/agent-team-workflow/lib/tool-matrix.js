@@ -72,12 +72,29 @@ export const ROLE_TOOL_MATRIX = Object.freeze({
  * @param {object} [options.settings] - workflow settings.
  * @param {string|null} [options.preset] - workflow preset name (e.g. 'fast-fix').
  * @param {object|null} [options.state] - current workflow run state.
+ * @param {string|null} [options.memberName] - membership.name, used for Lead stage pruning.
  * @returns {Set<string>|null} Set of allowed tool names, or null if all tools allowed.
  */
-export function resolveAllowedToolNames({ role = 'implementer', duties = [], settings = {}, preset = null, state = null } = {}) {
+export function resolveAllowedToolNames({ role = 'implementer', duties = [], settings = {}, preset = null, state = null, memberName = null } = {}) {
   if (settings.legacyAllTools === true || settings.roleToolScoping === false) return null
   const normalized = String(role || '').toLowerCase().trim()
-  if (normalized === 'lead') return null
+  if (normalized === 'lead') {
+    // The Lead matrix is a superset of every worker/reviewer role, so merging
+    // duties adds nothing; stage pruning only removes tools the current state
+    // cannot use.
+    const allowed = new Set(ROLE_TOOL_MATRIX.lead)
+    const stagePruning = settings.leadStageToolPruning !== false && state?.settings?.leadStageToolPruning !== false
+    if (!stagePruning) return allowed
+    const items = Array.isArray(state?.items) ? state.items : []
+    const ownsUnfinished = typeof memberName === 'string' && memberName.length > 0 &&
+      items.some((item) => item?.owner === memberName && item.status !== 'approved')
+    if (!ownsUnfinished) {
+      allowed.delete('team_flow_report')
+      allowed.delete('team_flow_review_respond')
+    }
+    if (!items.some((item) => item?.plan?.status === 'pending')) allowed.delete('team_flow_plan_approval')
+    return allowed
+  }
 
   const allowed = new Set()
   const baseRole = (normalized === 'worker' || normalized === 'teammate') ? 'implementer' : normalized

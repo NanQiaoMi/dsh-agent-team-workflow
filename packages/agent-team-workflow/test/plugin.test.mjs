@@ -23,6 +23,8 @@ import { filterToolsByRole, resolveAllowedToolNames } from '../lib/tool-matrix.j
 import { buildTools } from '../lib/tools.js'
 import * as W from '../lib/workflow.js'
 
+// A Lead with no run yet cannot report on an item it does not own or approve
+// a plan that does not exist; those three tools appear when the run needs them.
 const EXPECTED_TOOLS = [
   'team_dev_contract',
   'team_dev_lookup',
@@ -32,11 +34,8 @@ const EXPECTED_TOOLS = [
   'team_flow_git',
   'team_flow_item',
   'team_flow_plan',
-  'team_flow_plan_approval',
   'team_flow_read',
   'team_flow_repair',
-  'team_flow_report',
-  'team_flow_review_respond',
   'team_flow_review_submit',
   'team_flow_staff',
   'team_flow_status',
@@ -371,9 +370,80 @@ test('injectPolicy=false installs tools without prompt inputs', () => {
   return withWorkspace(async (cwd) => {
     const harness = createContext(cwd)
     apply(harness.ctx, { injectPolicy: false })
-    assert.equal(harness.tools.filter((entry) => entry.agent === harness.lead.id).length, 19)
+    assert.equal(harness.tools.filter((entry) => entry.agent === harness.lead.id).length, 16)
     assert.equal(harness.sections.length, 0)
     assert.equal(harness.contexts.length, 0)
+  })
+})
+
+test('Lead stage pruning adds owner-only and plan-approval tools only when needed', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createContext(cwd)
+    apply(harness.ctx, { planFirst: true, autoApprovePlan: false })
+    const leadNames = () => harness.tools.filter((entry) => entry.agent === harness.lead.id).map((entry) => entry.name)
+    assert.equal(leadNames().length, 16)
+    assert.ok(!leadNames().includes('team_flow_report'))
+    assert.ok(!leadNames().includes('team_flow_plan_approval'))
+
+    const planTool = harness.tools.find((entry) => entry.agent === harness.lead.id && entry.name === 'team_flow_plan')
+    await planTool.definition.execute(
+      {
+        objective: 'Lead coordinates and also owns one item',
+        acceptance_criteria: ['both items are reported'],
+        items: [{ id: 'W1', subject: 'Planned work', owner: 'worker', write_scopes: ['src/planned/'], definition_of_done: ['done'], reviewers: ['lead'] }],
+      },
+      { agent: harness.lead, signal: new AbortController().signal },
+    )
+
+    const itemId = 'W1'
+    const repairTool = harness.tools.find((entry) => entry.agent === harness.lead.id && entry.name === 'team_flow_repair')
+    const stateStore = createStore({ ctx: harness.ctx, settings: resolveSettings({ planFirst: true, autoApprovePlan: false }) })
+    const refresh = () => repairTool.definition.execute(
+      { item_id: itemId, action: 'reopen', reason: 'refresh tool surface' },
+      { agent: harness.lead, signal: new AbortController().signal },
+    )
+    const setOwner = (owner) => stateStore.mutateState(harness.lead, (state) => {
+      state.items.find((item) => item.id === itemId).owner = owner
+      return state
+    })
+
+    // A mid-run takeover gives the Lead an unfinished item; the next refresh
+    // must add the owner-only tools, and handing it back must remove them.
+    await setOwner('lead')
+    await refresh()
+    assert.ok(leadNames().includes('team_flow_report'), 'an owning Lead may report')
+    assert.ok(leadNames().includes('team_flow_review_respond'), 'an owning Lead may answer findings')
+
+    await setOwner('worker')
+    await refresh()
+    assert.ok(!leadNames().includes('team_flow_report'), 'a Lead that no longer owns work loses the report tool')
+    assert.ok(!leadNames().includes('team_flow_review_respond'))
+
+    // Put the item's plan in the pending state a teammate would create. The
+    // worker tool surface has no approval tool (approval is the Lead's job), so
+    // write the plan through the same store the plugin uses, then trigger the
+    // normal refresh path with a repair.
+    await stateStore.mutateState(harness.lead, (state) => {
+      W.submitPlan(state, { itemId, by: 'worker', plan: { steps: ['implement it'] }, autoApprove: false, now: new Date().toISOString() })
+      return state
+    })
+    await refresh()
+    assert.ok(leadNames().includes('team_flow_plan_approval'), 'a pending plan reveals the approval tool')
+
+    const approvalTool = harness.tools.find((entry) => entry.agent === harness.lead.id && entry.name === 'team_flow_plan_approval')
+    await approvalTool.definition.execute(
+      { action: 'approve', item_id: itemId },
+      { agent: harness.lead, signal: new AbortController().signal },
+    )
+    assert.ok(!leadNames().includes('team_flow_plan_approval'), 'settling the plan removes the approval tool')
+  })
+})
+
+test('leadStageToolPruning=false restores the full Lead surface', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createContext(cwd)
+    apply(harness.ctx, { leadStageToolPruning: false })
+    assert.equal(harness.tools.filter((entry) => entry.agent === harness.lead.id).length, 19)
   })
 })
 

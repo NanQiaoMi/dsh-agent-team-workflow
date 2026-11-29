@@ -53,6 +53,20 @@ const input = {
 const fakeCtx = { agentTeams: {}, agents: {}, tools: {} }
 const allTools = buildTools({ ctx: fakeCtx, settings: SETTINGS, store: {}, version: '1.25.0', tokenUsage: () => null, orchestrator: {} })
 const toolSchemas = (toolList) => toolList.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }))
+const schemasFor = (allowed) => bytes(toolSchemas(filterToolsByRole(allTools, allowed)))
+const leadAll = resolveAllowedToolNames({ role: 'lead', settings: { ...SETTINGS, leadStageToolPruning: false } })
+const leadCoordinate = resolveAllowedToolNames({
+  role: 'lead',
+  memberName: 'lead',
+  settings: SETTINGS,
+  state: { items: [{ owner: 'impl', status: 'pending' }] },
+})
+const leadPlanned = resolveAllowedToolNames({
+  role: 'lead',
+  memberName: 'lead',
+  settings: SETTINGS,
+  state: { items: [{ owner: 'impl', status: 'pending', plan: { status: 'pending' } }] },
+})
 
 const rows = [
   ['status.full', bytes(buildStatus(state, { ...input, detailItemId: null }))],
@@ -66,14 +80,16 @@ const rows = [
   ['policy.worker', bytes(buildPolicy(SETTINGS, 'implementer'))],
   ['policy.reviewer', bytes(buildPolicy(SETTINGS, 'reviewer'))],
   ['policy.lead', bytes(buildPolicy(SETTINGS))],
-  ['tools.lead', bytes(toolSchemas(allTools))],
-  ['tools.worker', bytes(toolSchemas(filterToolsByRole(allTools, resolveAllowedToolNames({ role: 'implementer', settings: SETTINGS }))))],
-  ['tools.worker.feature', bytes(toolSchemas(filterToolsByRole(allTools, resolveAllowedToolNames({ role: 'implementer', settings: SETTINGS, preset: 'feature' }))))],
-  ['tools.worker.fast-fix', bytes(toolSchemas(filterToolsByRole(allTools, resolveAllowedToolNames({ role: 'implementer', settings: SETTINGS, preset: 'fast-fix' }))))],
-  ['tools.reviewer', bytes(toolSchemas(filterToolsByRole(allTools, resolveAllowedToolNames({ role: 'reviewer', settings: SETTINGS }))))],
-  ['tools.reviewer.pr-review', bytes(toolSchemas(filterToolsByRole(allTools, resolveAllowedToolNames({ role: 'reviewer', settings: SETTINGS, preset: 'pr-review' }))))],
-  ['tools.reviewer.fast-fix', bytes(toolSchemas(filterToolsByRole(allTools, resolveAllowedToolNames({ role: 'reviewer', settings: SETTINGS, preset: 'fast-fix' }))))],
-  ['tools.verifier', bytes(toolSchemas(filterToolsByRole(allTools, resolveAllowedToolNames({ role: 'verifier', settings: SETTINGS }))))],
+  ['tools.lead', schemasFor(leadAll)],
+  ['tools.lead.coordinate', schemasFor(leadCoordinate)],
+  ['tools.lead.planned', schemasFor(leadPlanned)],
+  ['tools.worker', schemasFor(resolveAllowedToolNames({ role: 'implementer', settings: SETTINGS }))],
+  ['tools.worker.feature', schemasFor(resolveAllowedToolNames({ role: 'implementer', settings: SETTINGS, preset: 'feature' }))],
+  ['tools.worker.fast-fix', schemasFor(resolveAllowedToolNames({ role: 'implementer', settings: SETTINGS, preset: 'fast-fix' }))],
+  ['tools.reviewer', schemasFor(resolveAllowedToolNames({ role: 'reviewer', settings: SETTINGS }))],
+  ['tools.reviewer.pr-review', schemasFor(resolveAllowedToolNames({ role: 'reviewer', settings: SETTINGS, preset: 'pr-review' }))],
+  ['tools.reviewer.fast-fix', schemasFor(resolveAllowedToolNames({ role: 'reviewer', settings: SETTINGS, preset: 'fast-fix' }))],
+  ['tools.verifier', schemasFor(resolveAllowedToolNames({ role: 'verifier', settings: SETTINGS }))],
 ]
 
 const budgets = {
@@ -88,7 +104,9 @@ const budgets = {
   'policy.worker': 2200,
   'policy.reviewer': 1800,
   'policy.lead': 3200,
-  'tools.lead': 19000,
+  'tools.lead': 11800,
+  'tools.lead.coordinate': 9800,
+  'tools.lead.planned': 10500,
   'tools.worker': 11000,
   'tools.worker.feature': 8500,
   'tools.worker.fast-fix': 7500,
