@@ -24,21 +24,21 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
     {
       name: 'team_flow_item',
       description:
-        'Add a missing work item to the live run (same scope, DoD, and review rules as planned items).',
+        'Add a run item.',
       parameters: {
         type: 'object',
         properties: {
           action: { type: 'string', enum: ['create'] },
           subject: { type: 'string' },
-          role: { type: 'string', description: 'Default implementer.' },
+          role: { type: 'string' },
           write_scopes: { type: 'array', items: { type: 'string' } },
           definition_of_done: { type: 'array', items: { type: 'string' } },
-          owner: { type: 'string', description: '"self" (default), "open", or member name.' },
+          owner: { type: 'string' },
           blocked_by: { type: 'array', items: { type: 'string' } },
-          needs_review: { type: 'boolean', description: 'Default true.' },
+          needs_review: { type: 'boolean' },
           reviewers: { type: 'array', items: { type: 'string' } },
-          evidence_optional: { type: 'boolean', description: 'True only for read-only/research.' },
-          lease_minutes: { type: 'integer', description: 'Advisory claim lease minutes.' },
+          evidence_optional: { type: 'boolean' },
+          lease_minutes: { type: 'integer' },
           complexity: { type: 'string', enum: ['trivial', 'normal', 'complex'] },
           thinking_tier: { type: 'string', enum: ['off', 'low', 'medium', 'high', 'max', 'inherit'] },
           review_depth: { type: 'string', enum: ['auto', 'light', 'standard', 'deep'] },
@@ -163,16 +163,16 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
     {
       name: 'team_flow_talk',
       description:
-        'Peer channel: send a message to a teammate or "team" and record it on the board.',
+        'Peer channel: message a teammate or "team".',
       parameters: {
         type: 'object',
         properties: {
-          target: { type: 'string', description: 'Teammate name or "team".' },
-          kind: { type: 'string', enum: [...W.CHANNEL_KINDS], description: 'Default "note".' },
+          target: { type: 'string' },
+          kind: { type: 'string', enum: [...W.CHANNEL_KINDS] },
           text: { type: 'string' },
           item_id: { type: 'string' },
           finding_id: { type: 'string' },
-          reply_to: { type: 'string', description: 'Channel message id being answered.' },
+          reply_to: { type: 'string' },
         },
         required: ['target', 'text'],
         additionalProperties: false,
@@ -233,7 +233,7 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
     {
       name: 'team_flow_work',
       description:
-        'Peer work coordination: claim/release open-queue items, request/take reviews, or hand off items.',
+        'Peer work: claim/release, review, or hand off items.',
       parameters: {
         type: 'object',
         properties: {
@@ -242,11 +242,11 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
             enum: ['claim', 'release', 'request_review', 'take_review', 'handoff_offer', 'handoff_accept', 'handoff_decline'],
           },
           item_id: { type: 'string' },
-          reviewer: { type: 'string', description: 'request_review: peer name (omit for open).' },
-          to: { type: 'string', description: 'handoff_offer: target peer.' },
+          reviewer: { type: 'string' },
+          to: { type: 'string' },
           reason: { type: 'string' },
           note: { type: 'string' },
-          lease_minutes: { type: 'integer', description: 'Claim lease minutes (default 30).' },
+          lease_minutes: { type: 'integer' },
         },
         required: ['action', 'item_id'],
         additionalProperties: false,
@@ -382,19 +382,19 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
     {
       name: 'team_flow_decide',
       description:
-        'Peer decision protocol: propose/vote/withdraw DoD, scope, or policy changes; Lead resolves ties.',
+        'Peer decision: propose/vote/withdraw; Lead resolves.',
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['propose', 'vote', 'withdraw', 'resolve'], description: 'resolve is Lead-only.' },
-          kind: { type: 'string', enum: [...W.PROPOSAL_KINDS], description: 'propose: proposal kind.' },
-          item_id: { type: 'string', description: 'propose: item id (omit for team-wide).' },
-          text: { type: 'string', description: 'propose: change and rationale.' },
+          action: { type: 'string', enum: ['propose', 'vote', 'withdraw', 'resolve'] },
+          kind: { type: 'string', enum: [...W.PROPOSAL_KINDS] },
+          item_id: { type: 'string' },
+          text: { type: 'string' },
           proposal_id: { type: 'string' },
           vote: { type: 'string', enum: ['yes', 'no', 'abstain'] },
           comment: { type: 'string' },
-          timeout_minutes: { type: 'integer', description: 'propose: auto-settle minutes (1-1440).' },
-          outcome: { type: 'string', enum: ['accepted', 'rejected'], description: 'resolve: Lead decision.' },
+          timeout_minutes: { type: 'integer' },
+          outcome: { type: 'string', enum: ['accepted', 'rejected'] },
         },
         required: ['action'],
         additionalProperties: false,
@@ -498,13 +498,13 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
     {
       name: 'team_flow_read',
       description:
-        'Read collaboration inbox: channel tail, proposals, open queue, review invites, handoffs, and item thread.',
+        'Read inbox: channel, proposals, queue, reviews, handoffs.',
       parameters: {
         type: 'object',
         properties: {
-          item_id: { type: 'string', description: 'Include item thread/handoffs.' },
-          archive_item_id: { type: 'string', description: 'Retrieve archived item report/reviews.' },
-          limit: { type: 'integer', description: 'Channel messages limit (default 30, max 100).' },
+          item_id: { type: 'string' },
+          archive_item_id: { type: 'string' },
+          limit: { type: 'integer' },
         },
         additionalProperties: false,
       },

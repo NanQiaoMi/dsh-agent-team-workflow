@@ -250,6 +250,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   roleToolScoping: true,
   /** Prune redundant collaboration/devkit tools in fast-fix, feature, and pr-review presets when inactive. */
   presetToolPruning: true,
+  /** Prune Lead tools it cannot use in the current run state (owner-only and pending plan approval tools). */
+  leadStageToolPruning: true,
   /** Pre-flight check in team_flow_report: fail fast on non-zero exit codes. */
   preReportCheck: true,
   /** Require at least one minor/major finding for request_changes (disallows pure nit rework). */
@@ -468,6 +470,7 @@ export function resolveSettings(raw = {}) {
     legacyAllTools: readBool(config.legacyAllTools, DEFAULT_SETTINGS.legacyAllTools),
     roleToolScoping: readBool(config.roleToolScoping, DEFAULT_SETTINGS.roleToolScoping),
     presetToolPruning: readBool(config.presetToolPruning, DEFAULT_SETTINGS.presetToolPruning),
+    leadStageToolPruning: readBool(config.leadStageToolPruning, DEFAULT_SETTINGS.leadStageToolPruning),
     preReportCheck: readBool(config.preReportCheck, DEFAULT_SETTINGS.preReportCheck),
     nitTolerance: readBool(config.nitTolerance, DEFAULT_SETTINGS.nitTolerance),
     archiveApprovedItems: readBool(config.archiveApprovedItems, DEFAULT_SETTINGS.archiveApprovedItems),
@@ -552,6 +555,7 @@ export function runSettings(settings) {
     legacyAllTools: settings.legacyAllTools,
     roleToolScoping: settings.roleToolScoping,
     presetToolPruning: settings.presetToolPruning,
+    leadStageToolPruning: settings.leadStageToolPruning,
     preReportCheck: settings.preReportCheck,
     nitTolerance: settings.nitTolerance,
     archiveApprovedItems: settings.archiveApprovedItems,

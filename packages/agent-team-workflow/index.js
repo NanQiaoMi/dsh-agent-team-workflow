@@ -101,12 +101,18 @@ export function apply(ctx, config = {}) {
       settings,
       preset: state?.preset ?? null,
       state,
+      memberName: membership.name,
     })
     const targetTools = filterToolsByRole(tools, allowedNames)
+    const targetNames = new Set(targetTools.map((def) => def.name))
+    for (const [name, dispose] of entry.toolDisposers) {
+      if (targetNames.has(name)) continue
+      dispose()
+      entry.toolDisposers.delete(name)
+    }
     for (const def of targetTools) {
-      if (entry.registeredNames.has(def.name)) continue
-      entry.extraDisposers.push(agent.ctx.tools.register(def))
-      entry.registeredNames.add(def.name)
+      if (entry.toolDisposers.has(def.name)) continue
+      entry.toolDisposers.set(def.name, agent.ctx.tools.register(def))
     }
   }
 
@@ -192,15 +198,12 @@ export function apply(ctx, config = {}) {
       settings,
       preset: state?.preset ?? null,
       state,
+      memberName: membership.name,
     })
     const scopedTools = filterToolsByRole(tools, allowedNames)
 
-    const dispose = install(agent, ctx, { settings, tools: scopedTools, store, policy, thinkingRouter })
-    installed.set(agent, {
-      dispose,
-      registeredNames: new Set(scopedTools.map((def) => def.name)),
-      extraDisposers: [],
-    })
+    const { dispose, toolDisposers } = install(agent, ctx, { settings, tools: scopedTools, store, policy, thinkingRouter })
+    installed.set(agent, { dispose, toolDisposers })
     // Warm the prompt-context summary so the first step already sees the run
     // instead of waiting for the member to call a tool. Best effort: a missing
     // or unreadable board is not an installation failure.
@@ -209,9 +212,6 @@ export function apply(ctx, config = {}) {
 
   const disposeEntry = (entry) => {
     if (!entry) return
-    if (Array.isArray(entry.extraDisposers)) {
-      for (const extra of [...entry.extraDisposers].reverse()) extra()
-    }
     entry.dispose?.()
   }
 
@@ -294,11 +294,13 @@ export function apply(ctx, config = {}) {
  * @param agent - exact live Team member.
  * @param ctx - plugin context (root) for shared services.
  * @param options - `{ settings, tools, store, policy }`.
- * @returns disposer that unwinds every registration in reverse order.
+ * @returns `{ dispose, toolDisposers }`; `toolDisposers` is keyed by tool name so
+ *   a later refresh can remove a tool the member may no longer use.
  */
 function install(agent, ctx, options) {
   const scoped = agent.ctx
   const disposers = []
+  const toolDisposers = new Map()
   const register = (disposer) => disposers.push(disposer)
   try {
     if (options.settings.injectPolicy) {
@@ -318,14 +320,22 @@ function install(agent, ctx, options) {
         }),
       )
     }
-    for (const definition of options.tools) register(scoped.tools.register(definition))
+    for (const definition of options.tools) {
+      toolDisposers.set(definition.name, scoped.tools.register(definition))
+    }
     if (options.thinkingRouter) register(options.thinkingRouter.install(agent))
   } catch (error) {
+    for (const dispose of [...toolDisposers.values()].reverse()) dispose()
     for (const dispose of disposers.reverse()) dispose()
     throw error
   }
-  return () => {
-    for (const dispose of disposers.reverse()) dispose()
+  return {
+    toolDisposers,
+    dispose: () => {
+      for (const dispose of [...toolDisposers.values()].reverse()) dispose()
+      toolDisposers.clear()
+      for (const dispose of disposers.reverse()) dispose()
+    },
   }
 }
 

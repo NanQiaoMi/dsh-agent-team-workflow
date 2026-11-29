@@ -44,7 +44,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
     {
       name: 'team_flow_plan',
       description:
-        'Lead-only. Create workflow run with disjoint-scope items, DoD, dependencies, and reviewers; returns task ids and spawn briefs.',
+        'Lead-only. Create a run with scoped items, DoD, deps, and reviewers.',
       parameters: {
         type: 'object',
         properties: {
@@ -56,17 +56,17 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
             items: {
               type: 'object',
               properties: {
-                id: { type: 'string', description: 'Short id e.g. W1.' },
+                id: { type: 'string' },
                 subject: { type: 'string' },
-                owner: { type: 'string', description: 'Owner name (never "lead"); omit for open queue.' },
-                assignment: { type: 'string', enum: ['lead', 'open'], description: 'lead (default) or open queue.' },
-                role: { type: 'string', description: 'implementer|verifier|researcher|architect|writer.' },
-                write_scopes: { type: 'array', items: { type: 'string' }, description: 'Relative paths; disjoint within a wave.' },
-                blocked_by: { type: 'array', items: { type: 'string' }, description: 'Prerequisite item ids.' },
+                owner: { type: 'string' },
+                assignment: { type: 'string', enum: ['lead', 'open'] },
+                role: { type: 'string' },
+                write_scopes: { type: 'array', items: { type: 'string' } },
+                blocked_by: { type: 'array', items: { type: 'string' } },
                 definition_of_done: { type: 'array', items: { type: 'string' } },
-                needs_review: { type: 'boolean', description: 'Default true.' },
-                reviewers: { type: 'array', items: { type: 'string' }, description: 'Independent reviewers (not owner).' },
-                evidence_optional: { type: 'boolean', description: 'True only for read-only/research.' },
+                needs_review: { type: 'boolean' },
+                reviewers: { type: 'array', items: { type: 'string' } },
+                evidence_optional: { type: 'boolean' },
                 complexity: { type: 'string', enum: ['trivial', 'normal', 'complex'] },
                 thinking_tier: { type: 'string', enum: ['off', 'low', 'medium', 'high', 'max', 'inherit'] },
                 review_depth: { type: 'string', enum: ['auto', 'light', 'standard', 'deep'] },
@@ -74,7 +74,6 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
               },
               required: ['subject', 'definition_of_done'],
             },
-            description: 'Planned items.',
           },
           workers: {
             type: 'array',
@@ -84,9 +83,8 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
                 { type: 'object', properties: { name: { type: 'string' }, role: { type: 'string' } }, required: ['name'] },
               ],
             },
-            description: 'Open-queue pool: name or {name,role}.',
           },
-          replace: { type: 'boolean', description: 'Archive existing run and restart.' },
+          replace: { type: 'boolean' },
           preset: { type: 'string', enum: ['fast-fix', 'feature', 'pr-review', 'deep-audit'] },
         },
         required: ['objective', 'acceptance_criteria', 'items'],
@@ -418,13 +416,13 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
     {
       name: 'team_flow_status',
       description:
-        'Read board state, items, review state, and next_actions. Call first and after peer messages.',
+        'Read board state, items, reviews, and next actions.',
       parameters: {
         type: 'object',
         properties: {
-          item_id: { type: 'string', description: 'Include full report/reviews for item.' },
-          view: { type: 'string', enum: ['brief', 'full'], description: 'brief (compact) or full.' },
-          since_rev: { type: 'integer', description: 'Return {unchanged:true} if rev matches.' },
+          item_id: { type: 'string' },
+          view: { type: 'string', enum: ['brief', 'full'] },
+          since_rev: { type: 'integer' },
         },
         additionalProperties: false,
       },
@@ -902,6 +900,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           artifacts: {},
         })
         triggerOrchestrator(agent)
+        refreshMemberTools?.(agent, 'lead', state)
         if (action === 'reassign') refreshMemberTools?.(agent, item.owner, state)
         else if (action === 'reset_review') refreshMemberTools?.(agent, W.pendingReview(item)?.reviewer ?? null, state)
         return {
@@ -1139,9 +1138,11 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           throw new Error(`unknown team_flow_plan_approval action "${action}"`)
         })
         if (action === 'submit' && plan !== null && plan.status === 'pending') {
+          refreshMemberTools?.(agent, 'lead', null)
           const failure = await sendPeer(ctx, agent, 'lead', `[PLAN] ${membership.name} submitted a plan for ${itemId}: ${plan.steps.length} step(s); approve with team_flow_plan_approval {action:"approve", item_id:"${itemId}"}.`, exec.signal)
           if (failure !== null) warnings.push(failure)
         }
+        if ((action === 'approve' || action === 'reject') && plan !== null) refreshMemberTools?.(agent, 'lead', null)
         return { action, item_id: itemId, plan, warnings }
       },
     },

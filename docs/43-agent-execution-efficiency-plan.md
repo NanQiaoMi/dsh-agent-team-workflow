@@ -38,7 +38,7 @@
 
 ### 1.2 测试与仓库状态
 
-- `packages/agent-team-workflow`：`origin/main` 实测 **332/332 通过，27.1s**；PR-1 新增 4 条运行时计数器测试后 **336/336**；PR-2 新增 11 条验证经济性测试后 **347/347 通过，34.1s**；PR-3 新增 5 条关键路径/状态 I/O 测试后 **352/352 通过，35.4s**；PR-4 新增 3 条看门狗调度测试后 **355/355 通过，28.2s**（2026-11-29）。早期在主工作区测到的 336 条包含了当时未提交的 sandbox 测试，不计入本基线。
+- `packages/agent-team-workflow`：`origin/main` 实测 **332/332 通过，27.1s**；PR-1 新增 4 条运行时计数器测试后 **336/336**；PR-2 新增 11 条验证经济性测试后 **347/347 通过，34.1s**；PR-3 新增 5 条关键路径/状态 I/O 测试后 **352/352 通过，35.4s**；PR-4 新增 3 条看门狗调度测试后 **355/355 通过，28.2s**（2026-11-29）；PR-5 新增 6 条工具表面测试后 **361/361 通过，36.1s**（2026-11-30）。早期在主工作区测到的 336 条包含了当时未提交的 sandbox 测试，不计入本基线。
 - 工作区当前存在未提交的 sandbox 修复分支改动（`fix/sandbox-workflow-prefix-and-worktree-scope-guard`）；本计划落地时应先让该修复合并，再从最新 `main` 切分支。
 - `bench/measure-payloads.mjs` 只测静态字节，**没有墙钟、subprocess 次数、重复执行次数等运行时门禁**。
 
@@ -71,7 +71,7 @@
 | `tools.lead`（协调阶段） | 14,153 B | **≤11,800 B（-17%）**；阶段化后 ≤10,800 B | `measure-payloads --check` 新增行 |
 | `state.json` 体积（20 items + 200 条满长事件） | **987,586 B** | **≤700,000 B（-29%）**（紧凑 JSON + 事件截断 + 冷数据归档） | runtime bench 夹具 |
 | 运行时回归门禁 | 无 | `bench/measure-runtime.mjs --check` 纳入 CI | CI |
-| 全量测试 | 355/355（PR-4 后；origin/main 332，PR-1 +4，PR-2 +11，PR-3 +5，PR-4 +3） | **保持全绿并新增 ≥30 条回归** | `node --test` |
+| 全量测试 | 361/361（PR-5 后；origin/main 332，PR-1 +4，PR-2 +11，PR-3 +5，PR-4 +3，PR-5 +6） | **保持全绿并新增 ≥30 条回归** | `node --test` |
 
 > 说明：token 与墙钟的绝对值依赖具体仓库的测试套件时长，因此上表只锁定**可确定性复现的结构性指标**（执行次数、子进程数、读取次数、时延上界、字节数）。真实收益用 PR-1 建立的 bench 与 PR-7 的 live A/B 记录，不用估算值代替实测。
 >
@@ -132,6 +132,24 @@
 - 只把「未升级的 stall 条目」纳入截止时间；升级给 Lead 后不再占用看门狗，退避恢复正常。
 - 计划中的 `earliestCooldownDeadline`（可选）本次未实现：失败的通知不会写入 cooldown（只有成功发送才记录），没有可调度的重试截止时间；对已成功的 worktree-conflict 通知提前唤醒只会增加噪音。
 - PR-4 新增 3 条测试（`test/pr4-watchdog-scheduling.test.mjs`），全量 355/355 通过（28.2s）；architecture、payload、runtime bench `--check` 全绿。
+
+#### 2.1.5 PR-5 实测（2026-11-30，Node 22.14 / macOS）
+
+| 指标 | PR-4 基线 | PR-5 实测 | 预算 / 目标 |
+|---|---:|---:|---:|
+| `team_flow_plan` schema | 2,177 B | **1,546 B** | ≤1,600 |
+| `team_flow_item` schema | 1,300 B | **997 B** | ≤1,000 |
+| `team_flow_report` schema | 1,132 B | **859 B** | ≤950 |
+| `team_flow_review_submit` schema | 991 B | **850 B** | ≤850 |
+| `tools.lead`（全量 19 个） | 14,153 B | **11,356 B** | ≤11,800 |
+| `tools.lead.coordinate`（16 个） | — | **9,364 B** | ≤10,800 |
+| `tools.lead.planned`（17 个，含待批计划） | — | **10,036 B** | ≤10,500（bench 预算） |
+| `policy.lead` / `worker` / `reviewer` | 1,875 / 1,644 / 1,208 B | **2,069 / 1,729 / 1,335 B** | ≤3,200 / 2,200 / 1,800 |
+
+- E1：压缩/删除工具参数 `description`，把操作要点移入对应角色 Policy；`team_flow_review_submit` 的 `findings[].id`（execute 自动生成）与 `findings[].suggestion`（仍被接受，Policy 保留提示）不再出现在 Schema 中，换取 141B 的达标空间。
+- E2：Lead 默认只有 16 个启动工具；出现待批准计划时动态补回 `team_flow_plan_approval`，计划结算后移除；Lead 拥有未完成 item 时补回 `team_flow_report`/`team_flow_review_respond`，不再拥有时移除。`leadStageToolPruning:false` 或 `legacyAllTools:true` 回退 19 个。
+- 当前协议（`assertMemberName`、plan/createItem 校验）仍禁止 Lead 成为 item owner，因此 owner-only 的补回分支目前是防御性逻辑；单测通过状态注入锁定「补回/移除」，后续若开放 Lead 接管无需再改工具层。
+- PR-5 新增 6 条测试（`test/pr5-tool-surface.test.mjs` 4 条 + `test/plugin.test.mjs` 2 条），全量 361/361 通过（36.1s）；architecture、payload、runtime bench `--check` 全绿。
 
 ### 2.2 明确不做（Non-Goals）
 
@@ -314,6 +332,14 @@
 3. `legacyAllTools` / `leadStageToolPruning=false` 回退到 19 个工具；
 4. 全量测试通过，无工具缺失回归。
 
+**落地（PR-5）**：
+
+- E1 的 Top 4 全部达标（1,546 / 997 / 859 / 850B）；`tools.lead` 从 14,153B 降到 11,356B。Policy 仍有余量（lead 2,069/3,200、worker 1,729/2,200、reviewer 1,335/1,800），因此把操作要点放进 Policy 没有引发预算回退。
+- `team_flow_review_submit` 的 `findings[].id` 由 execute 自动生成，`findings[].suggestion` 仍被接受；二者从 Schema 移除后共省 62B，配合顶层 description 压缩达到 850B 目标。评审 Policy 仍提示可选 `suggestion`。
+- E2 的 `resolveAllowedToolNames` 对 lead 返回 `Set`；`install()` 返回 `Map<name, dispose>`，`syncAgentTools` 在 refresh 时增删工具。新增 `team_flow_plan_approval` 提交/批准后的 lead refresh，以及 repair 后的 lead refresh。
+- 当前协议仍禁止 Lead 成为 item owner（`assertMemberName` 与 plan/createItem 校验），owner-only 分支暂无正常入口；保留该分支并用状态注入单测锁定，避免以后开放接管时再改工具层。
+- 计划中的「`planFirst` 未开启就移除 plan_approval」条件简化为「无 pending plan 就移除」：没有待批计划时即使 `planFirst` 开启也无事可做，且有 pending 计划时 `planFirst` 必然开启。
+
 ---
 
 ### Track F（P2）· 派发并发治理
@@ -412,7 +438,7 @@
 | **PR-2** | `perf/content-addressed-verify-cache` | Track A：验证缓存 + 去重 + 超时配置 + 可选并行 | `lib/verify-cache.js`、`lib/verify-command.js`、`lib/git.js`、`lib/store.js`、`lib/tools/execution-and-review.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`lib/tools/plan-and-gate.js`、`lib/config.js`、`bench/measure-runtime.mjs`、`test/verify-cache.test.mjs` | 同 tree 只真跑一次；失败只短缓存；超时/并发开关生效；PR-1 bench 从 6 次降到 1 次；全量测试绿 |
 | **PR-3** | `perf/approval-hot-path-and-state-io` | Track B + C1/C2：批准路径瘦身、presync 短路、批量状态、diff 复用、读缓存、紧凑状态 | `lib/tools/execution-and-review.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`lib/store.js`、`lib/config.js`、对应测试 | 批准路径 git 子进程 64→17（预算 ≤28；目标 ≤12 未达，差额为仓库/分支探针与必要的后置 presync）；批量 provisioning 状态写 5→1；8-item pass 读状态 1/轮；新写入状态体积 314,801B（≤700KB）；全量 352/352 绿 |
 | **PR-4** | `perf/stall-deadline-scheduling` | Track D：按最早截止时间调度看门狗 | `lib/watchdog-scheduler.js`、`lib/orchestrator.js`、`test/pr4-watchdog-scheduling.test.mjs` | 假时钟下：pending stall 把 180s 退避压到截止时间（已过期则 250ms）；无 stall 保持 30/60/120/180s；运行级 nudge 延迟同步影响调度；全量 355/355 绿 |
-| **PR-5** | `perf/lead-tool-surface-and-schema-slimming` | Track E：Schema 压缩 + Lead 阶段化 | `lib/tools/*.js`、`lib/tool-matrix.js`、`index.js`、`bench/measure-payloads.mjs`、`test/plugin.test.mjs` | `tools.lead ≤ 11,800B`；协调阶段 ≤10,800B；回退开关有效 |
+| **PR-5** | `perf/lead-tool-surface-and-schema-slimming` | Track E：Schema 压缩 + Lead 阶段化 | `lib/tools/*.js`、`lib/tool-matrix.js`、`lib/config.js`、`index.js`、`bench/measure-payloads.mjs`、`test/pr5-tool-surface.test.mjs`、`test/plugin.test.mjs` | `tools.lead` 14,153→11,356B（≤11,800）；协调阶段 9,364B（≤10,800）；Top4 1,546/997/859/850B 达标；回退开关单测有效；全量 361/361 绿 |
 | **PR-6** | `perf/state-hygiene-and-dispatch-governor` | Track C3 + F + G：冷数据默认策略评估、并发阀门、标准评审复用（默认关） | `lib/config.js`、`lib/orchestrator.js`、`lib/protocol.js`、`lib/tools/execution-and-review.js`、测试 | 20-item 状态体积目标；并发阀门单测；协议提示单测 |
 | **PR-7** | `docs/v25-efficiency-evidence` | 实测 A/B 与收尾：live run 证据、`docs/42` 路线图标记、AGENTS/DECISIONS 同步 | `docs/evidence/live-v25/*`、`docs/42-*.md`、`AGENTS.md`、`docs/DECISIONS.md` | 有真实 run 的 token/墙钟对比；全套门禁绿 |
 
