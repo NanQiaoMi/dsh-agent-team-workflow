@@ -222,6 +222,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoNotifyConverged: true,
   /** Automatically evaluate quality gates and finalize run when all items are approved without manual Lead command. */
   autoFinalize: false,
+  /** Maximum workers awake on unfinished items at once; 0 disables the governor. */
+  maxActiveWorkers: 0,
   /** Interval in seconds for the liveness watchdog timer (0 disables the timer). */
   watchdogIntervalSeconds: 30,
   /** Maximum interval in seconds for adaptive watchdog backoff when run rev is idle. */
@@ -268,6 +270,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   defaultReviewDepth: 'auto',
   /** Require explicit dod_checks on deep-depth approvals. */
   strictReviewRubric: false,
+  /** Let standard-depth reviewers reuse a matching host-verified snapshot after sampling one check. */
+  reviewReuseHostVerify: false,
 })
 
 function clampInt(value, fallback, min, max) {
@@ -456,6 +460,7 @@ export function resolveSettings(raw = {}) {
     autoWakeReviewers: readBool(config.autoWakeReviewers, DEFAULT_SETTINGS.autoWakeReviewers),
     autoNotifyConverged: readBool(config.autoNotifyConverged, DEFAULT_SETTINGS.autoNotifyConverged),
     autoFinalize: readBool(config.autoFinalize, DEFAULT_SETTINGS.autoFinalize),
+    maxActiveWorkers: clampInt(config.maxActiveWorkers, DEFAULT_SETTINGS.maxActiveWorkers, 0, 8),
     watchdogIntervalSeconds: clampInt(config.watchdogIntervalSeconds, DEFAULT_SETTINGS.watchdogIntervalSeconds, 0, 3600),
     watchdogMaxIntervalSeconds: clampInt(config.watchdogMaxIntervalSeconds, DEFAULT_SETTINGS.watchdogMaxIntervalSeconds, 30, 3600),
     maxStallNudges: clampInt(config.maxStallNudges, DEFAULT_SETTINGS.maxStallNudges, 0, 5),
@@ -485,6 +490,7 @@ export function resolveSettings(raw = {}) {
       return d === 'light' || d === 'standard' || d === 'deep' ? d : 'auto'
     })(),
     strictReviewRubric: readBool(config.strictReviewRubric, DEFAULT_SETTINGS.strictReviewRubric),
+    reviewReuseHostVerify: readBool(config.reviewReuseHostVerify, DEFAULT_SETTINGS.reviewReuseHostVerify),
   })
 }
 
@@ -544,6 +550,7 @@ export function runSettings(settings) {
     autoWakeReviewers: settings.autoWakeReviewers,
     autoNotifyConverged: settings.autoNotifyConverged,
     autoFinalize: settings.autoFinalize,
+    maxActiveWorkers: settings.maxActiveWorkers,
     watchdogIntervalSeconds: settings.watchdogIntervalSeconds,
     watchdogMaxIntervalSeconds: settings.watchdogMaxIntervalSeconds,
     maxStallNudges: settings.maxStallNudges,
@@ -564,5 +571,6 @@ export function runSettings(settings) {
     parallelReviews: settings.parallelReviews,
     defaultReviewDepth: settings.defaultReviewDepth,
     strictReviewRubric: settings.strictReviewRubric,
+    reviewReuseHostVerify: settings.reviewReuseHostVerify,
   }
 }

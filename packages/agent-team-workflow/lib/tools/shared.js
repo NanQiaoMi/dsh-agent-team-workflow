@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process'
 
 import { fireHooks } from '../hooks.js'
 import * as W from '../workflow.js'
-import { getWorktreeDiffSummary } from '../worktree-manager.js'
+import { getWorktreeDiffSummary, readWorktreeHeadSha } from '../worktree-manager.js'
 
 export const REPEATED_FAILURE_THRESHOLD = 3
 const FAILURE_TRACKER_MAX = 256
@@ -338,15 +338,7 @@ export async function reviewDiffFor({ ctx, cwd, state, item, settings, sinceSha 
 
 /** Resolve the current HEAD SHA inside an item's isolated worktree, if any. */
 export function resolveWorktreeHead(item) {
-  const wtPath = item?.git?.worktreePath
-  if (typeof wtPath !== 'string' || wtPath.length === 0) return Promise.resolve(item?.git?.sha ?? null)
-  return new Promise((resolve) => {
-    execFile('git', ['rev-parse', 'HEAD'], { cwd: wtPath, timeout: 2000, encoding: 'utf8' }, (err, stdout) => {
-      if (err) return resolve(item?.git?.sha ?? null)
-      const sha = typeof stdout === 'string' ? stdout.trim() : ''
-      resolve(sha.length > 0 ? sha : (item?.git?.sha ?? null))
-    })
-  })
+  return readWorktreeHeadSha(item)
 }
 
 /** Truncate one model-supplied string before it enters the board. */

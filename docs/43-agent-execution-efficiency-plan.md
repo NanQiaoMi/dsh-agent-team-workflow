@@ -151,6 +151,21 @@
 - 当前协议（`assertMemberName`、plan/createItem 校验）仍禁止 Lead 成为 item owner，因此 owner-only 的补回分支目前是防御性逻辑；单测通过状态注入锁定「补回/移除」，后续若开放 Lead 接管无需再改工具层。
 - PR-5 新增 6 条测试（`test/pr5-tool-surface.test.mjs` 4 条 + `test/plugin.test.mjs` 2 条），全量 361/361 通过（36.1s）；architecture、payload、runtime bench `--check` 全绿。
 
+#### 2.1.6 PR-6 实测（2026-11-30，Node 22.14 / macOS）
+
+| 指标 | 结果 | 预算 / 目标 |
+|---|---:|---:|
+| `state.bytes.20-items`（`archiveApprovedItems:false`） | **314,880 B** | ≤400,000 / ≤700,000 |
+| 6 个解锁 item + `maxActiveWorkers:2` 首轮 dispatch | **2 条**（抑制 4） | 2 |
+| 释放 1 个槽位后的补发 | **1 条**（worker-3） | ≥1 |
+| `maxActiveWorkers:0` 首轮 dispatch | **6 条**（抑制 0） | 6 |
+| `report.md` 的 `dispatchSuppressed` 行 | 出现 | 可观测 |
+
+- C3：20-item 热态 314,880B 已低于 400,000B 回归预算，且远低于 700,000B 的 v2.5 目标；归档只把报告/评审细节移出热态，收益不足以抵消 dashboard 直接可读性的损失，因此 `archiveApprovedItems` 保持默认 `false`。归档回读与 gate 兼容继续由 `test/efficiency.test.mjs` 锁定。
+- F：新增 `lib/dispatch-governor.js`；`wake-worker` 与 `lazy-spawn-worker` 在超过上限时不入队、不标记已通知，item 保持 READY，等 worker 完成（state rev 变化）或 watchdog 下一 tick 重新竞争槽位。每次拒绝累加 `dispatchSuppressed`，并随 gate/finalize 快照进 `state.orchestratorMetrics`。
+- G1：新增 `reviewReuseHostVerify`（默认 `false`）；仅在 `standard` 深度、快照 SHA 与当前 HEAD 完全一致、且 run 配置的全部验证命令都被成功（或 allowedFailure）覆盖时追加「可复用但须抽样」提示；`deep`/`light` 与 flag 关闭时行为不变，且不做额外 git 探测。
+- PR-6 新增 7 条测试（`test/pr6-dispatch-and-review-reuse.test.mjs`），全量 368/368 通过（23.8s）；architecture、payload、runtime bench `--check` 全绿。
+
 ### 2.2 明确不做（Non-Goals）
 
 - **不降低验证强度**：缓存只在 `(tree SHA, command, cwd)` 完全一致且缓存未过期时复用；失败结果只做 60s 短缓存，且不会污染成功结果；脏工作区不落缓存；`deep` 评审仍可要求抽检。
@@ -273,6 +288,8 @@
 - `archiveApprovedItems` 先保持默认 `false`；PR-1 bench 量化 20-item 状态体积后，若收益显著则在 v2.6 默认开启（`team_flow_read { archive_item_id }` 已支持回读）。
 - 若开启，需验证看板「已批准项详情」仍可通过 `team_flow_read` 取到，且 gate 不依赖被清空的字段。
 
+**评估（PR-6）**：runtime bench 的 20-item 热态为 **314,880B**，低于 400,000B 回归预算并远低于 700,000B 的 v2.5 目标；开启归档只把报告/评审细节移到冷文件，收益不足以抵消 dashboard 直接可读性的损失。因此维持默认 `false`；归档路径继续由 `test/efficiency.test.mjs` 锁定：批准后热态仅留 stub，`team_flow_read { archive_item_id }` 可回读完整证据，gate 仍通过并 finalize。
+
 **验收**：`test/phase2-sandbox-and-store.test.mjs` 或新增 `test/store-performance.test.mjs`：
 1. stat 未变时 `readFile` 调用次数为 0（注入 mock）；
 2. 文件 mtime/size 变化后重新读盘；
@@ -352,6 +369,13 @@
 
 **验收**：单测模拟 6 个解锁 item + `maxActiveWorkers: 2`，断言只发 2 条 dispatch，成员完成后补发；`0` 时行为不变。
 
+**落地（PR-6）**：
+
+- 新增 `lib/dispatch-governor.js`：`countActiveWorkers` 统计「非 Lead、状态为 running/provisioning、且拥有未完成 item」的成员；`createWorkerDispatchGovernor` 再计入本轮已获槽位但成员状态尚未更新的 Worker，默认上限 `0` 全部放行。
+- 派发入口收口：`enqueueDispatch` 只拦截 `wake-worker`，`tryLazySpawn` 只拦截 `lazy-spawn-worker`，reviewer 派发不受影响。被拦截的 item 不写通知也不 `markNotified`，保持 READY，等 worker 完成或 watchdog 下一 tick 重新竞争槽位。
+- 每次拒绝经 `onSuppressed` 累加 `metrics.dispatchSuppressed`，随 gate/finalize 快照进 `state.orchestratorMetrics`，并在 `report.md` 可靠性区块展示。
+- 单测：6 个解锁 item + `maxActiveWorkers:2` 首轮只发 2 条、抑制 4 次；worker-2 保持 running 且 W1 批准后补发 worker-3（再抑制 3）；`0` 时 6 条全发、抑制 0。
+
 ---
 
 ### Track G（P2）· 评审经济学：信任扩展与风险分级验证
@@ -361,6 +385,13 @@
 - 当前 `lib/protocol.js:326-333` 只对 `light` 评审给出「免复跑」快路径。
 - 新增 `reviewReuseHostVerify`（默认 `false`，先观测）：当 `depth === 'standard'`、`hostVerified.ok === true`、快照 SHA 与当前 worktree HEAD 一致、且 DoD 命令被覆盖时，协议提示「可复用主机快照，但至少抽样检查 1 条命令或 1 个关键文件」。
 - `deep` 不变，必须独立验证。
+
+**落地（PR-6）**：
+
+- 新增 `reviewReuseHostVerify`（默认 `false`）并写入 runSettings。`hostVerifyReuseHint` 仅在 flag 开启、`depth === 'standard'`、`hostVerified.ok === true`、快照 SHA 与当前 HEAD 完全一致、且 `state.settings.gitVerifyCommands` 每条命令都被 0 退出或 allowedFailure 覆盖时返回提示；`deep`/`light` 与 flag 关闭时返回空串。
+- `reviewRequestMessageWithHead` 只在条件可能满足时才做一次 `git rev-parse HEAD`（worktree 优先，worktree 关闭时回退团队工作区）；不满足时零额外 git 调用。
+- orchestrator 以及 report/respond/repair 的 review 通知均改走该异步包装；re-review 文案不变。
+- 单测覆盖 flag 关闭、`deep`、SHA 不匹配、命令缺失、命令失败、allowedFailure 与 HEAD 探测次数。
 
 #### G2. 按风险分级选择验证命令（可选）
 
@@ -439,7 +470,7 @@
 | **PR-3** | `perf/approval-hot-path-and-state-io` | Track B + C1/C2：批准路径瘦身、presync 短路、批量状态、diff 复用、读缓存、紧凑状态 | `lib/tools/execution-and-review.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`lib/store.js`、`lib/config.js`、对应测试 | 批准路径 git 子进程 64→17（预算 ≤28；目标 ≤12 未达，差额为仓库/分支探针与必要的后置 presync）；批量 provisioning 状态写 5→1；8-item pass 读状态 1/轮；新写入状态体积 314,801B（≤700KB）；全量 352/352 绿 |
 | **PR-4** | `perf/stall-deadline-scheduling` | Track D：按最早截止时间调度看门狗 | `lib/watchdog-scheduler.js`、`lib/orchestrator.js`、`test/pr4-watchdog-scheduling.test.mjs` | 假时钟下：pending stall 把 180s 退避压到截止时间（已过期则 250ms）；无 stall 保持 30/60/120/180s；运行级 nudge 延迟同步影响调度；全量 355/355 绿 |
 | **PR-5** | `perf/lead-tool-surface-and-schema-slimming` | Track E：Schema 压缩 + Lead 阶段化 | `lib/tools/*.js`、`lib/tool-matrix.js`、`lib/config.js`、`index.js`、`bench/measure-payloads.mjs`、`test/pr5-tool-surface.test.mjs`、`test/plugin.test.mjs` | `tools.lead` 14,153→11,356B（≤11,800）；协调阶段 9,364B（≤10,800）；Top4 1,546/997/859/850B 达标；回退开关单测有效；全量 361/361 绿 |
-| **PR-6** | `perf/state-hygiene-and-dispatch-governor` | Track C3 + F + G：冷数据默认策略评估、并发阀门、标准评审复用（默认关） | `lib/config.js`、`lib/orchestrator.js`、`lib/protocol.js`、`lib/tools/execution-and-review.js`、测试 | 20-item 状态体积目标；并发阀门单测；协议提示单测 |
+| **PR-6** | `perf/state-hygiene-and-dispatch-governor` | Track C3 + F + G：冷数据默认策略评估、并发阀门、标准评审复用（默认关） | `lib/config.js`、`lib/dispatch-governor.js`、`lib/orchestrator.js`、`lib/protocol.js`、`lib/worktree-manager.js`、`lib/tools/execution-and-review.js`、`lib/tools/plan-and-gate.js`、测试 | C3 评估：20-item 314,880B（≤400,000）；F：6 item + cap2 首轮 2 条、释放后补发 1 条；G1：flag 关闭/standard 匹配时提示，HEAD 探测按需；全量 368/368 绿 |
 | **PR-7** | `docs/v25-efficiency-evidence` | 实测 A/B 与收尾：live run 证据、`docs/42` 路线图标记、AGENTS/DECISIONS 同步 | `docs/evidence/live-v25/*`、`docs/42-*.md`、`AGENTS.md`、`docs/DECISIONS.md` | 有真实 run 的 token/墙钟对比；全套门禁绿 |
 
 依赖关系：PR-1 先行为其它 PR 提供基线；PR-2 与 PR-3 可并行开发（文件重叠少，但都在 `execution-and-review.js`/`worktree-manager.js`，建议串行合并）；PR-4/PR-5 独立；PR-6 最后。

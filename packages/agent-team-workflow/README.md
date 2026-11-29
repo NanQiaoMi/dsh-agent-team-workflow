@@ -70,6 +70,7 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `artifactsDir` | `.agentteam` | 黑板目录 |
 | `maxReviewRounds` | `2` | 每项评审轮次上限（超限自动升级 Lead） |
 | `maxParallelItems` | `4` | 单波次并行项建议上限 |
+| `maxActiveWorkers` | `0` | 同时唤醒的 Worker 上限（`0` = 不限；建议设为 `maxParallelItems`），超限 item 保持 READY 待下次派发 |
 | `maxItems` | `12` | 单 run 工作项上限 |
 | `workerContext` | `fresh` | 成员上下文模式 |
 | `injectPolicy` | `true` | 注入协议段 |
@@ -87,6 +88,7 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `parallelReviews` | `true` | 向多审阅者并行派发并允许乱序独立提交审阅 |
 | `defaultReviewDepth` | `auto` | 默认审阅深度：`auto \| light \| standard \| deep` |
 | `strictReviewRubric` | `false` | 开启后 `deep` 深度批准必须携带显式 `dod_checks` |
+| `reviewReuseHostVerify` | `false` | `standard` 评审在快照 SHA 与当前 HEAD 一致且覆盖全部验证命令时提示可复用主机快照（仍须抽样检查） |
 | `lazyWorktreeProvision` | `true` | 仅预建已解锁波次 Worktree，Wave 1+ 等上游合入后按最新 `runBranch` 懒创建 |
 | `autoCommitOnReport` | `true` | 汇报时检测范围内未提交改动并安全自动提交（越界改动拦截报错） |
 | `autoPresyncWorktree` | `true` | 已批准 Worktree 合并前自动无冲突预同步最新 `runBranch` |

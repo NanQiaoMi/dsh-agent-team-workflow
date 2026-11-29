@@ -7,7 +7,7 @@ import {
   approvedMessage,
   changesRequestedMessage,
   reReviewRequestMessage,
-  reviewRequestMessage,
+  reviewRequestMessageWithHead,
 } from '../protocol.js'
 import { classifyDiffRisk, normalizeDodChecks } from '../review-policy.js'
 import { secondsToMs, verifyWithCache } from '../verify-cache.js'
@@ -16,6 +16,7 @@ import {
   autoCommitWorktreeIfSafe,
   autoMergeApprovedWorktree,
   autoProvisionWorktrees,
+  worktreeHeadReader,
 } from '../worktree-manager.js'
 import {
   assertRoleAllowed,
@@ -364,7 +365,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
                   syncWarnings.push(`reviewer "${targetReviewer}" is not in the roster; spawn it with the reviewer prompt from team_flow_plan, then the author can re-report or the Lead can re-notify.`)
                 }
               } else if (settings.autoNotify) {
-                const failure = await sendPeer(ctx, agent, targetReviewer, reviewRequestMessage(state, item, diff, risk), exec.signal)
+                const failure = await sendPeer(ctx, agent, targetReviewer, await reviewRequestMessageWithHead(state, item, diff, risk, { readHead: worktreeHeadReader(cwd) }), exec.signal)
                 if (failure === null) {
                   notified.push(targetReviewer)
                   orchestrator?.markNotified?.(teamKey, 'wake-reviewer', targetReviewer, item.id, state.rev)
@@ -583,7 +584,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           } else if (settings.autoNotify) {
             const cwd = store.workingDir(agent)
             const diff = await reviewDiffFor({ ctx, cwd, state, item, settings })
-            const failure = await sendPeer(ctx, agent, outcome.nextReviewer, reviewRequestMessage(state, item, diff, item.resolvedReview), exec.signal)
+            const failure = await sendPeer(ctx, agent, outcome.nextReviewer, await reviewRequestMessageWithHead(state, item, diff, item.resolvedReview, { readHead: worktreeHeadReader(cwd) }), exec.signal)
             if (failure === null) {
               notified.push(outcome.nextReviewer)
               orchestrator?.markNotified?.(teamKey, 'wake-reviewer', outcome.nextReviewer, item.id, state.rev)
@@ -764,7 +765,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
               const diff = await reviewDiffFor({ ctx, cwd, state, item, settings, sinceSha: previousReview?.reviewedSha ?? null })
               const msg = previousReview !== null
                 ? reReviewRequestMessage(state, item, previousReview, diff)
-                : reviewRequestMessage(state, item, diff, item.resolvedReview)
+                : await reviewRequestMessageWithHead(state, item, diff, item.resolvedReview, { readHead: worktreeHeadReader(cwd) })
               const failure = await sendPeer(ctx, agent, targetReviewer, msg, exec.signal)
               if (failure === null) {
                 notified.push(targetReviewer)

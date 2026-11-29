@@ -13,19 +13,20 @@
  */
 
 import { appendEvent, evaluateGates, ITEM_STATUS, pendingReview, pendingReviews, RUN_PHASE } from './workflow.js'
+import { createWorkerDispatchGovernor } from './dispatch-governor.js'
 import { classifyDiffRisk } from './review-policy.js'
 import {
   renderReportMarkdown,
   renderReviewerBrief,
   renderWorkerBrief,
   reReviewRequestMessage,
-  reviewRequestMessage,
+  reviewRequestMessageWithHead,
   roleGuidance,
   stallNudgeMessage,
 } from './protocol.js'
 import { computeUsage } from './telemetry.js'
 import { computeWatchdogDelayMs } from './watchdog-scheduler.js'
-import { autoCleanupRunWorktrees, autoMergeApprovedWorktree, getWorktreeDiffSummary, provisionWorktrees, readRunHeadSha, runIntegrationVerify, toIntegrationGateRecord } from './worktree-manager.js'
+import { autoCleanupRunWorktrees, autoMergeApprovedWorktree, getWorktreeDiffSummary, provisionWorktrees, readRunHeadSha, runIntegrationVerify, toIntegrationGateRecord, worktreeHeadReader } from './worktree-manager.js'
 
 /**
  * Build an orchestrator instance bound to the plugin context and store.
@@ -379,6 +380,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
       if (!options.force && (isThrottled(teamId, kind, name, item.id) || alreadySentForRev(teamId, kind, name, item.id, stateRev))) {
         return false
       }
+      if (kind === 'lazy-spawn-worker' && !workerGovernor.acquire(name)) return false
       const configuredProvider = typeof role === 'string' && role.length > 0 ? settings.roles?.[role]?.provider : undefined
       const resolvedContext = context === 'fork' ? 'fork' : 'fresh'
       const provider = typeof configuredProvider === 'string' && configuredProvider.length > 0
@@ -435,6 +437,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
     // Per-member queue so multiple unblocked/review assignments coalesce into 1 digest
     const queuedDispatches = new Map()
     const enqueueDispatch = (targetName, entry) => {
+      if (entry.kind === 'wake-worker' && !workerGovernor.acquire(targetName)) return
       const list = queuedDispatches.get(targetName) ?? []
       list.push(entry)
       queuedDispatches.set(targetName, list)
@@ -478,6 +481,9 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
         }
       }
     }
+
+    // Caps how many workers are awake on unfinished items; over-cap items stay READY.
+    const workerGovernor = createWorkerDispatchGovernor({ items: state.items, members, maxActiveWorkers: state.settings?.maxActiveWorkers ?? settings.maxActiveWorkers ?? 0, onSuppressed: () => { metrics.dispatchSuppressed += 1 } })
 
     // 1. Check unblocked tasks and wake or lazy-spawn assigned workers
     if (settings.autoWakeUnblocked) {
@@ -615,7 +621,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
                 const brief = renderReviewerBrief(state, revName, reviewed)
                 const reviewContext = prevByMe !== null
                   ? reReviewRequestMessage(state, item, prevByMe, diff)
-                  : reviewRequestMessage(state, item, diff, risk)
+                  : await reviewRequestMessageWithHead(state, item, diff, risk, { readHead: worktreeHeadReader(store.workingDir(root)) })
                 await tryLazySpawn({
                   name: revName,
                   kind: 'lazy-spawn-reviewer',
@@ -637,7 +643,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
                 const wt = item.git?.worktreePath ? ` Worktree: ${item.git.worktreePath}.` : ''
                 const msg = prevByMe !== null
                   ? reReviewRequestMessage(state, item, prevByMe, diff)
-                  : reviewRequestMessage(state, item, diff, risk)
+                  : await reviewRequestMessageWithHead(state, item, diff, risk, { readHead: worktreeHeadReader(store.workingDir(root)) })
                 enqueueDispatch(revName, {
                   kind: 'wake-reviewer',
                   itemId: item.id,
