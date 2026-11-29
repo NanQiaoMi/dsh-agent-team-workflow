@@ -330,7 +330,10 @@ export function reviewRequestMessage(state, item, diff = null, risk = null) {
     const fastPathHint = effectiveRisk.depth === 'light'
       ? `\nLight-review fast-path: the host already executed and verified the commands above on this snapshot. Do NOT re-run identical test commands; focus on diff correctness, scope, and DoD coverage, and cite "hostVerified:${shaTag}" in evidence_checked.`
       : ''
-    hostVerifiedSection = `\n\n# Host-Verified Evidence (Tamper-Proof)\nSnapshot SHA: ${hv.sha ? hv.sha.slice(0, 7) : 'workspace'}\n${bullets(hv.commands.map((c) => `\`${c.command}\` → exit ${c.exitCode}`))}${fastPathHint}`
+    const cacheHint = Number.isFinite(hv.cacheHits) && hv.cacheHits > 0
+      ? `\nCache: ${hv.cacheHits} command(s) reused for this exact repository content.`
+      : ''
+    hostVerifiedSection = `\n\n# Host-Verified Evidence (Tamper-Proof)\nSnapshot SHA: ${hv.sha ? hv.sha.slice(0, 7) : 'workspace'}\n${bullets(hv.commands.map((c) => `\`${c.command}\` → exit ${c.exitCode}${c.allowedFailure === true ? ' (allowed)' : ''}${c.cached === true ? ' (cached)' : ''}`))}${cacheHint}${fastPathHint}`
   }
   const diffSection = diff ? `\n\n# Code Changes (Diff)\n${diff}` : ''
   return `[REVIEW] ${item.id} "${item.subject}" is ready for your review (round ${review?.round ?? '?'}).${wt}

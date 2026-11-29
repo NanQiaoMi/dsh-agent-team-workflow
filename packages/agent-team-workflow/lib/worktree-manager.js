@@ -12,6 +12,8 @@
 import { execFile } from 'node:child_process'
 import path from 'node:path'
 import * as G from './git.js'
+import { normalizeVerifyCommands } from './verify-command.js'
+import { resolveTreeSha, secondsToMs, verifyWithCache } from './verify-cache.js'
 import * as W from './workflow.js'
 
 const slug = (val) => String(val).replace(/[^A-Za-z0-9._/-]+/g, '-')
@@ -571,6 +573,8 @@ export function toIntegrationGateRecord(integration) {
     durationMs: Number.isFinite(integration.durationMs) ? integration.durationMs : 0,
     results: Array.isArray(integration.results) ? integration.results : [],
     summary: integration.summary ?? null,
+    cacheHits: Number.isFinite(integration.cacheHits) ? integration.cacheHits : 0,
+    treeSha: integration.treeSha ?? null,
     ...(integration.itemsSignature ? { itemsSignature: integration.itemsSignature } : {}),
   }
 }
@@ -578,17 +582,21 @@ export function toIntegrationGateRecord(integration) {
 /**
  * Run post-merge integration verification commands against the run branch (using
  * an isolated detached temporary worktree when the main checkout is on another branch).
- * @param options - `{ cwd, state, timeoutMs? }`
- * @returns `{ ok, skipped, branch, runSha?, ranAt?, durationMs?, results, error?, summary? }`
+ *
+ * Results are cached by the run branch's tree SHA and the main workspace path,
+ * not the ephemeral temporary worktree, so retrying finalize does not re-run
+ * commands that already passed on the same committed content.
+ *
+ * @param options - `{ cwd, state, timeoutMs?, cacheFile? }`
+ * @returns `{ ok, skipped, branch, runSha?, treeSha?, cacheHits, ranAt?, durationMs?, results, error?, summary? }`
  */
-export async function runIntegrationVerify({ cwd, state, timeoutMs = 120_000 } = {}) {
-  const commands = Array.isArray(state?.settings?.integrationVerifyCommands)
-    ? state.settings.integrationVerifyCommands.map((c) => String(c ?? '').trim()).filter((c) => c.length > 0)
-    : []
+export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cacheFile = null } = {}) {
+  const settings = state?.settings ?? {}
+  const commands = normalizeVerifyCommands(settings.integrationVerifyCommands)
   const runBranch = typeof state?.git?.branch === 'string' && state.git.branch.length > 0 ? state.git.branch : null
 
   if (commands.length === 0) {
-    return { ok: true, skipped: true, branch: runBranch, commands: [], results: [] }
+    return { ok: true, skipped: true, branch: runBranch, commands: [], results: [], cacheHits: 0, treeSha: null }
   }
   if (typeof cwd !== 'string' || cwd.length === 0) {
     return {
@@ -596,21 +604,31 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = 120_000 } =
       skipped: false,
       branch: runBranch,
       runSha: null,
+      treeSha: null,
       ranAt: new Date().toISOString(),
       durationMs: 0,
       results: [],
+      cacheHits: 0,
       error: 'integration verification requires a workspace cwd',
       summary: 'integration verification requires a workspace cwd',
     }
   }
 
+  const effectiveTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.trunc(timeoutMs) : secondsToMs(settings.integrationVerifyTimeoutSeconds, 900_000)
   const runSha = await readRunHeadSha(cwd, runBranch)
+  const treeSha = runSha === null ? null : await resolveTreeSha(cwd, runSha)
   const startedAt = Date.now()
   let verifyCwd = cwd
   let tempWorktreeRel = null
+  // The cache key is only trustworthy when we verify runSha in a detached
+  // worktree, or when the main checkout is actually on runBranch. If git
+  // status fails, run the commands but do not read or write the cache.
+  let cacheKeyValid = runBranch === null
+  let allowDirty = false
 
   if (runBranch !== null) {
     const status = await G.gitStatus({ cwd })
+    if (status.ok && status.branch === runBranch) cacheKeyValid = true
     if (status.ok && status.branch !== runBranch) {
       await ensureExcludeAgentteam(status, cwd)
       const safeRunId = String(state?.runId ?? 'run').replace(/[^A-Za-z0-9._-]+/g, '-')
@@ -623,26 +641,45 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = 120_000 } =
           skipped: false,
           branch: runBranch,
           runSha,
+          treeSha,
           ranAt: new Date().toISOString(),
           durationMs: Date.now() - startedAt,
           results: [],
+          cacheHits: 0,
           error: errMsg,
           summary: errMsg,
         }
       }
       verifyCwd = path.resolve(cwd, tempWorktreeRel)
+      cacheKeyValid = true
+      allowDirty = true
     }
   }
 
   try {
-    const verified = await G.gitVerify({ cwd: verifyCwd, commands, timeoutMs })
+    const verified = await verifyWithCache({
+      cwd: verifyCwd,
+      commands,
+      timeoutMs: effectiveTimeoutMs,
+      concurrency: settings.verifyCommandConcurrency ?? 1,
+      cacheFile,
+      cacheEnabled: settings.verifyCache !== false && cacheKeyValid,
+      successTtlMs: secondsToMs(settings.verifyCacheTtlSeconds, 1_800_000),
+      failureTtlMs: secondsToMs(settings.verifyFailureTtlSeconds, 60_000),
+      maxEntries: settings.verifyCacheMaxEntries ?? 200,
+      treeSha,
+      keyCwd: cwd,
+      allowDirty,
+    })
     const durationMs = Date.now() - startedAt
     const ranAt = new Date().toISOString()
     const results = Array.isArray(verified.results) ? verified.results : []
+    const cacheHits = Number.isFinite(verified.cacheHits) ? verified.cacheHits : 0
+    const verifiedTreeSha = verified.treeSha ?? treeSha
     if (verified.ok === true) {
-      return { ok: true, skipped: false, branch: runBranch, runSha, ranAt, durationMs, results }
+      return { ok: true, skipped: false, branch: runBranch, runSha, treeSha: verifiedTreeSha, ranAt, durationMs, results, cacheHits }
     }
-    const failing = results.filter((r) => r.exitCode !== 0)
+    const failing = results.filter((r) => r.exitCode !== 0 && r.allowedFailure !== true)
     const summary = failing.length > 0
       ? failing
           .map((r) => {
@@ -656,9 +693,11 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = 120_000 } =
       skipped: false,
       branch: runBranch,
       runSha,
+      treeSha: verifiedTreeSha,
       ranAt,
       durationMs,
       results,
+      cacheHits,
       error: verified.error ?? summary,
       summary,
     }

@@ -3,7 +3,6 @@
  */
 
 import { validateItemHandoff } from '../devkit.js'
-import * as G from '../git.js'
 import {
   approvedMessage,
   changesRequestedMessage,
@@ -11,6 +10,7 @@ import {
   reviewRequestMessage,
 } from '../protocol.js'
 import { classifyDiffRisk, normalizeDodChecks } from '../review-policy.js'
+import { secondsToMs, verifyWithCache } from '../verify-cache.js'
 import * as W from '../workflow.js'
 import {
   autoCommitWorktreeIfSafe,
@@ -36,27 +36,41 @@ import {
   syncTaskReopen,
 } from './shared.js'
 
-async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, now, toolName, allowDeviation = false }) {
-  const hostVerifyEnabled = snapshot?.settings?.hostVerifyOnReport ?? settings.hostVerifyOnReport
-  const verifyCommands = Array.isArray(snapshot?.settings?.gitVerifyCommands)
-    ? snapshot.settings.gitVerifyCommands.filter((c) => typeof c === 'string' && c.trim().length > 0)
-    : []
-  if (hostVerifyEnabled === false || verifyCommands.length === 0) return null
+export async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, now, toolName, allowDeviation = false, cacheFile = null }) {
+  const effective = snapshot?.settings ?? settings ?? {}
+  const pick = (key, fallback) => (effective?.[key] !== undefined ? effective[key] : settings?.[key] !== undefined ? settings[key] : fallback)
+  const hostVerifyEnabled = pick('hostVerifyOnReport', true)
+  const verifyCommands = pick('gitVerifyCommands', [])
+  if (hostVerifyEnabled === false || !Array.isArray(verifyCommands) || verifyCommands.length === 0) return null
   const verifyCwd = item.git?.worktreePath || cwd
   const sha = await readHeadSha(verifyCwd)
-  const verified = await G.gitVerify({ cwd: verifyCwd, commands: verifyCommands, timeoutMs: 60_000 })
+  const verified = await verifyWithCache({
+    cwd: verifyCwd,
+    commands: verifyCommands,
+    timeoutMs: secondsToMs(pick('hostVerifyTimeoutSeconds', 600), 600_000),
+    concurrency: pick('verifyCommandConcurrency', 1),
+    cacheFile,
+    cacheEnabled: pick('verifyCache', true) !== false,
+    successTtlMs: secondsToMs(pick('verifyCacheTtlSeconds', 1800), 1_800_000),
+    failureTtlMs: secondsToMs(pick('verifyFailureTtlSeconds', 60), 60_000),
+    maxEntries: pick('verifyCacheMaxEntries', 200),
+  })
   const hostVerified = {
     ok: verified.ok === true,
     sha,
     cwd: verifyCwd,
     capturedAt: now,
+    cacheHits: Number.isFinite(verified.cacheHits) ? verified.cacheHits : 0,
+    treeSha: verified.treeSha ?? null,
     commands: (verified.results ?? []).map((r) => ({
       command: r.command,
       exitCode: r.exitCode,
       outputTail: clip(String(r.outputTail ?? ''), 300),
+      ...(r.allowedFailure === true ? { allowedFailure: true } : {}),
+      ...(r.cached === true ? { cached: true, cachedAt: r.cachedAt ?? null } : {}),
     })),
   }
-  if (!hostVerified.ok && settings.preReportCheck !== false && !allowDeviation) {
+  if (!hostVerified.ok && pick('preReportCheck', true) !== false && !allowDeviation) {
     const failing = hostVerified.commands.filter((c) => c.exitCode !== 0)
     const summary = failing.length > 0
       ? failing.map((c) => `"${c.command}" (exit ${c.exitCode})`).join(', ')
@@ -190,6 +204,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
             now,
             toolName: 'team_flow_report',
             allowDeviation: Boolean(args.deviation),
+            cacheFile: settings.writeArtifacts === false ? null : (store.verifyCachePath?.(agent) ?? null),
           })
         }
         const handoffPacket = args.handoff_packet && typeof args.handoff_packet === 'object'
@@ -295,6 +310,9 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
               actor: 'host',
               detail: `${item.id} ${hostVerified.ok ? 'passed' : 'failed'} (${hostVerified.commands.length} command(s), ${hostVerified.sha?.slice(0, 7) ?? 'workspace'})`,
             })
+            if (hostVerified.cacheHits > 0) {
+              W.appendEvent(current, { at: now, type: 'verify/cache-hit', actor: 'host', detail: `${item.id} ${hostVerified.cacheHits} command(s)` })
+            }
           }
           applied.item.resolvedReview = classifyDiffRisk({ files: applied.item.report.files, item: applied.item, settings: current.settings })
           outcome = applied
@@ -682,6 +700,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
             now,
             toolName: 'team_flow_review_respond',
             allowDeviation: false,
+            cacheFile: settings.writeArtifacts === false ? null : (store.verifyCachePath?.(agent) ?? null),
           })
         }
         let outcome = null
@@ -711,6 +730,9 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           if (hostVerified !== null) {
             if (outcome.item.report) outcome.item.report.hostVerified = hostVerified
             W.appendEvent(current, { at: now, type: 'git/host-verified', actor: 'host', detail: `${item.id} ${hostVerified.ok ? 'passed' : 'failed'} (${hostVerified.commands.length} command(s), ${hostVerified.sha?.slice(0, 7) ?? 'workspace'})` })
+            if (hostVerified.cacheHits > 0) {
+              W.appendEvent(current, { at: now, type: 'verify/cache-hit', actor: 'host', detail: `${item.id} ${hostVerified.cacheHits} command(s)` })
+            }
           }
           return current
         })

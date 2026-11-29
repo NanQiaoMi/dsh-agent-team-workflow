@@ -141,7 +141,9 @@ export function preflightPlan(plan, settings = {}) {
   const warnings = []
   const items = Array.isArray(plan?.items) ? plan.items : []
   const verifyCommands = Array.isArray(settings?.gitVerifyCommands)
-    ? settings.gitVerifyCommands.filter((c) => typeof c === 'string' && c.trim().length > 0)
+    ? settings.gitVerifyCommands.filter((entry) => (typeof entry === 'string'
+      ? entry.trim().length > 0
+      : typeof entry?.command === 'string' && entry.command.trim().length > 0))
     : []
 
   for (const item of items) {
