@@ -65,3 +65,9 @@ This file records key architectural choices and trade-offs across the repository
   2. **Live run A/B**: real DSH/model runs comparing token usage and wall-clock under the same fixture, provider, model, task, and member configuration, with at least 3 runs per side, reporting median and min–max.
 - **Rationale**: Structural counters are reproducible and gate-able but do not prove model-level token or wall-clock savings; live runs are noisy and environment-dependent but are the only valid evidence for end-to-end efficiency. Conflating them invites fabricated or misleading conclusions.
 - **Rule**: A live-run conclusion may only be written after following `docs/evidence/live-v25/live-run-capture.md`; until then the item stays explicitly pending. If `state.usage` is unavailable for a run, its token metrics are "not available", never zero.
+
+## ADR-009: Approval Merge Probe Reuse (v2.5 follow-up)
+
+- **Decision**: Resolve the repository root, current branch, and run-branch HEAD once per approval-merge batch (`gitRepoContext` + `createApprovalMergeContext`) and pass that mutable context through `autoMergeApprovedWorktree`. Per-item worktree dirty checks, presync, and the merge itself are unchanged; callers that do not pass a context keep the full `gitStatus` path.
+- **Rationale**: The runtime bench measured 17 git subprocesses for two approvals; six were repeated `gitStatus` probes (root, porcelain summary, remote) and two were repeated run-head reads. Reusing batch context reaches the documented ≤12 target without weakening safety.
+- **Trade-off**: The context is mutated after each successful merge (`branch`, `runHeadSha`); it must not be shared across runs, and a failed merge leaves it unadvanced so the next item pays one extra branch probe instead of risking a wrong-branch merge.

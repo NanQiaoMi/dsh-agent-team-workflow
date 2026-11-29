@@ -444,6 +444,29 @@ export async function gitStatus(input = {}) {
 }
 
 /**
+ * Read only the repository root and current branch.
+ *
+ * This is the cheap subset of `gitStatus` used by batch operations (approval
+ * merges) that need neither the dirty summary nor the remote: two subprocesses
+ * instead of three, and the result can be reused across every item in a pass.
+ *
+ * @param input - `{ cwd, exec }`.
+ * @returns `{ ok, root, branch }` or `{ ok: false, error }`.
+ */
+export async function gitRepoContext(input = {}) {
+  try {
+    const cwd = textOf(input.cwd).trim()
+    if (cwd.length === 0) return fail('gitRepoContext needs a cwd (repository path)')
+    const root = await repoRoot(input.exec, cwd)
+    if (root === null) return fail(`"${cwd}" is not a git repository`)
+    const branch = await currentBranch(input.exec, root)
+    return ok({ root, branch })
+  } catch (error) {
+    return fail(`gitRepoContext failed: ${messageOf(error)}`)
+  }
+}
+
+/**
  * Create or switch to one feature branch, refusing a dirty worktree and the
  * base branch itself (docs/16 §2.1).
  * @param input - `{ cwd, branch, base, exec }`.

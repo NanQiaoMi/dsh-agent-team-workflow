@@ -15,7 +15,7 @@ import { createOrchestrator } from '../lib/orchestrator.js'
 import { createStore } from '../lib/store.js'
 import { buildTools } from '../lib/tools.js'
 import * as W from '../lib/workflow.js'
-import { autoMergeApprovedWorktree, provisionWorktrees } from '../lib/worktree-manager.js'
+import { autoMergeApprovedWorktree, createApprovalMergeContext, provisionWorktrees } from '../lib/worktree-manager.js'
 
 const NOW = '2026-11-29T00:00:00.000Z'
 
@@ -267,6 +267,51 @@ test('presync is skipped while the run branch has not moved and runs after a pri
     assert.equal(second.presynced, true, 'M2 must absorb the commit M1 merged into the run branch')
     current = await base.readState(harness.lead)
     assert.equal(current.events.some((event) => event.type === 'git/worktree-presynced'), true)
+  })
+})
+
+test('approval merge context reuses repo and run-head probes across items', () => {
+  return withRepo(async ({ repo }) => {
+    const harness = createHarness(repo)
+    const settings = resolveSettings({
+      gitEnabled: true,
+      gitBaseBranch: 'main',
+      worktreeIsolation: 'parallel',
+      autoWorktree: true,
+      autoPresyncWorktree: true,
+      artifactsDir: '.agentteam',
+    })
+    const base = createStore({ ctx: harness.ctx, settings })
+    const items = [makeItem('C1', 'worker1'), makeItem('C2', 'worker2')]
+    await base.writeState(harness.lead, makeState('pr3-context', settings, items, 'agentteam/pr3-context'))
+    await gitRun(repo, ['branch', 'agentteam/pr3-context'])
+    const state = await base.readState(harness.lead)
+    const provisioned = await provisionWorktrees({ cwd: repo, state, agent: harness.lead, store: base })
+    assert.equal(provisioned.ok, true)
+    for (const item of provisioned.provisioned) await commitInWorktree(item.absolute, item.id)
+    await base.mutateState(harness.lead, (current) => {
+      for (const item of current.items) item.status = W.ITEM_STATUS.APPROVED
+      return current
+    })
+
+    const current = await base.readState(harness.lead)
+    const runSha = (await gitRun(repo, ['rev-parse', 'agentteam/pr3-context'])).trim()
+    const context = await createApprovalMergeContext({ cwd: repo, state: current })
+    assert.equal(context.root, repo)
+    assert.equal(context.branch, 'main')
+    assert.equal(context.runHeadSha, runSha)
+
+    const first = await autoMergeApprovedWorktree({ cwd: repo, state: current, itemId: 'C1', agent: harness.lead, store: base, repo: context })
+    assert.equal(first.ok, true)
+    assert.equal(typeof first.headSha, 'string')
+    assert.equal(context.branch, 'agentteam/pr3-context')
+    assert.equal(context.runHeadSha, first.headSha)
+
+    const afterFirst = await base.readState(harness.lead)
+    const second = await autoMergeApprovedWorktree({ cwd: repo, state: afterFirst, itemId: 'C2', agent: harness.lead, store: base, repo: context })
+    assert.equal(second.ok, true)
+    assert.equal(second.presynced, true)
+    assert.equal(context.runHeadSha, second.headSha)
   })
 })
 

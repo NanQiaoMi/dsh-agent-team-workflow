@@ -26,7 +26,7 @@ import {
 } from './protocol.js'
 import { computeUsage } from './telemetry.js'
 import { computeWatchdogDelayMs } from './watchdog-scheduler.js'
-import { autoCleanupRunWorktrees, autoMergeApprovedWorktree, getWorktreeDiffSummary, provisionWorktrees, readRunHeadSha, runIntegrationVerify, toIntegrationGateRecord, worktreeHeadReader } from './worktree-manager.js'
+import { autoCleanupRunWorktrees, autoMergeApprovedWorktree, createApprovalMergeContext, getWorktreeDiffSummary, provisionWorktrees, readRunHeadSha, runIntegrationVerify, toIntegrationGateRecord, worktreeHeadReader } from './worktree-manager.js'
 
 /**
  * Build an orchestrator instance bound to the plugin context and store.
@@ -742,9 +742,10 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
       )
       if (unmergedReady.length > 0) {
         const cwd = store.workingDir(root)
+        const mergeContext = await createApprovalMergeContext({ cwd, state })
         let mergedAny = false
         for (const it of unmergedReady) {
-          const result = await autoMergeApprovedWorktree({ cwd, state, itemId: it.id, agent: root, store }).catch(() => null)
+          const result = await autoMergeApprovedWorktree({ cwd, state, itemId: it.id, agent: root, store, repo: mergeContext }).catch(() => null)
           if (result?.ok === true) {
             it.git = {
               ...(it.git ?? {}),

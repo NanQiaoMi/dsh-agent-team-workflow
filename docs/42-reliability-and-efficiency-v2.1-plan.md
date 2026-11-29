@@ -274,13 +274,14 @@ perf/runtime-bench-and-metrics
 | **PR-5** | #27 | `perf/lead-tool-surface-and-schema-slimming` / `bb88c08` | Track E：Schema 压缩 + Lead 阶段化工具 | `tools.lead` 14,153→**11,356 B**；Top4 **1,546 / 997 / 859 / 850 B**；361/361 |
 | **PR-6** | #28 | `perf/state-hygiene-and-dispatch-governor` / `d36c776` | Track C3 + F + G：冷数据策略评估、并发阀门、标准评审复用 | 20-item 状态 **314,880 B**；6 item + `maxActiveWorkers:2` 首轮 **2** 条 dispatch；368/368 |
 | **PR-7** | 本 PR | `docs/v25-efficiency-evidence` | 证据归档、路线图与 AGENTS/DECISIONS 同步 | `docs/evidence/live-v25/`；368/368、三包与 bench 全绿 |
+| **后续** | 待开 | `perf/approval-git-probe-reuse` | 批准路径批内复用 repo/branch/run-head 探针 | approval git 17→12（预算收紧到 12）；370/370 |
 
 ### v2.5 终态验收进度
 
 | 验收项（`docs/43` §6） | 状态 | 证据 |
 |---|---|---|
 | 1. 验证不重复 | ✅ | verify 真跑 1 次 + 2 次缓存命中 |
-| 2. 关键路径不阻塞 | ✅ | approval 状态读 1 次；git 子进程 17（预算 28） |
+| 2. 关键路径不阻塞 | ✅ | approval 状态读 1 次；git 子进程 12（预算 12，后续补强） |
 | 3. 状态 I/O 可度量 | ✅ | 8-item pass 读 1 次；20-item 314,880 B |
 | 4. 卡死恢复及时 | ✅ | 首次 nudge 45 s（≤60 s） |
 | 5. 工具表面达标 | ✅ | `tools.lead` 11,356 B ≤ 11,800；阶段化/回退单测 |

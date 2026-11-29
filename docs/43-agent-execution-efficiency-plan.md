@@ -115,7 +115,7 @@
 | `reconcile.state-reads`（8 items / 5 轮） | 5 calls | 5 calls（1/轮） | ≤10 | 每轮 ≤2 |
 | `state.bytes`（20 items） | 987,831 B | **314,801 B** | ≤400,000 B | ≤700,000 B |
 
-- 批准路径从 64 降到 17，**未达到 12 的目标**：剩余调用主要是仓库/分支探针（`gitStatus`、当前分支、`rev-parse`）、脏工作区检查、merge+commit，以及第二个 item 在第一个 merge 之后确实需要的 presync。预算先设 28 防回退，12 的目标保留给后续 PR 继续压缩探针，不把本次差额说成已达成。
+- 批准路径从 64 降到 17，PR-3 时**未达到 12 的目标**：剩余调用主要是仓库/分支探针（`gitStatus`、当前分支、`rev-parse`）、脏工作区检查、merge+commit，以及第二个 item 在第一个 merge 之后确实需要的 presync。PR-3 先把预算设到 28 防回退，12 的目标保留给后续 PR；该后续优化已落地，见 §2.1.7（17→12）。
 - `state.bytes` 的下降来自紧凑 JSON 与 800 字事件截断；bench 夹具也改为走生产路径 `appendEvent`（200 条事件、每条 4000 字输入被截到 800），与旧夹具的 200×4000 字构造不再完全同口径。新写入的状态稳定在 ~315KB；**升级前已存在的长事件状态**要等事件随 `MAX_EVENTS` 轮换后才会降到同一水平。
 - 批量 provisioning 的瞬时耗时在 0.7–2.8s 间波动（git 冷热缓存差异），耗时类只记录不 gate。
 - PR-3 新增 5 条测试（`test/pr3-performance.test.mjs`），全量 352/352 通过（35.4s）；architecture、payload、runtime bench `--check` 全绿。
@@ -165,6 +165,20 @@
 - F：新增 `lib/dispatch-governor.js`；`wake-worker` 与 `lazy-spawn-worker` 在超过上限时不入队、不标记已通知，item 保持 READY，等 worker 完成（state rev 变化）或 watchdog 下一 tick 重新竞争槽位。每次拒绝累加 `dispatchSuppressed`，并随 gate/finalize 快照进 `state.orchestratorMetrics`。
 - G1：新增 `reviewReuseHostVerify`（默认 `false`）；仅在 `standard` 深度、快照 SHA 与当前 HEAD 完全一致、且 run 配置的全部验证命令都被成功（或 allowedFailure）覆盖时追加「可复用但须抽样」提示；`deep`/`light` 与 flag 关闭时行为不变，且不做额外 git 探测。
 - PR-6 新增 7 条测试（`test/pr6-dispatch-and-review-reuse.test.mjs`），全量 368/368 通过（23.8s）；architecture、payload、runtime bench `--check` 全绿。
+
+#### 2.1.7 后续优化：批准路径探针复用（2026-11-30，Node 22.14 / macOS）
+
+| 指标 | PR-3 / v2.5 | 本 PR | 预算 / 目标 |
+|---|---:|---:|---:|
+| `approval.git-calls.2-items` | 17 | **12** | ≤12 / 12 |
+| `approval.state-reads.2-items` | 1 | **1** | ≤2 / 1 |
+| `approval.duration.2-items` | 940 ms | **825 ms** | 仅记录 |
+
+- `lib/git.js` 新增 `gitRepoContext`：只执行 `rev-parse --show-toplevel` 与 `rev-parse --abbrev-ref HEAD`，替代批处理中对完整 `gitStatus`（额外包含 porcelain 与 remote 探测）的逐项调用。
+- `lib/worktree-manager.js` 新增 `createApprovalMergeContext`：每批 approval merge 只解析一次 repo root、current branch 与 run-branch HEAD；成功后原地推进 `branch` 与 `runHeadSha`，后续 item 直接复用。
+- 每个 item 的 worktree 脏检查、第二个 item 在首个 merge 后所需的 presync、以及 merge 本身全部保留；没有为达标跳过安全检查。
+- 不传 `repo` 的旧调用方仍走完整 `gitStatus` 路径；`autoMergeApprovedWorktree` 新增 `headSha` 返回值，供批处理更新 run HEAD。
+- 新增 2 条测试（`test/git.test.mjs` 的 `gitRepoContext`、`test/pr3-performance.test.mjs` 的上下文复用），全量 **370/370** 通过；runtime bench 的 `approval.git-calls` 预算由 28 收紧到 **12**，10 项结构性门禁全绿。
 
 ### 2.2 明确不做（Non-Goals）
 
@@ -472,6 +486,7 @@
 | **PR-5** | `perf/lead-tool-surface-and-schema-slimming` | Track E：Schema 压缩 + Lead 阶段化 | `lib/tools/*.js`、`lib/tool-matrix.js`、`lib/config.js`、`index.js`、`bench/measure-payloads.mjs`、`test/pr5-tool-surface.test.mjs`、`test/plugin.test.mjs` | `tools.lead` 14,153→11,356B（≤11,800）；协调阶段 9,364B（≤10,800）；Top4 1,546/997/859/850B 达标；回退开关单测有效；全量 361/361 绿 |
 | **PR-6** | `perf/state-hygiene-and-dispatch-governor` | Track C3 + F + G：冷数据默认策略评估、并发阀门、标准评审复用（默认关） | `lib/config.js`、`lib/dispatch-governor.js`、`lib/orchestrator.js`、`lib/protocol.js`、`lib/worktree-manager.js`、`lib/tools/execution-and-review.js`、`lib/tools/plan-and-gate.js`、测试 | C3 评估：20-item 314,880B（≤400,000）；F：6 item + cap2 首轮 2 条、释放后补发 1 条；G1：flag 关闭/standard 匹配时提示，HEAD 探测按需；全量 368/368 绿 |
 | **PR-7** | `docs/v25-efficiency-evidence` | 证据归档与收尾：结构性 bench 原始输出、live run 采集协议、`docs/42` 路线图标记、AGENTS/DECISIONS 同步 | `docs/evidence/live-v25/*`、`docs/42-*.md`、`AGENTS.md`、`docs/DECISIONS.md` | `docs/evidence/live-v25/` 归档真实 bench 与门禁输出；live run A/B 按 `live-run-capture.md` 待采集（不伪造）；全套 6 道门禁绿 |
+| **后续** | `perf/approval-git-probe-reuse` | 补齐 PR-3 未达的批准路径目标：批内复用 repo/branch/run-head 探针 | `lib/git.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`bench/measure-runtime.mjs`、`test/git.test.mjs`、`test/pr3-performance.test.mjs` | `approval.git-calls.2-items` 17→12（预算收紧到 12）；全量 370/370；6 道门禁绿 |
 
 依赖关系：PR-1 先行为其它 PR 提供基线；PR-2 与 PR-3 可并行开发（文件重叠少，但都在 `execution-and-review.js`/`worktree-manager.js`，建议串行合并）；PR-4/PR-5 独立；PR-6 之后由 PR-7 堆叠做证据与文档收尾。
 

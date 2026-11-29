@@ -323,11 +323,32 @@ export async function autoCommitWorktreeIfSafe({ cwd, state, item }) {
 }
 
 /**
- * Automatically merge an approved item's worktree branch into the team run branch.
- * @param options - `{ cwd, state, itemId, agent, store }`
- * @returns `{ ok, skipped?, dirty?, conflict?, itemId?, mergedAt?, error? }`
+ * Prepare the repository context shared by a batch of approval merges.
+ *
+ * Resolves the repo root, current branch, and run-branch HEAD once so each
+ * item merge can skip its own `git status` and `rev-parse` probes. The returned
+ * object is mutated by `autoMergeApprovedWorktree` as the batch advances.
+ *
+ * @param options - `{ cwd, state }`
+ * @returns `{ root, branch, runHeadSha }`, or `null` when `cwd` is not a repo.
  */
-export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, store }) {
+export async function createApprovalMergeContext({ cwd, state } = {}) {
+  const repo = await G.gitRepoContext({ cwd })
+  if (repo.ok !== true) return null
+  const runBranch = state?.git?.branch
+  return {
+    root: repo.root,
+    branch: repo.branch,
+    runHeadSha: typeof runBranch === 'string' && runBranch.length > 0 ? await readRunHeadSha(cwd, runBranch) : null,
+  }
+}
+
+/**
+ * Automatically merge an approved item's worktree branch into the team run branch.
+ * @param options - `{ cwd, state, itemId, agent, store, repo? }`
+ * @returns `{ ok, skipped?, dirty?, conflict?, itemId?, mergedAt?, headSha?, error? }`
+ */
+export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, store, repo = null }) {
   if (
     !state?.settings?.gitEnabled ||
     state?.settings?.worktreeIsolation === 'off' ||
@@ -336,10 +357,15 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
     return { ok: false, skipped: true }
   }
 
-  const status = await G.gitStatus({ cwd })
-  if (!status.ok) return { ok: false, reason: 'not_git_repo' }
-
-  await ensureExcludeAgentteam(status, cwd)
+  let repoContext = repo !== null && typeof repo?.root === 'string' && typeof repo?.branch === 'string' ? repo : null
+  if (repoContext === null) {
+    const status = await G.gitStatus({ cwd })
+    if (!status.ok) return { ok: false, reason: 'not_git_repo' }
+    repoContext = { root: status.root, branch: status.branch }
+    await ensureExcludeAgentteam(status, cwd)
+  } else {
+    await ensureExcludeAgentteam(repoContext, cwd)
+  }
 
   const item = W.findItem(state, itemId)
   if (!item || !item.git?.worktreeBranch || item.git.worktreeMergedAt) {
@@ -389,7 +415,11 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
     // points there, a presync merge would be a guaranteed no-op, so skip it.
     let needsSync = true
     if (typeof item.git.worktreeBaseSha === 'string' && item.git.worktreeBaseSha.length > 0) {
-      const runSha = await readRunHeadSha(cwd, state.git.branch)
+      let runSha = typeof repoContext.runHeadSha === 'string' && repoContext.runHeadSha.length > 0 ? repoContext.runHeadSha : null
+      if (runSha === null) {
+        runSha = await readRunHeadSha(cwd, state.git.branch)
+        repoContext.runHeadSha = runSha
+      }
       if (runSha !== null && runSha === item.git.worktreeBaseSha) needsSync = false
     }
     if (needsSync) {
@@ -412,8 +442,8 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
 
   const merged = await G.gitMerge({
     cwd,
-    root: status.root,
-    currentBranch: status.branch,
+    root: repoContext.root,
+    currentBranch: repoContext.branch,
     trustBranches: true,
     branch: item.git.worktreeBranch,
     into: state.git.branch,
@@ -460,7 +490,9 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
     return current
   })
 
-  return { ok: true, itemId: item.id, mergedAt, presynced }
+  repoContext.branch = state.git.branch
+  repoContext.runHeadSha = merged.sha ?? null
+  return { ok: true, itemId: item.id, mergedAt, presynced, headSha: merged.sha ?? null }
 }
 
 /**
