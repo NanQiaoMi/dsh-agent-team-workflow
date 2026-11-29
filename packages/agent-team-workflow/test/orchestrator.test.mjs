@@ -427,6 +427,11 @@ test('orchestrator auto-finalizes the run when autoFinalize is enabled and gates
     const state = await store.readState(harness.lead)
     assert.equal(state.phase, 'finalized')
     assert.ok(state.artifacts?.reportPath, 'reportPath must be populated')
+    assert.ok(
+      Number.isInteger(state.orchestratorMetrics?.reconcilePasses) && state.orchestratorMetrics.reconcilePasses >= 1,
+      'reconcile counters must be persisted when the run finalizes',
+    )
+    assert.ok(state.orchestratorMetrics.reconcileDurationMs >= 0)
 
     const finalizeNotice = harness.messages.find((m) => m.target === 'lead' && m.text.includes('TEAM_FINALIZED'))
     assert.ok(finalizeNotice, 'lead must receive TEAM_FINALIZED notice')

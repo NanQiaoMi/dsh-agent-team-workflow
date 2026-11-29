@@ -145,6 +145,9 @@ export function computeReliabilityMetrics(state = null) {
   let mergeConflicts = 0
   let hostVerifiedPasses = 0
   let hostVerifiedFailures = 0
+  let verifyRuns = 0
+  let verifyCacheHits = 0
+  let integrationGateRuns = 0
 
   for (const event of events) {
     if (!event || typeof event !== 'object') continue
@@ -155,9 +158,14 @@ export function computeReliabilityMetrics(state = null) {
     else if (type === 'git/worktree-presynced') autoPresyncs += 1
     else if (type === 'git/worktree-merge-conflict') mergeConflicts += 1
     else if (type === 'git/host-verified') {
+      verifyRuns += 1
       const detail = String(event.detail ?? '')
       if (/\bpassed\b/i.test(detail)) hostVerifiedPasses += 1
       else if (/\bfailed\b/i.test(detail)) hostVerifiedFailures += 1
+    } else if (type === 'verify/cache-hit') {
+      verifyCacheHits += 1
+    } else if (type === 'gate/integration-passed' || type === 'gate/integration-failed') {
+      integrationGateRuns += 1
     }
   }
 
@@ -170,6 +178,12 @@ export function computeReliabilityMetrics(state = null) {
           ranAt: typeof rawIntegration.ranAt === 'string' && rawIntegration.ranAt.trim().length > 0 ? rawIntegration.ranAt : null,
         }
       : null
+  // Orchestrator passes are process-level counters snapshotted at gate/finalize
+  // time; reading them from state keeps this function pure and total.
+  const rawOrchestratorMetrics = state?.orchestratorMetrics
+  const reconcilePasses = Number.isFinite(rawOrchestratorMetrics?.reconcilePasses) ? rawOrchestratorMetrics.reconcilePasses : 0
+  const reconcileDurationMs = Number.isFinite(rawOrchestratorMetrics?.reconcileDurationMs) ? rawOrchestratorMetrics.reconcileDurationMs : 0
+  const dispatchSuppressed = Number.isFinite(rawOrchestratorMetrics?.dispatchSuppressed) ? rawOrchestratorMetrics.dispatchSuppressed : 0
 
   return {
     totalItems: items.length,
@@ -184,6 +198,12 @@ export function computeReliabilityMetrics(state = null) {
     mergeConflicts,
     hostVerifiedPasses,
     hostVerifiedFailures,
+    verifyRuns,
+    verifyCacheHits,
+    integrationGateRuns,
+    reconcilePasses,
+    reconcileDurationMs,
+    dispatchSuppressed,
     integrationGate,
   }
 }

@@ -646,6 +646,9 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           }
           current.gate = gate
           current.updatedAt = now
+          if (typeof orchestrator?.metricsSnapshot === 'function') {
+            current.orchestratorMetrics = orchestrator.metricsSnapshot()
+          }
           if (args.finalize === true && !gate.pass) {
             W.appendEvent(current, { at: now, type: 'gate/failed', actor: membership.name, detail: `${gate.itemGates.filter((entry) => !entry.pass).length} item gate(s) failed` })
           }
@@ -693,6 +696,9 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
               current.gate = gate
               current.updatedAt = now
               W.appendEvent(current, { at: now, type: 'gate/failed', actor: membership.name, detail: `${gate.itemGates.filter((entry) => !entry.pass).length} item gate(s) failed` })
+            }
+            if (typeof orchestrator?.metricsSnapshot === 'function') {
+              current.orchestratorMetrics = orchestrator.metricsSnapshot()
             }
             return current
           })
