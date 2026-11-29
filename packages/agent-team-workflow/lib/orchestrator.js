@@ -41,6 +41,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
       startWatchdog: () => {},
       stopWatchdog: () => {},
       isWatchdogRunning: () => false,
+      metricsSnapshot: () => ({ reconcilePasses: 0, reconcileDurationMs: 0, dispatchSuppressed: 0 }),
     }
   }
 
@@ -61,6 +62,15 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
   // Event-driven debounce timers and adaptive watchdog backoff state
   const debounceTimers = new Map()
   const idleStreaks = new Map()
+  // Process-level counters, snapshotted into the run state at gate/finalize
+  // time so reliability metrics can report orchestrator pressure without
+  // writing an event on every pass.
+  const metrics = { reconcilePasses: 0, reconcileDurationMs: 0, dispatchSuppressed: 0 }
+
+  /** @returns a defensive copy of the process-level orchestrator counters. */
+  function metricsSnapshot() {
+    return { ...metrics }
+  }
 
   function itemProgressFingerprint(item) {
     if (!item) return ''
@@ -777,6 +787,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
               const updated = await store.mutateState(root, (current) => {
                 current.integrationGate = integrationGate
                 current.gate = gate
+                current.orchestratorMetrics = metricsSnapshot()
                 current.updatedAt = now
                 appendEvent(current, {
                   at: now,
@@ -802,6 +813,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
           await store.mutateState(root, async (current) => {
             if (integrationGate !== null) current.integrationGate = integrationGate
             current.gate = gate
+            current.orchestratorMetrics = metricsSnapshot()
             if (usage !== null) current.usage = usage
             current.updatedAt = now
             current.phase = RUN_PHASE.FINALIZED
@@ -914,12 +926,15 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
       }
 
       inFlight.add(flightKey)
+      const passStartedAt = now()
       const passPromise = runReconcilePass(root, flightKey, options)
       inFlightPromises.set(flightKey, passPromise)
       let result
       try {
         result = await passPromise
       } finally {
+        metrics.reconcilePasses += 1
+        metrics.reconcileDurationMs += Math.max(0, now() - passStartedAt)
         inFlight.delete(flightKey)
         inFlightPromises.delete(flightKey)
       }
@@ -1039,5 +1054,6 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
     startWatchdog,
     stopWatchdog,
     isWatchdogRunning: () => watchdogRunning,
+    metricsSnapshot,
   }
 }

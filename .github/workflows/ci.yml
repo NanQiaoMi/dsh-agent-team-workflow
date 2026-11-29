@@ -40,6 +40,10 @@ jobs:
         working-directory: packages/agent-team-workflow
         run: node bench/measure-payloads.mjs --check
 
+      - name: runtime efficiency bench
+        working-directory: packages/agent-team-workflow
+        run: node bench/measure-runtime.mjs --check
+
       - name: architecture guardrails
         working-directory: packages/agent-team-workflow
         run: node bench/check-architecture.mjs --check

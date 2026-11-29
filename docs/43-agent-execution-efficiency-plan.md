@@ -1,0 +1,406 @@
+# 43 · Agent 执行效率与性能优化计划（v2.5 路线图）
+
+> 版本：草案 v1（2026-11-29）
+> 状态：待评审，尚未开始编码
+> 基线：`main`（`d237030`，PR #21 之后）
+> 范围：`@local/dsh-agent-team-workflow`（编排器、Worktree 引擎、工具层、协议层、Bench 与 Telemetry）
+> 定位：v2.1–v2.4 已解决「丢代码、基线漂移、沉默卡死、假成功、payload 膨胀、巨石模块」六类问题。本计划继续压缩**重复验证、关键路径阻塞、编排器 I/O、卡死检测时延、工具 Schema 与并发失控**六类剩余损耗，并用可回归的运行时门禁锁住收益。
+
+---
+
+## 0. 结论摘要
+
+1. **当前最大的墙钟成本不是模型思考，而是同一份代码被反复验证**：只要配置了 `gitVerifyCommands`，每个 `team_flow_report` 都会同步跑一遍全部命令；Reviewer 又被要求自行复跑（仅 `light` 免跑），最终集成门禁再跑一遍。一条 5-item、2 次返工的 run，同一套测试可能被执行 8–12 次。
+2. **批准一步的关键路径上塞入了与审批无关的重活**：`team_flow_review_submit` 在返回前串行执行 presync merge、squash merge，并为所有新解锁项同步 `git worktree add`（完整检出）。大仓库下一次批准可能阻塞模型轮次 10–30 秒，而这些工作编排器本来就会做。
+3. 其余可量化损耗集中在：编排器每轮对完整 `state.json` 的重复读写（O(n²)）、看门狗最长 180s 退避拖慢卡死自愈、Lead 每轮 14.1KB 工具 Schema、以及没有运行时性能门禁导致优化无法度量。
+
+**执行顺序建议**：先建度量（PR-1）→ 验证经济性（PR-2）→ 关键路径与状态 I/O（PR-3）→ 卡死调度（PR-4）→ 工具表面（PR-5）→ 状态体积与并发治理（PR-6）。每步独立可回滚，互不阻塞。
+
+---
+
+## 1. 实测基线与体检（2026-11-29）
+
+### 1.1 静态 Payload（`node bench/measure-payloads.mjs`）
+
+| 指标 | 实测值 | 现有预算 | 备注 |
+|---|---:|---:|---|
+| `status.full` / `status.detail` | 7,995 / 9,428 B | 40,000 | 按需调用，非每轮 |
+| `status.brief.first` / `status.brief.repeat` | 2,273 / 2,060 B | 7,500 / 6,000 | 健康 |
+| `brief.worker` / `brief.reviewer` | 2,486 / 2,088 B | 4,600 / 3,700 | 健康 |
+| `policy.worker` / `policy.reviewer` / `policy.lead` | 1,644 / 1,208 / 1,875 B | 2,200 / 1,800 / 3,200 | 健康 |
+| `tools.lead` | **14,153 B** | 19,000 | **最大单项；约 3.5k tokens/轮** |
+| `tools.worker` | 8,511 B | 11,000 | |
+| `tools.worker.feature` / `fast-fix` | 5,014 / 4,631 B | 8,500 / 7,500 | |
+| `tools.reviewer` / `pr-review` / `fast-fix` | 5,120 / 3,243 / 3,243 B | 7,500 / 5,500 / 5,000 | |
+| `tools.verifier` | 2,634 B | 4,200 | |
+
+单工具 Schema 体积（Top 5，压缩 JSON 字节）：`team_flow_plan` 2,177、`team_flow_item` 1,300、`team_flow_report` 1,132、`team_flow_review_submit` 991、`team_flow_decide` 933。
+
+### 1.2 测试与仓库状态
+
+- `packages/agent-team-workflow`：`origin/main` 实测 **332/332 通过，27.1s**；PR-1 新增 4 条运行时计数器测试后 **336/336 通过，32.3s**（2026-11-29）。早期在主工作区测到的 336 条包含了当时未提交的 sandbox 测试，不计入本基线。
+- 工作区当前存在未提交的 sandbox 修复分支改动（`fix/sandbox-workflow-prefix-and-worktree-scope-guard`）；本计划落地时应先让该修复合并，再从最新 `main` 切分支。
+- `bench/measure-payloads.mjs` 只测静态字节，**没有墙钟、subprocess 次数、重复执行次数等运行时门禁**。
+
+### 1.3 结构性瓶颈清单
+
+| 编号 | 瓶颈 | 代码位置与根因 | 影响 |
+|---|---|---|---|
+| **B1** | 验证命令被重复执行 | `lib/tools/execution-and-review.js:39` `runHostVerifyIfEnabled` 在每次 `team_flow_report` 同步执行全部 `gitVerifyCommands`；`lib/git.js:543` `gitVerify` 逐条串行且无缓存；`lib/worktree-manager.js:584` `runIntegrationVerify` 在 finalize 前再跑一遍；协议还要求 Reviewer 自行复跑 | 同一份代码执行 2–4 次；大仓库单次测试 3–10 分钟时，一条 run 白耗数十分钟 |
+| **B2** | 批准路径阻塞模型轮次 | `lib/tools/execution-and-review.js:76` `mergeAndProvisionAfterApproval` 在 `team_flow_review_submit` 返回前（`:561`）串行做 presync、squash merge、并对所有新解锁项 `git worktree add`（`:130` `autoProvisionWorktrees`）；而编排器派发时本来就会 `ensureItemWorktree`（`lib/orchestrator.js:436`） | 审批工具响应被完整检出阻塞；大仓库可达 10–30s/项；`git worktree add` 是重复劳动 |
+| **B3** | 编排器热路径重复全量读写 | `lib/store.js:121` `readState` 每次都读盘 + `JSON.parse` + `cloneJson`，尽管插件是唯一写者；`lib/orchestrator.js:436-478` 每个解锁项 `mutateState` 后立刻 `readState`；`lib/orchestrator.js:711-712` 每次 merge 后再 `readState` | 8 项收敛时约 17 次全量状态读取、8 次全量写入，状态越大越慢（O(n²)） |
+| **B4** | 卡死自愈被空闲退避拖慢 | `lib/orchestrator.js:972-1016` 看门狗空闲退避 30s→180s；`stallNudgeDelaySeconds` 默认 45s（`lib/config.js:212`） | 成员在安静期卡死时，最坏要等 180s 才进入判定，实际恢复可能 >4 分钟 |
+| **B5** | Lead 工具 Schema 偏重 | `lib/tool-matrix.js:80` 对 lead 直接返回 `null`（全量 19 个工具，`index.js:98`）；`index.js:81-118` `syncAgentTools` 只增不减；`team_flow_plan` 2,177B 在整个 run 生命周期常驻 | Lead 每轮约 3.5k tokens 的 Schema；一个 run 几十轮，纯浪费 1–2 万 tokens |
+| **B6** | 同一 diff 被重复计算 | `lib/orchestrator.js:582/605` 在 Reviewer 循环内部逐人调用 `computeDiffForItem`；`lib/tools/execution-and-review.js:331` 报告时、复审时各再算一次 | 每个 item 多 2–4 次 `git diff` 子进程；多 Reviewer 时线性放大 |
+| **B7** | 派发并发无运行时上限 | `maxParallelItems` 只在 `lib/workflow/plan.js:248` 作为规划告警，编排器不读取；`runReconcilePass` 一次唤醒所有解锁 Worker | 大波次同时拉起 6–8 个模型会话，易触发限流/排队，单轮延迟上升，失败重试又增加 token |
+| **B8** | 状态体积随 run 增长 | `lib/workflow/constants.js:73-74` `MAX_EVENTS=200`、`MAX_TEXT=4000`，事件最坏 800KB；`archiveApprovedItems` 默认 `false`（`lib/config.js:236`），已批准项的完整报告/评审常驻 `state.items`；`state.json` 以 2 空格美化写出（`lib/store.js:172`） | 每次 read/clone/write 都搬运冷数据；看板快照与状态解析同步变慢 |
+| **B9** | 缺少运行时度量与门禁 | `bench/measure-payloads.mjs` 仅静态字节；`lib/telemetry.js` 无 reconcile 耗时、git 调用数、验证次数/命中数 | 无法证明优化收益，也无法防止回退 |
+
+---
+
+## 2. 目标与非目标
+
+### 2.1 量化目标
+
+| 指标 | 现状（PR-1 实测） | v2.5 目标 | 验证方式 |
+|---|---:|---:|---|
+| 同一 tree SHA 上验证命令执行次数 | 3 stages × 2 条重复命令 = **6 次真跑** | **每个唯一 (treeSha, command) 只真跑 1 次**（失败不缓存） | runtime bench + 单测 |
+| 批准路径 git 子进程数（bench：2 items） | **64**（≈32/worktree） | **≤12（每 worktree ≤6）**；worktree 创建移出工具响应 | runtime bench 子进程计数 |
+| Reconcile state 读取（8 items，5 轮） | **5 次**（≈1 次/轮） | **≤2 次/轮** | runtime bench 计数 |
+| 卡死自愈最坏时延 | ≈225s（180s 退避 + 45s 判定） | **≤60s** | 注入时钟单测 |
+| `tools.lead`（协调阶段） | 14,153 B | **≤11,800 B（-17%）**；阶段化后 ≤10,800 B | `measure-payloads --check` 新增行 |
+| `state.json` 体积（20 items + 200 条满长事件） | **987,586 B** | **≤700,000 B（-29%）**（紧凑 JSON + 事件截断 + 冷数据归档） | runtime bench 夹具 |
+| 运行时回归门禁 | 无 | `bench/measure-runtime.mjs --check` 纳入 CI | CI |
+| 全量测试 | 336/336（PR-1 后；origin/main 基线 332，新增 4 条） | **保持全绿并新增 ≥30 条回归** | `node --test` |
+
+> 说明：token 与墙钟的绝对值依赖具体仓库的测试套件时长，因此上表只锁定**可确定性复现的结构性指标**（执行次数、子进程数、读取次数、时延上界、字节数）。真实收益用 PR-1 建立的 bench 与 PR-7 的 live A/B 记录，不用估算值代替实测。
+>
+> **PR-1 的意外发现**：批准路径每个 worktree 约 32 个 git 子进程，远高于早期估算的 10–14。说明 presync/合并/清理路径的重复 `rev-parse`、`merge`、分支查询比预期更重，PR-3 的收益空间也更大；`--check` 当前预算先按实测值加余量设置，避免 CI 立刻变红，PR-3 落地后再收紧到目标值。
+
+#### 2.1.1 PR-1 实测基线（2026-11-29，Node 22.14 / macOS）
+
+| 指标 | 实测 | 当前回归预算 | v2.5 目标 |
+|---|---:|---:|---:|
+| `reconcile.state-reads`（8 items / 5 轮） | 5 calls | ≤10 | 每轮 ≤2 |
+| `reconcile.stall-writes`（8 items） | 8 writes | ≤12 | 批量合并 |
+| `stall.first-nudge` | 45 s | ≤60 s | ≤60 s |
+| `provision.worktree-adds`（4 items） | 4 calls | ≤4 | 批量创建 |
+| `provision.state-writes`（4 items） | 5 writes | ≤8 | 1 |
+| `provision.git-calls`（4 items） | 26 calls | ≤40 | 24 |
+| `approval.state-reads`（2 items） | 4 calls | ≤4 | 1 |
+| `approval.git-calls`（2 items） | 64 calls | ≤80 | 12 |
+| `verify.executions`（3 stages × 2 cmds） | 6 runs | ≤6 | 1 |
+| `state.bytes`（20 items） | 987,586 B | ≤2,000,000 B | ≤700,000 B |
+
+耗时类指标（首次 pass 3–4ms、worktree 创建 1.3s、批准合并 2.0s、state 读取 3.4ms）只记录不 gate，避免 CI 抖动。完整数据见 `docs/evidence/runtime-baseline.md`。
+
+### 2.2 明确不做（Non-Goals）
+
+- **不降低验证强度**：缓存只在 `(tree SHA, command)` 完全一致且缓存未过期时复用；失败结果不缓存；`deep` 评审仍可要求抽检。
+- **不引入外部依赖**：继续保持纯 Node ESM、零 `dependencies`（ADR-001）。
+- **不破坏 `state.json` 兼容**：所有新字段可选、有安全默认；旧状态可读。
+- **不做自动审批、自动放宽门禁**：只优化执行路径，不改变质量判定语义。
+- **不在本计划内重构看板 UI / `client.js`**：看板带宽已在 v1.25–v1.26 处理，与本计划的 agent 执行效率正交。
+- **不实现跨进程状态写者**：`store.js` 的单进程假设保持不变。
+
+---
+
+## 3. 优化设计（Track A–H）
+
+### Track A（P0）· 验证经济性：内容寻址缓存 + 去重 + 超时治理
+
+#### A1. 内容寻址验证缓存（`verifyCache`）
+
+核心不变量：**同一仓库内容（tree SHA）+ 同一命令字符串 ⇒ 结果可复用**。
+
+- 新增 `lib/verify-cache.js`（零依赖）：
+  - key：`sha256(treeSha + '\0' + command + '\0' + cwd)`（cwd 参与是因为测试可能依赖执行目录；同一 worktree 在 run 内路径稳定）。
+  - `treeSha` 通过 `git rev-parse HEAD^{tree}` 获取；若工作区不干净（`git status --porcelain` 非空），**不落缓存**（避免把未提交内容误判为已验证）。
+  - 值：`{ ok, exitCode, outputTail, durationMs, verifiedAt, hits }`，失败结果保留 `verifyFailureTtlSeconds`（默认 60s），成功结果保留 `verifyCacheTtlSeconds`（默认 1800s）。
+  - 存储：`.agentteam/teams/<teamId>/verify-cache.json`，原子写（复用 store 的 tmp+rename），最多 `verifyCacheMaxEntries`（默认 200）条，LRU 淘汰；读取失败一律 fail-open（视为 miss）。
+- `gitVerify` 增加可选 `cache` 参数；`runHostVerifyIfEnabled` 与 `runIntegrationVerify` 接入。
+  - 命中时结果标记 `cached: true`、`cachedAt`，写入 `hostVerified.cacheHits` 与事件 `verify/cache-hit`。
+  - `runIntegrationVerify` 额外以 `runSha`（run branch HEAD）作为 key 的一部分，finalize 重试不重复跑。
+- 协议层：`lib/protocol.js:326-333` 的 host-verified 区块增加缓存来源说明；轻量评审免复跑文案保持，标准评审可复用（见 Track G）。
+- 开关：`verifyCache`（默认 `true`）、`verifyCacheTtlSeconds`、`verifyFailureTtlSeconds`、`verifyCacheMaxEntries`。
+- 收益：2-item + 1 次返工 + 2 位 Reviewer 的典型 run，验证真跑次数从 5–8 次降到「唯一 (tree, cwd) 数」（典型 3–4 次）。
+
+#### A2. 命令去重与超时修正
+
+- `gitVerify` 执行前对命令列表做**规范化去重**（trim + 合并连续空白），相同命令只跑一次，结果按首次出现位置返回。
+- `runHostVerifyIfEnabled` 目前硬编码 `timeoutMs: 60_000`（`lib/tools/execution-and-review.js:47`），而 `gitVerify` 默认超时是 10 分钟（`lib/git.js:28`）。改为 `hostVerifyTimeoutSeconds`（默认 **600s**），并支持命令级覆盖（见 A3）。
+- `runIntegrationVerify` 的 `timeoutMs` 默认 120s（`lib/worktree-manager.js:584`）对真实测试套件过短，改为 `integrationVerifyTimeoutSeconds`（默认 **900s**）。
+- 收益：消除「测试本身要 3 分钟、60s 超时直接判失败 → 空转返工」这类高代价误判。
+
+#### A3. 可选并行执行
+
+- `gitVerify` 增加 `concurrency`（默认 `1`，保守保持现状）：按索引分配 worker，结果顺序不变；任一失败不取消其它已启动命令（保留完整证据），但后续未启动命令可跳过（`failFast`，默认 `false`）。
+- 配置 `verifyCommandConcurrency`（默认 `1`；PR-1 bench 后再决定是否把默认提到 `2`）。
+- 命令级配置扩展：`gitVerifyCommands` 支持 `{ command, timeoutSeconds, allowedFailure }` 对象形式（字符串形式保持兼容）。`allowedFailure` 用于「预期会失败」的诊断命令，避免误阻断。
+
+**验收**：新增 `test/verify-cache.test.mjs`：
+1. 同一 tree + 同一命令第二次执行命中缓存（用计数脚本验证只跑一次）；
+2. tree 改变后缓存失效；
+3. 失败结果不进入成功缓存 / TTL 生效；
+4. 缓存文件损坏时 fail-open 重跑；
+5. 命令去重与对象形式命令解析；
+6. `hostVerifyTimeoutSeconds` 生效（模拟慢命令）。
+
+---
+
+### Track B（P0）· 关键路径瘦身：批准不做出库、预同步短路、批量状态、diff 复用
+
+#### B1. 批准路径只做 merge，provision 交给编排器
+
+- 从 `mergeAndProvisionAfterApproval`（`lib/tools/execution-and-review.js:76`）中移除同步 `autoProvisionWorktrees`；保留 `autoMergeApprovedWorktree`（它让 run branch 立刻前进，便于状态与后续合并）。
+- 下游 worktree 创建统一由编排器在派发时 `ensureItemWorktree`（`lib/orchestrator.js:436`）完成；该路径已存在且带懒创建语义。
+- 兼容：当 `autoOrchestrate === false`（编排器关闭）时，保留同步 provision 作为回退；由 `settings.deferWorktreeProvision`（默认 `true`）控制。
+- 测试影响：现有断言「批准后 worktree 立即出现」的用例改为 `await orchestrator.whenIdle()` 后断言；新增「批准工具响应不包含 provision」的子进程计数用例。
+
+#### B2. Presync 短路
+
+- `autoMergeApprovedWorktree`（`lib/worktree-manager.js:358`）目前每次都对 worktree 执行 `git merge runBranch`，即使 run branch 自该 worktree 创建后从未前进。
+- 在 `gitWorktreeAdd` 时记录 `worktreeBaseSha`（`rev-parse runBranch`）；合并前比较 `rev-parse state.git.branch`：
+  - 相等 → 跳过 `gitWorktreeSync`（省 1–2 个 git 子进程与一次 merge）；
+  - 不等 → 照旧 presync。
+- 另：`gitMerge` 内部已有 `branchExists`、`currentBranch`、`switch`、`merge`、`commit`、`rev-parse`；可合并 `rev-parse HEAD` 与 squash commit 的返回值（`git commit` 输出已含新 SHA），减少 1 次子进程。
+
+#### B3. 状态批量读写
+
+- `runReconcilePass` 的解锁循环改为：
+  1. 先收集所有需要 worktree 的 item；
+  2. 有界并发（`worktreeProvisionConcurrency`，默认 `2`）执行 `gitWorktreeAdd`；
+  3. **一次** `mutateState` 写入全部 provisioning 结果；
+  4. 一次 `readState` 刷新本地状态（或直接使用 mutate 返回的内存状态）。
+- merge 循环（`lib/orchestrator.js:706-716`）不再每项 `readState`：每轮 merge 后仅更新内存中的 `item.git`，循环结束统一刷新一次。
+- `sendNotice` 的逐成员发送改为 `Promise.allSettled` 并行（同一成员内部的合并摘要逻辑不变）。
+
+#### B4. diff 复用
+
+- `runReconcilePass` 内维护 `Map<`${item.id}:${sinceSha}`, diff>`，Reviewer 循环与重审循环共用；TTL 为单次 pass。
+- `lib/tools/execution-and-review.js` 的报告路径与复审路径复用同一 helper 的返回值（当前已基本一次，确认 `reviewDiffFor` 在多次 target 循环外）。
+- 收益：每个 item 少 2–4 次 `git diff` 子进程；消息字节不变。
+
+**验收**：`test/orchestrator.test.mjs` / `worktree-engine.test.mjs` 增加：
+1. 批准响应耗时不随下游 item 数线性增长（子进程计数）；
+2. presync 在 run branch 未前进时不执行（事件中无 `git/worktree-presynced`）；
+3. 8-item 波次 provisioning 只写一次状态（`store.writeState` 调用计数）；
+4. merge 循环读取 state 次数 ≤1；
+5. 多 Reviewer 时 `git diff` 调用次数不随人数线性增长。
+
+---
+
+### Track C（P1）· 状态 I/O：读缓存、紧凑写出、冷数据
+
+#### C1. stat 校验的读缓存
+
+- `store.js` 明确假设「一个 Team 只有一个 Host 进程写状态」。据此在 `readState` 增加快速路径：
+  - 若 `memoryStates` 有值，且 `fs.stat(path)` 的 `mtimeMs + size` 与上次写入记录一致 → 直接返回 `cloneJson(memoryStates)`，跳过读盘与 `JSON.parse`。
+  - 写状态时记录 `{ path → { mtimeMs, size } }`；`stat` 失败则回退全量读。
+- 新增开关 `stateReadCache`（默认 `true`）；设为 `false` 回退当前行为（每次读盘）。
+- 风险：外部手工编辑 `state.json` 且 mtime 恰好相同（极低概率）——`size` 同时校验；且回退开关可用。
+
+#### C2. 紧凑写出与事件截断
+
+- `writeState` 使用 `JSON.stringify(state)`（无缩进）落盘；可读性通过 `report.md` / `team_flow_status` 保证。状态文件不再为人眼美化。
+- `appendEvent` 的 detail 上限从 4000 收到 `eventDetailMaxChars`（默认 800，从 `state.settings` 读取，缺省回退常量）；`MAX_EVENTS` 保持 200。
+- 收益：状态文件与每次 read/clone/write 成本下降；大 run 的 dashboard 快照同步变轻。
+
+#### C3. 冷数据归档默认策略
+
+- `archiveApprovedItems` 先保持默认 `false`；PR-1 bench 量化 20-item 状态体积后，若收益显著则在 v2.6 默认开启（`team_flow_read { archive_item_id }` 已支持回读）。
+- 若开启，需验证看板「已批准项详情」仍可通过 `team_flow_read` 取到，且 gate 不依赖被清空的字段。
+
+**验收**：`test/phase2-sandbox-and-store.test.mjs` 或新增 `test/store-performance.test.mjs`：
+1. stat 未变时 `readFile` 调用次数为 0（注入 mock）；
+2. 文件 mtime/size 变化后重新读盘；
+3. 落盘为紧凑 JSON 且可正常解析；
+4. 事件 detail 截断与 `MAX_EVENTS` 行为保持。
+
+---
+
+### Track D（P1）· 卡死自愈调度：按最早截止时间唤醒
+
+- `scheduleNextWatchdogTick` 的延迟从固定 `computeNextWatchdogDelayMs()` 改为：
+  ```text
+  nextDelay = min(adaptiveWatchdogDelay, earliestStallDeadline, earliestCooldownDeadline)
+  ```
+  - `earliestStallDeadline`：所有 `stallTracker` 中 `lastSentAt + stallNudgeDelayMs` 的最小值（仅未升级、未进度变化的条目）。
+  - `earliestCooldownDeadline`：需要重试的冲突/通知的 cooldown 到期时间（可选；至少覆盖 `worktree-conflict`）。
+- 当存在「item 处于 RUNNING/IN_REVIEW 且对应成员 inactive」时，不做空闲退避（idleStreak 不增长）。
+- 收益：卡死检测从最坏 225s 降到 ≤60s；恢复越早，空等越少。
+
+**验收**：注入 `now` 的假时钟单测：
+1. 空闲退避到 180s 时，若 45s 后有 stall 截止时间，下一 tick 在 45s 而非 180s；
+2. 成员恢复 `running` 后退避正常增长；
+3. 无 stall 时行为与现状一致。
+
+---
+
+### Track E（P1）· 工具表面：Schema 压缩与 Lead 阶段化
+
+#### E1. Schema 文本压缩（静态、零行为变化）
+
+- 目标 Top 4：`team_flow_plan` 2,177B → ≤1,600B；`team_flow_item` 1,300B → ≤1,000B；`team_flow_report` 1,132B → ≤950B；`team_flow_review_submit` 991B → ≤850B。
+- 手法：参数 `description` 只保留类型语义与必填约束，把长操作指南移到对应角色的静态 Policy（Policy 有 2.2KB/1.8KB 预算，仍有余量）；删除重复示例。
+- 预期 `tools.lead` 14,153B → ≤11,800B；其它角色同步受益（`tools.worker` -约 300B，`tools.reviewer` -约 150B）。
+
+#### E2. Lead 阶段化工具（state-aware）
+
+- `resolveAllowedToolNames` 对 lead 也返回集合（当前直接 `null`，`lib/tool-matrix.js:80`），但保持默认全集；仅当 `settings.leadStageToolPruning !== false` 时按状态裁剪：
+  - `state === null`（尚未规划）：保留 `team_flow_plan`、`team_flow_staff`、`team_flow_status` 等启动集；
+  - run 存在且 lead 不拥有任何未完成 item：移除 owner-only 的 `team_flow_report`、`team_flow_review_respond`（约 1.7KB）；
+  - `planFirst` 未开启或当前无待批准计划：移除 `team_flow_plan_approval`（约 0.7KB）；
+  - 其它协作工具保持，避免误删。
+- 实现前提 1：`resolveAllowedToolNames` 需要新增 `memberName` 参数（`index.js` 从 `membership.name` 传入），才能判断「lead 是否拥有未完成 item」；`computeDuties` 的结果继续参与合并。
+- 实现前提 2：`index.js` 的 `install()` 改为按工具名保存 disposer（`Map<name, dispose>`），`syncAgentTools` 支持**增删**（删除时调用对应 disposer），并保持 `refreshMemberTools` 在所有关键状态变更后调用（`team_flow_plan`、`team_flow_review_submit`、`team_flow_report` 已有触发点）。
+- 回滚：`leadStageToolPruning: false` + 现有 `legacyAllTools: true` 双层回退。
+- 注意：工具集变化会使该成员的 provider 前缀缓存失效一次；只在阶段切换时发生，收益（每轮约 -2.4KB）大于一次性失效成本。
+
+**验收**：
+1. `measure-payloads` 新增 `tools.lead.planned`、`tools.lead.coordinate` 两行并设预算；
+2. 单测：lead 在无 item 所有权时工具集不含 report/respond；拥有 item 后 `refreshMemberTools` 自动补回；
+3. `legacyAllTools` / `leadStageToolPruning=false` 回退到 19 个工具；
+4. 全量测试通过，无工具缺失回归。
+
+---
+
+### Track F（P2）· 派发并发治理
+
+- 新增 `maxActiveWorkers`（默认 `0` = 不限制，保持现状；建议配置为 `maxParallelItems`）。
+- 编排器在唤醒 Worker 前统计「当前已唤醒且未完成/未 idle 的 Worker 数」；超过上限的 item 保持 READY 但不发送 dispatch，待有 Worker 完成/空闲时再唤醒（事件驱动或 watchdog 下一 tick）。
+- 与现有 `queuedDispatches` 摘要合并兼容：只为获得槽位的成员生成 dispatch。
+- 收益：避免大波次同时拉起 6–8 个模型会话导致限流、排队与重试；用少量墙钟换稳定吞吐。
+- 风险：独立 item 的墙钟可能变长；因此默认关闭，仅作为高压环境的可配置阀门。
+
+**验收**：单测模拟 6 个解锁 item + `maxActiveWorkers: 2`，断言只发 2 条 dispatch，成员完成后补发；`0` 时行为不变。
+
+---
+
+### Track G（P2）· 评审经济学：信任扩展与风险分级验证
+
+#### G1. hostVerified 信任从 `light` 扩展到 `standard`（可选）
+
+- 当前 `lib/protocol.js:326-333` 只对 `light` 评审给出「免复跑」快路径。
+- 新增 `reviewReuseHostVerify`（默认 `false`，先观测）：当 `depth === 'standard'`、`hostVerified.ok === true`、快照 SHA 与当前 worktree HEAD 一致、且 DoD 命令被覆盖时，协议提示「可复用主机快照，但至少抽样检查 1 条命令或 1 个关键文件」。
+- `deep` 不变，必须独立验证。
+
+#### G2. 按风险分级选择验证命令（可选）
+
+- 复用 `classifyDiffRisk` 的 `profile`：为纯文档/注释/测试文件的低风险改动提供 `lightVerifyCommands`（默认空 = 不启用）。
+- 仅在 `risk.profile === 'docs'` 或 `changedLines ≤ N` 时使用；DoD 要求的命令仍必须执行。
+- 这是可选的进一步降耗项，默认关闭，避免「低风险」误判放过真实回归。
+
+**验收**：协议单测断言标准评审在满足条件时包含复用提示、不满足时不包含；`deep` 永不包含；开关关闭时行为与现状一致。
+
+---
+
+### Track H（P0，先做）· 度量闭环：运行时 bench + telemetry 计数器
+
+#### H1. `bench/measure-runtime.mjs`
+
+零依赖、临时目录建真实 git 仓库（CI 的 ubuntu 有 git），用可注入的假时钟/假成员测：
+
+| 场景 | 指标 |
+|---|---|
+| 1/4/8 items 的 `runReconcilePass` | pass 耗时 p50/p95、`readState` 次数、`writeState` 次数、git 子进程数 |
+| 4 项同时解锁 | provisioning 墙钟、worktree add 次数、状态写入次数 |
+| 2-item + 1 rework 的验证链 | verify 真跑次数、cache 命中数、总验证墙钟（用 `sleep`/计数脚本模拟慢命令） |
+| 卡死恢复 | 从成员 inactive 到首次 nudge 的模拟时延（假时钟） |
+| 20-item 状态 | `state.json` 字节数、read/clone/write 耗时 |
+
+- `--check` 模式对**结构性指标**设回归硬预算（耗时类只记录不 gate，避免 CI 抖动）。预算分两层：**当前回归上限**（实测值 + 余量，PR-1 立即生效）与 **v2.5 目标**（PR-2/PR-3 落地后逐步收紧）。当前值见 2.1.1 与 `docs/evidence/runtime-baseline.md`。
+- 输出 Markdown 表格到 `docs/evidence/runtime-baseline.md`，作为后续 PR 的对比基线。
+
+#### H2. Telemetry 计数器
+
+- `lib/telemetry.js` 的 `computeReliabilityMetrics` 增加：
+  - `verifyRuns` / `hostVerifiedPasses` / `hostVerifiedFailures`（`git/host-verified` 事件）
+  - `verifyCacheHits`（`verify/cache-hit` 事件，PR-2 写入）
+  - `integrationGateRuns`（`gate/integration-*` 事件）
+  - `reconcilePasses` / `reconcileDurationMs` / `dispatchSuppressed`（进程内计数器，在 gate/finalize 时快照进 `state.orchestratorMetrics`，避免每轮 pass 写事件放大状态）
+- `dispatchSuppressed` 字段在 PR-1 先预留并恒为 0，PR-6 的并发阀门开始累加。
+- `toolSchemaBytes` 留到 PR-5 与工具表面裁剪一起实现，PR-1 不虚报。
+- 看板/报告只展示，不新增轮询接口。
+
+**验收**：bench 可在本地与 CI 运行；`--check` 接入 `.github/workflows/ci.yml`；基线文档入库。
+
+---
+
+## 4. 新增配置开关与回滚清单（`lib/config.js`）
+
+| 配置项 | 默认值 | 含义 | 回滚 |
+|---|---|---|---|
+| `verifyCache` | `true` | 内容寻址验证缓存 | `false` 回退每次真跑 |
+| `verifyCacheTtlSeconds` | `1800` | 成功结果缓存时长 | 调 0 等价关闭成功缓存 |
+| `verifyFailureTtlSeconds` | `60` | 失败结果短缓存 | 调 0 不缓存失败 |
+| `verifyCacheMaxEntries` | `200` | 缓存条数上限（LRU） | — |
+| `hostVerifyTimeoutSeconds` | `600` | report 主机验证单命令超时 | 回退 60 |
+| `integrationVerifyTimeoutSeconds` | `900` | 集成验证单命令超时 | 回退 120 |
+| `verifyCommandConcurrency` | `1` | 验证命令并行度 | 1 = 现状 |
+| `deferWorktreeProvision` | `true` | 批准后不在工具路径创建下游 worktree | `false` 回退同步创建 |
+| `worktreeProvisionConcurrency` | `2` | 批量创建 worktree 的并发度 | `1` 串行 |
+| `stateReadCache` | `true` | stat 校验的读缓存 | `false` 每次读盘 |
+| `eventDetailMaxChars` | `800` | 事件 detail 上限 | `4000` 回退 |
+| `leadStageToolPruning` | `true` | Lead 按状态裁剪工具 | `false` 回退全集 |
+| `maxActiveWorkers` | `0` | 并发唤醒上限，0=不限 | `0` |
+| `reviewReuseHostVerify` | `false` | 标准评审复用主机快照 | `false` |
+
+所有开关遵循 AGENTS.md 的可逆原则；`state.json` 不新增必填字段，缓存文件缺失/损坏一律 fail-open。
+
+---
+
+## 5. PR 拆分与交付计划
+
+严格遵循单分支单主题、本地 5 道门禁全绿、远端 CI 全绿后人工拍板。
+
+| 阶段 | 分支名 | 主题 | 主要文件 | 独立验收 |
+|---|---|---|---|---|
+| **PR-0** | `docs/agent-execution-efficiency-plan` | 本计划入库 | `docs/43-agent-execution-efficiency-plan.md` | 文档评审通过，CI 全绿 |
+| **PR-1** | `perf/runtime-bench-and-metrics` | Track H：运行时 bench + telemetry 计数器 + 基线证据 | `bench/measure-runtime.mjs`、`lib/telemetry.js`、`lib/orchestrator.js`、`lib/tools/plan-and-gate.js`、`lib/protocol.js`、`test/runtime-metrics.test.mjs`、`.github/workflows/ci.yml`、`docs/evidence/runtime-baseline.md` | bench 本地/CI 可跑；`--check` 结构性预算通过；基线数据入库 |
+| **PR-2** | `perf/content-addressed-verify-cache` | Track A：验证缓存 + 去重 + 超时配置 + 可选并行 | `lib/verify-cache.js`、`lib/git.js`、`lib/tools/execution-and-review.js`、`lib/worktree-manager.js`、`lib/config.js`、`test/verify-cache.test.mjs` | 同 tree 只真跑一次；失败不缓存；超时开关生效；PR-1 bench 显示验证次数下降 |
+| **PR-3** | `perf/approval-hot-path-and-state-io` | Track B + C1/C2：批准路径瘦身、presync 短路、批量状态、diff 复用、读缓存、紧凑状态 | `lib/tools/execution-and-review.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`lib/store.js`、`lib/config.js`、对应测试 | 批准路径 git 子进程 ≤12（每 worktree ≤6，bench 2 items）；8-item pass 读状态 ≤2/轮；state 体积 ≤700KB；全量测试绿 |
+| **PR-4** | `perf/stall-deadline-scheduling` | Track D：按最早截止时间调度看门狗 | `lib/orchestrator.js`、`lib/config.js`、`test/orchestrator.test.mjs` | 假时钟下单测：卡死恢复 ≤60s；无 stall 行为不变 |
+| **PR-5** | `perf/lead-tool-surface-and-schema-slimming` | Track E：Schema 压缩 + Lead 阶段化 | `lib/tools/*.js`、`lib/tool-matrix.js`、`index.js`、`bench/measure-payloads.mjs`、`test/plugin.test.mjs` | `tools.lead ≤ 11,800B`；协调阶段 ≤10,800B；回退开关有效 |
+| **PR-6** | `perf/state-hygiene-and-dispatch-governor` | Track C3 + F + G：冷数据默认策略评估、并发阀门、标准评审复用（默认关） | `lib/config.js`、`lib/orchestrator.js`、`lib/protocol.js`、`lib/tools/execution-and-review.js`、测试 | 20-item 状态体积目标；并发阀门单测；协议提示单测 |
+| **PR-7** | `docs/v25-efficiency-evidence` | 实测 A/B 与收尾：live run 证据、`docs/42` 路线图标记、AGENTS/DECISIONS 同步 | `docs/evidence/live-v25/*`、`docs/42-*.md`、`AGENTS.md`、`docs/DECISIONS.md` | 有真实 run 的 token/墙钟对比；全套门禁绿 |
+
+依赖关系：PR-1 先行为其它 PR 提供基线；PR-2 与 PR-3 可并行开发（文件重叠少，但都在 `execution-and-review.js`/`worktree-manager.js`，建议串行合并）；PR-4/PR-5 独立；PR-6 最后。
+
+---
+
+## 6. 终态验收标准
+
+1. **验证不重复**：固定夹具（2 items + 1 rework + 2 reviewers）下，`verify` 事件的真跑次数 ≤ 唯一 `(treeSha, command)` 对数；缓存命中数 ≥ 1；失败结果不命中。
+2. **关键路径不阻塞**：批准工具响应中不再出现 `git worktree add`；子进程计数 ≤6；下游 worktree 在 `orchestrator.whenIdle()` 后存在。
+3. **状态 I/O 可度量**：8-item reconcile pass 的全量 `readState` ≤2；`state.json` 20-item 体积较基线下降 ≥30%。
+4. **卡死恢复及时**：假时钟单测证明最坏 ≤60s；真实 run 的 `member/stall-nudge` 事件与成员 inactive 的时间差 ≤ 配置阈值 + 一个调度周期。
+5. **工具表面达标**：`measure-payloads --check` 全绿，`tools.lead ≤ 11,800B`；阶段化与回退开关均有单测。
+6. **零回归**：`tool-guard-kit`、`dsh-git-graph`、`agent-team-workflow`、payload bench、architecture guard 五道门禁全绿；新增测试 ≥30 条；Node 22/24 CI 全绿。
+7. **可回滚**：上表 14 个开关逐一关闭均能回退到 v2.4 行为（至少单测覆盖关键 8 个）。
+8. **有真实证据**：`docs/evidence/live-v25/` 提供同任务、同成员的 before/after token 与墙钟对比，注明样本量与波动。
+
+---
+
+## 7. 风险与防御矩阵
+
+| 风险 | 影响 | 触发场景 | 防御 |
+|---|---|---|---|
+| 验证缓存复用了过期/环境相关结果 | 高 | 测试依赖外部服务、时钟、随机数据 | 仅缓存成功结果且 TTL 默认 30 分钟；key 含 tree SHA + 命令；失败不缓存；`verifyCache: false` 回退；缓存文件损坏 fail-open |
+| 批准后下游 worktree 未及时创建 | 中 | `autoOrchestrate: false` 或事件丢失 | `deferWorktreeProvision` 仅在编排器启用时生效；watchdog 兜底；回退同步创建 |
+| 批量/并行 provisioning 触发 git 锁竞争 | 中 | 同仓库并发 `worktree add` | 并发默认 2；失败项下一轮重试；保留串行开关 |
+| lead 工具裁剪误删后续需要的工具 | 高 | 中途接管 item、发起评审 | 仅裁剪 owner-only 工具；状态变更后 `refreshMemberTools` 补回；`legacyAllTools` / `leadStageToolPruning=false` 双回退 |
+| 读缓存看不到外部手工编辑 | 低 | 用户直接改 `state.json` | stat 的 mtime+size 双校验；`stateReadCache: false` 回退；文档注明单写者假设 |
+| 紧凑 JSON 影响人工排障 | 低 | 开发者直接看状态文件 | 保留 `report.md` 与 `team_flow_status`；提供 `team_flow_read`；必要时临时用 `jq` |
+| 看门狗提前唤醒增加空转 | 低 | 大量 stallTracker 临近截止 | 只对未升级、未进度变化的条目计算最早截止；无 stall 时行为不变；单测锁定 |
+| 并发阀门降低独立任务吞吐 | 中 | 用户把 `maxActiveWorkers` 设得过小 | 默认 0（不限）；文档给出建议值 = `maxParallelItems`；监控 `dispatchSuppressed` |
+
+---
+
+## 8. 实施顺序与提醒
+
+1. **PR-1 必须先落地**：没有运行时基线，后续收益无法证明，也容易把抖动当成优化。
+2. PR-2、PR-3 是墙钟收益最大的两项，建议优先；PR-4、PR-5 可以在同一迭代并行。
+3. 每次分支从最新 `origin/main` 切出；当前工作区的 sandbox 修复分支改动不属于本计划，不要混入。
+4. 任何触及 `worktree-manager.js` / `orchestrator.js` 的行为变化，必须同步更新 `docs/DECISIONS.md`（ADR-003/004）与 `AGENTS.md` 的验证命令。
+5. 阶段收尾时按全局规则提示 `/compact`，并保留：基线数字、已合入 PR、待办开关。

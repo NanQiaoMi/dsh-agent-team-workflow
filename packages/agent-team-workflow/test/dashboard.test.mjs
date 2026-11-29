@@ -1506,6 +1506,12 @@ test('reliability metrics are computed across telemetry, dashboard snapshot, and
     mergeConflicts: 1,
     hostVerifiedPasses: 1,
     hostVerifiedFailures: 1,
+    verifyRuns: 2,
+    verifyCacheHits: 0,
+    integrationGateRuns: 0,
+    reconcilePasses: 0,
+    reconcileDurationMs: 0,
+    dispatchSuppressed: 0,
     integrationGate: { pass: true, durationMs: 420, ranAt: NOW },
   })
 
