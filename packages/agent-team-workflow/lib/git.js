@@ -645,14 +645,20 @@ export async function gitPush(input = {}) {
  * Merge one branch into a target branch (`--no-ff` by default).
  * Merging into the base branch is the sanctioned release path; merging a
  * branch into itself is refused, and conflicts are aborted, never resolved.
- * @param input - `{ cwd, branch, into, method, message, exec }`.
+ *
+ * Internal callers that already resolved the repository root and current
+ * branch may pass `root`, `currentBranch`, and `trustBranches` to skip the
+ * corresponding probes; git itself still fails clearly if a ref is missing.
+ *
+ * @param input - `{ cwd, branch, into, method, message, exec, root?, currentBranch?, trustBranches? }`.
  * @returns `{ ok, sha }`.
  */
 export async function gitMerge(input = {}) {
   try {
     const cwd = textOf(input.cwd).trim()
     if (cwd.length === 0) return fail('gitMerge needs a cwd (repository path)')
-    const root = await repoRoot(input.exec, cwd)
+    const providedRoot = textOf(input.root).trim()
+    const root = providedRoot.length > 0 ? providedRoot : await repoRoot(input.exec, cwd)
     if (root === null) return fail(`"${cwd}" is not a git repository`)
     const branch = safeRefName(input.branch)
     if (branch === null) return fail(`"${textOf(input.branch)}" is not a valid source branch name`)
@@ -660,25 +666,37 @@ export async function gitMerge(input = {}) {
     const into = declaredInto.length > 0 ? safeRefName(declaredInto) : await detectBaseBranch(input.exec, root)
     if (into === null) return fail(`"${declaredInto}" is not a valid target branch name`)
     if (branch === into) return fail(`cannot merge a branch into itself (branch === into: "${branch}")`)
-    if (!(await branchExists(input.exec, root, branch))) return fail(`source branch "${branch}" does not exist in this repository`)
-    if (!(await branchExists(input.exec, root, into))) return fail(`target branch "${into}" does not exist in this repository`)
+    const trustBranches = input.trustBranches === true
+    if (!trustBranches) {
+      if (!(await branchExists(input.exec, root, branch))) return fail(`source branch "${branch}" does not exist in this repository`)
+      if (!(await branchExists(input.exec, root, into))) return fail(`target branch "${into}" does not exist in this repository`)
+    }
 
     const method = localMergeMethod(input.method)
     if (method === null) return fail(`unknown merge method "${textOf(input.method)}"; use no-ff, ff-only or squash`)
     const message = textOf(input.message).trim() || `Merge branch "${branch}" into "${into}"`
 
-    const current = await currentBranch(input.exec, root)
+    const providedCurrent = textOf(input.currentBranch).trim()
+    const current = providedCurrent.length > 0 ? providedCurrent : await currentBranch(input.exec, root)
     if (current !== into) {
       const switched = await git(input.exec, root, ['switch', into])
       if (switched.exitCode !== 0) return fail(`cannot switch to "${into}" to merge: ${tailOf(switched.stderr || switched.stdout, ERROR_TAIL)}`)
     }
 
     let result
+    let squashSha = null
     if (method === 'squash') {
       result = await git(input.exec, root, ['merge', '--squash', '--', branch])
       if (result.exitCode === 0) {
         const committed = await git(input.exec, root, ['commit', '-m', message])
-        if (committed.exitCode !== 0) result = { ...committed, stderr: committed.stderr || committed.stdout }
+        if (committed.exitCode === 0) {
+          // `git commit` prints "[branch abc1234] message"; fall back to
+          // rev-parse only when the output shape is unexpected.
+          const match = /\[[^\]]*\s([0-9a-f]{7,40})\]\s/.exec(committed.stdout ?? '')
+          if (match !== null) squashSha = match[1]
+        } else {
+          result = { ...committed, stderr: committed.stderr || committed.stdout }
+        }
       }
     } else if (method === 'ff-only') {
       result = await git(input.exec, root, ['merge', '--ff-only', branch])
@@ -699,8 +717,8 @@ export async function gitMerge(input = {}) {
       }
       return fail(`git merge failed: ${tailOf(result.stderr || result.stdout, ERROR_TAIL)}`)
     }
-    const revision = await git(input.exec, root, ['rev-parse', 'HEAD'])
-    return ok({ sha: revision.exitCode === 0 ? revision.stdout.trim() : null, branch, into, method })
+    const revision = squashSha === null ? await git(input.exec, root, ['rev-parse', 'HEAD']) : null
+    return ok({ sha: squashSha ?? (revision.exitCode === 0 ? revision.stdout.trim() : null), branch, into, method })
   } catch (error) {
     return fail(`gitMerge failed: ${messageOf(error)}`)
   }
@@ -1013,7 +1031,9 @@ export async function gitPrInspect(input = {}) {
  *
  * Worktrees are the only real isolation git offers without rewriting the
  * shared checkout; callers serialize item work because members share a cwd.
- * @param input - `{ cwd, path, branch, startPoint?, exec }`.
+ * `reuseBranch` attaches an existing branch instead of creating one, which
+ * lets a caller retry after a partially completed concurrent add.
+ * @param input - `{ cwd, path, branch, startPoint?, reuseBranch?, exec }`.
  * @returns `{ ok, path, branch }`.
  */
 export async function gitWorktreeAdd(input = {}) {
@@ -1027,8 +1047,11 @@ export async function gitWorktreeAdd(input = {}) {
     const branch = safeRefName(input.branch)
     if (branch === null) return fail(`"${textOf(input.branch)}" is not a valid branch name`)
     const start = textOf(input.startPoint).trim()
-    const args = ['worktree', 'add', '-b', branch, '--', target]
-    if (start.length > 0) args.push(start)
+    const reuseBranch = input.reuseBranch === true
+    const args = reuseBranch
+      ? ['worktree', 'add', '--', target, branch]
+      : ['worktree', 'add', '-b', branch, '--', target]
+    if (!reuseBranch && start.length > 0) args.push(start)
     const added = await git(input.exec, root, args)
     if (added.exitCode !== 0) return fail(`worktree add failed: ${tailOf(added.stderr || added.stdout, ERROR_TAIL)}`)
     return ok({ path: target, branch })
@@ -1090,24 +1113,31 @@ export async function gitWorktreeSync(input = {}) {
   try {
     const cwd = textOf(input.cwd).trim()
     if (cwd.length === 0) return fail('gitWorktreeSync needs a cwd (worktree repository path)')
-    const root = await repoRoot(input.exec, cwd)
-    if (root === null) return fail(`"${cwd}" is not a git repository`)
+    const trustBranches = input.trustBranches === true
+    let root = cwd
+    if (!trustBranches) {
+      const detected = await repoRoot(input.exec, cwd)
+      if (detected === null) return fail(`"${cwd}" is not a git repository`)
+      root = detected
+    }
     const fromBranch = safeRefName(input.fromBranch)
     if (fromBranch === null) return fail(`"${textOf(input.fromBranch)}" is not a valid source branch name`)
-    if (!(await branchExists(input.exec, root, fromBranch))) {
-      return fail(`source branch "${fromBranch}" does not exist in this repository`)
-    }
-    const current = await currentBranch(input.exec, root)
-    if (current === fromBranch) {
-      return fail(`cannot sync branch "${fromBranch}" into itself`)
+    if (!trustBranches) {
+      if (!(await branchExists(input.exec, root, fromBranch))) {
+        return fail(`source branch "${fromBranch}" does not exist in this repository`)
+      }
+      const current = await currentBranch(input.exec, root)
+      if (current === fromBranch) {
+        return fail(`cannot sync branch "${fromBranch}" into itself`)
+      }
     }
 
     const merged = await git(input.exec, root, ['merge', '--no-edit', fromBranch])
     if (merged.exitCode === 0) {
       const output = `${merged.stdout}\n${merged.stderr}`
       const upToDate = output.includes('Already up to date')
-      const revision = await git(input.exec, root, ['rev-parse', 'HEAD'])
-      const sha = revision.exitCode === 0 ? revision.stdout.trim() : null
+      const revision = upToDate ? null : await git(input.exec, root, ['rev-parse', 'HEAD'])
+      const sha = revision !== null && revision.exitCode === 0 ? revision.stdout.trim() : null
       return ok({
         merged: !upToDate,
         upToDate,

@@ -119,6 +119,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   injectPolicy: true,
   /** Persist run state and reports under the artifact directory. */
   writeArtifacts: true,
+  /** Reuse the in-memory state when the state file's mtime and size are unchanged. */
+  stateReadCache: true,
   /** Treat reported files outside declared write scopes as a hard gate failure. */
   strictScopes: false,
   /** Treat contract mismatches in handoff packets as a hard gate failure. */
@@ -198,6 +200,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoWorktree: true,
   /** Provision worktrees only for unblocked items upfront; defer downstream waves until upstream merges. */
   lazyWorktreeProvision: true,
+  /** Let the orchestrator provision newly unblocked worktrees on dispatch instead of during approval. */
+  deferWorktreeProvision: true,
+  /** How many worktrees may be created at once during a batch provision. */
+  worktreeProvisionConcurrency: 2,
   /** Automatically commit dirty changes inside writeScopes when team_flow_report is called. */
   autoCommitOnReport: true,
   /** Automatically pre-sync an approved worktree against the latest runBranch before squash-merging. */
@@ -234,6 +240,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   reviewDiffLines: 120,
   /** Maximum diff bytes attached to a review/wake notification. */
   reviewDiffBytes: 12288,
+  /** Maximum characters kept in one audit event detail (capped by MAX_TEXT). */
+  eventDetailMaxChars: 800,
   /** Base board poll interval in milliseconds; clients back off when nothing changes. */
   boardPollMs: 1200,
   /** Legacy mode: register all 17 tools to every member regardless of role. */
@@ -399,6 +407,7 @@ export function resolveSettings(raw = {}) {
     workerContext: context === 'fork' ? 'fork' : 'fresh',
     injectPolicy: readBool(config.injectPolicy, DEFAULT_SETTINGS.injectPolicy),
     writeArtifacts: readBool(config.writeArtifacts, DEFAULT_SETTINGS.writeArtifacts),
+    stateReadCache: readBool(config.stateReadCache, DEFAULT_SETTINGS.stateReadCache),
     strictScopes: readBool(config.strictScopes, DEFAULT_SETTINGS.strictScopes),
     strictContracts: readBool(config.strictContracts, DEFAULT_SETTINGS.strictContracts),
     enforceWriteScopes: readBool(config.enforceWriteScopes, DEFAULT_SETTINGS.enforceWriteScopes),
@@ -434,6 +443,8 @@ export function resolveSettings(raw = {}) {
     worktreeIsolation: readWorktreeMode(config.worktreeIsolation),
     autoWorktree: readBool(config.autoWorktree, DEFAULT_SETTINGS.autoWorktree),
     lazyWorktreeProvision: readBool(config.lazyWorktreeProvision, DEFAULT_SETTINGS.lazyWorktreeProvision),
+    deferWorktreeProvision: readBool(config.deferWorktreeProvision, DEFAULT_SETTINGS.deferWorktreeProvision),
+    worktreeProvisionConcurrency: clampInt(config.worktreeProvisionConcurrency, DEFAULT_SETTINGS.worktreeProvisionConcurrency, 1, 8),
     autoCommitOnReport: readBool(config.autoCommitOnReport, DEFAULT_SETTINGS.autoCommitOnReport),
     autoPresyncWorktree: readBool(config.autoPresyncWorktree, DEFAULT_SETTINGS.autoPresyncWorktree),
     autoMergeWorktree: readBool(config.autoMergeWorktree, DEFAULT_SETTINGS.autoMergeWorktree),
@@ -452,6 +463,7 @@ export function resolveSettings(raw = {}) {
     statusView: readString(config.statusView, DEFAULT_SETTINGS.statusView, 16) === 'brief' ? 'brief' : 'full',
     reviewDiffLines: clampInt(config.reviewDiffLines, DEFAULT_SETTINGS.reviewDiffLines, 0, 500),
     reviewDiffBytes: clampInt(config.reviewDiffBytes, DEFAULT_SETTINGS.reviewDiffBytes, 0, 65536),
+    eventDetailMaxChars: clampInt(config.eventDetailMaxChars, DEFAULT_SETTINGS.eventDetailMaxChars, 40, 4000),
     boardPollMs: clampInt(config.boardPollMs, DEFAULT_SETTINGS.boardPollMs, 500, 60000),
     legacyAllTools: readBool(config.legacyAllTools, DEFAULT_SETTINGS.legacyAllTools),
     roleToolScoping: readBool(config.roleToolScoping, DEFAULT_SETTINGS.roleToolScoping),
@@ -518,6 +530,8 @@ export function runSettings(settings) {
     worktreeIsolation: settings.worktreeIsolation,
     autoWorktree: settings.autoWorktree,
     lazyWorktreeProvision: settings.lazyWorktreeProvision,
+    deferWorktreeProvision: settings.deferWorktreeProvision,
+    worktreeProvisionConcurrency: settings.worktreeProvisionConcurrency,
     autoCommitOnReport: settings.autoCommitOnReport,
     autoPresyncWorktree: settings.autoPresyncWorktree,
     autoMergeWorktree: settings.autoMergeWorktree,
@@ -533,6 +547,7 @@ export function runSettings(settings) {
     stallNudgeDelaySeconds: settings.stallNudgeDelaySeconds,
     eventDrivenOrchestrator: settings.eventDrivenOrchestrator,
     lazyStaffing: settings.lazyStaffing,
+    eventDetailMaxChars: settings.eventDetailMaxChars,
     boardPollMs: settings.boardPollMs,
     legacyAllTools: settings.legacyAllTools,
     roleToolScoping: settings.roleToolScoping,

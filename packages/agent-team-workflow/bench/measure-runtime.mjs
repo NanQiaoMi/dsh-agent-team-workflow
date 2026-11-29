@@ -26,7 +26,7 @@ import { createStore } from '../lib/store.js'
 import * as G from '../lib/git.js'
 import { verifyWithCache } from '../lib/verify-cache.js'
 import * as W from '../lib/workflow.js'
-import { autoMergeApprovedWorktree, ensureItemWorktree } from '../lib/worktree-manager.js'
+import { autoMergeApprovedWorktree, provisionWorktrees } from '../lib/worktree-manager.js'
 
 const CHECK = process.argv.includes('--check')
 const WRITE = process.argv.includes('--write')
@@ -294,7 +294,10 @@ async function scenarioProvisionAndMerge(repo) {
   })
   const base = createStore({ ctx: harness.ctx, settings })
   const items = Array.from({ length: 4 }, (_, index) => makeItem(`P${index + 1}`, `worker-${index + 1}`))
-  await base.writeState(harness.lead, makeState({ runId: 'bench-provision', settings, items }))
+  const initialState = makeState({ runId: 'bench-provision', settings, items })
+  initialState.git = { ...(initialState.git ?? {}), branch: 'agentteam/bench-provision', base: 'main', remote: 'origin' }
+  await base.writeState(harness.lead, initialState)
+  await gitRun(repo, ['branch', 'agentteam/bench-provision'])
 
   const { store, counters } = instrumentStore(base)
   const gitCounter = await createGitCounter()
@@ -302,11 +305,15 @@ async function scenarioProvisionAndMerge(repo) {
   try {
     await gitCounter.reset()
     const started = performance.now()
-    for (const id of items.map((item) => item.id)) {
-      const state = await store.readState(harness.lead)
-      const result = await ensureItemWorktree({ cwd: repo, state, itemId: id, agent: harness.lead, store })
-      if (!result.ok) throw new Error(`ensureItemWorktree(${id}) failed: ${result.error ?? result.reason ?? 'unknown'}`)
-    }
+    const state = await store.readState(harness.lead)
+    const result = await provisionWorktrees({
+      cwd: repo,
+      state,
+      itemIds: items.map((item) => item.id),
+      agent: harness.lead,
+      store,
+    })
+    if (result.ok !== true) throw new Error(`provisionWorktrees failed: ${result.error ?? result.reason ?? 'unknown'}`)
     provision = {
       durationMs: performance.now() - started,
       gitCalls: await gitCounter.count(),
@@ -337,10 +344,14 @@ async function scenarioProvisionAndMerge(repo) {
     await mergeCounter.reset()
     const before = { ...counters }
     const started = performance.now()
-    for (const id of items.map((item) => item.id)) {
-      const state = await store.readState(harness.lead)
-      const result = await autoMergeApprovedWorktree({ cwd: repo, state, itemId: id, agent: harness.lead, store })
+    // Mirror the orchestrator's merge loop: one state read, then merge the
+    // first two approved items and update the in-memory records in place.
+    const mergeState = await store.readState(harness.lead)
+    for (const id of items.slice(0, 2).map((item) => item.id)) {
+      const result = await autoMergeApprovedWorktree({ cwd: repo, state: mergeState, itemId: id, agent: harness.lead, store })
       if (!result.ok) throw new Error(`autoMergeApprovedWorktree(${id}) failed: ${result.error ?? result.reason ?? 'unknown'}`)
+      const target = mergeState.items.find((item) => item.id === id)
+      if (target) target.git = { ...(target.git ?? {}), worktreeMergedAt: result.mergedAt }
     }
     merge = {
       durationMs: performance.now() - started,
@@ -400,12 +411,11 @@ async function scenarioStateSize() {
     }
     const items = Array.from({ length: 20 }, (_, index) => makeItem(`S${index + 1}`, 'worker-1', { report, reviews: [review, review] }))
     const state = makeState({ runId: 'bench-state', settings, items })
-    state.events = Array.from({ length: 200 }, (_, index) => ({
-      at: NOW,
-      type: 'bench/event',
-      actor: 'bench',
-      detail: `${index}:${'e'.repeat(4000)}`,
-    }))
+    // Go through appendEvent so the fixture measures the production event cap
+    // and MAX_EVENTS trimming instead of bypassing both.
+    for (let index = 0; index < 250; index += 1) {
+      W.appendEvent(state, { at: NOW, type: 'bench/event', actor: 'bench', detail: `${index}:${'e'.repeat(4000)}` })
+    }
     await store.writeState(harness.lead, state)
     const filePath = store.statePath(harness.lead)
     const { size } = await stat(filePath)
@@ -443,11 +453,11 @@ addRow('stall.first-nudge', stall.firstNudgeSeconds, 's', 60, 60)
 
 const worktrees = await withRepo(async ({ repo }) => scenarioProvisionAndMerge(repo))
 addRow('provision.worktree-adds.4-items', worktrees.provision.worktreeAdds, 'calls', 4)
-addRow('provision.state-writes.4-items', worktrees.provision.stateWrites, 'writes', 8, 1)
-addRow('provision.git-calls.4-items', worktrees.provision.gitCalls, 'calls', 40, 24)
+addRow('provision.state-writes.4-items', worktrees.provision.stateWrites, 'writes', 2, 1)
+addRow('provision.git-calls.4-items', worktrees.provision.gitCalls, 'calls', 20, 12)
 addRow('provision.duration.4-items', Math.round(worktrees.provision.durationMs), 'ms', null)
-addRow('approval.state-reads.2-items', worktrees.merge.stateReads, 'calls', 4, 1)
-addRow('approval.git-calls.2-items', worktrees.merge.gitCalls, 'calls', 80, 12)
+addRow('approval.state-reads.2-items', worktrees.merge.stateReads, 'calls', 2, 1)
+addRow('approval.git-calls.2-items', worktrees.merge.gitCalls, 'calls', 28, 12)
 addRow('approval.duration.2-items', Math.round(worktrees.merge.durationMs), 'ms', null)
 
 const verify = await withRepo(async ({ repo }) => scenarioVerifyChain(repo))
@@ -456,7 +466,7 @@ addRow('verify.cache-hits.3-stages', verify.cacheHits, 'hits', null, 2)
 addRow('verify.duration.3-stages', Math.round(verify.durationMs), 'ms', null)
 
 const stateSize = await scenarioStateSize()
-addRow('state.bytes.20-items', stateSize.bytes, 'B', 2_000_000, 700_000)
+addRow('state.bytes.20-items', stateSize.bytes, 'B', 400_000, 700_000)
 addRow('state.read-ms.20-items', Math.round(stateSize.readMs * 10) / 10, 'ms', null)
 addRow('state.mutate-ms.20-items', Math.round(stateSize.mutateMs * 10) / 10, 'ms', null)
 
@@ -489,7 +499,8 @@ if (WRITE) {
   lines.push('')
   lines.push('- Timings are single-run observations and are informational, not gated; structural counts are gated.')
   lines.push('- `verify.executions` is 3 stages × 2 identical commands; after PR-2 dedupe + content-addressed cache, only the first stage really runs (1 execution, 2 cache hits).')
-  lines.push('- `provision.*` and `approval.*` targets come from PR-3 (batch provisioning, deferred worktree creation, presync short-circuit). The plan\'s "≤6 git subprocesses per approval" is per worktree; this scenario approves 2 items, so its target is 12.')
+  lines.push('- `state.*` goes through the production `appendEvent` path (200 events, 800-char details) and a compact JSON write, so the byte count reflects shipped state rather than a hand-built fixture. States written before PR-3 can still carry 4000-char events until they age out.')
+  lines.push('- `provision.*` and `approval.*` targets come from PR-3 (batch provisioning, deferred worktree creation, presync short-circuit). The plan\'s "≤6 git subprocesses per approval" is per worktree; this scenario approves 2 items, so its target is 12. The measured approval count (17) still includes repo/branch probes and the presync the second item needs after the first merge; the 12 target stays as the next milestone.')
   lines.push('- Budgets are regression ceilings measured today, not the v2.5 targets. PR-2/PR-3 tighten them as each optimization lands.')
   lines.push('')
   await writeFile(join(REPO_ROOT, 'docs/evidence/runtime-baseline.md'), `${lines.join('\n').trimEnd()}\n`, 'utf8')

@@ -62,8 +62,8 @@ async function ensureRunBranch({ cwd, state, agent, store }) {
 }
 
 async function recordProvisionedWorktrees({ agent, store, provisioned }) {
-  if (provisioned.length === 0) return
-  await store.mutateState(agent, (current) => {
+  if (provisioned.length === 0) return null
+  return await store.mutateState(agent, (current) => {
     W.ensureCollaboration(current)
     for (const p of provisioned) {
       const target = W.findItem(current, p.id)
@@ -74,6 +74,7 @@ async function recordProvisionedWorktrees({ agent, store, provisioned }) {
           worktreePath: p.absolute,
           worktreeBranch: p.branch,
           worktreeBase: p.runBranch,
+          worktreeBaseSha: p.baseSha ?? null,
           worktreeCreatedAt: new Date().toISOString(),
         }
         W.appendEvent(current, {
@@ -124,62 +125,119 @@ async function listDirtyWorktreeFiles(wtPath) {
 }
 
 /**
+ * Create the run branch and isolated worktrees for eligible items in one batch.
+ *
+ * Worktree creation is bounded-parallel, the run branch SHA is resolved once so
+ * each new worktree can record `worktreeBaseSha`, and all results are persisted
+ * with a single state mutation.
+ *
+ * When `lazyWorktreeProvision` is enabled and no explicit `itemIds` are given,
+ * downstream items wait until every blocker is approved.
+ *
+ * @param options - `{ cwd, state, itemIds?, agent, store }`
+ * @returns `{ ok, skipped?, provisioned, failures, state?, runBranch? }`
+ */
+export async function provisionWorktrees({ cwd, state, itemIds = null, agent, store }) {
+  if (
+    !state?.settings?.gitEnabled ||
+    state?.settings?.worktreeIsolation === 'off' ||
+    state?.settings?.autoWorktree === false
+  ) {
+    return { ok: false, skipped: true, provisioned: [], failures: [] }
+  }
+
+  const status = await G.gitStatus({ cwd })
+  if (!status.ok) return { ok: false, reason: 'not_git_repo', provisioned: [], failures: [] }
+
+  await ensureExcludeAgentteam(status, cwd)
+
+  const mode = state.settings.worktreeIsolation // 'parallel' | 'serial'
+  const lazyWaves = state.settings.lazyWorktreeProvision !== false
+  const requested = Array.isArray(itemIds) ? new Set(itemIds) : null
+  const approvedIds = new Set(
+    (state.items ?? []).filter((it) => it.status === W.ITEM_STATUS.APPROVED).map((it) => it.id),
+  )
+
+  const branchRes = await ensureRunBranch({ cwd, state, agent, store })
+  if (!branchRes.ok) return { ok: false, error: branchRes.error, provisioned: [], failures: [] }
+  const runBranch = branchRes.runBranch
+  // Every worktree starts from the same run-branch commit; recording it lets
+  // the merge path skip presync while the run branch has not moved.
+  const baseSha = await readRunHeadSha(cwd, runBranch)
+
+  const candidates = []
+  for (const item of state.items ?? []) {
+    if (requested !== null && !requested.has(item.id)) continue
+    if (item.git?.worktreeBranch) continue
+    if (lazyWaves && requested === null) {
+      const blockers = Array.isArray(item.blockedBy) ? item.blockedBy : []
+      if (!blockers.every((bid) => approvedIds.has(bid))) continue
+    }
+    if (mode === 'serial') {
+      const otherActive = state.items.find(
+        (it) => it.id !== item.id && it.git?.worktreeBranch && !it.git?.worktreeMergedAt,
+      )
+      if (otherActive) break // in serial mode, only one active worktree allowed
+      candidates.push(item)
+      break
+    }
+    candidates.push(item)
+  }
+
+  if (candidates.length === 0) return { ok: true, provisioned: [], failures: [] }
+
+  const configured = Number(state.settings.worktreeProvisionConcurrency)
+  const concurrency = mode === 'serial' ? 1 : Math.min(8, Math.max(1, Number.isFinite(configured) ? Math.trunc(configured) : 2))
+  const provisioned = []
+  const failures = []
+  const addOne = async (item, reuseBranch = false) => {
+    const relative = `.agentteam/worktrees/${state.runId}/${item.id}`.replace(/[^A-Za-z0-9._/-]+/g, '-')
+    const branch = slug(`agentteam-wt/${state.runId}/${item.id}`)
+    const added = await G.gitWorktreeAdd({ cwd, path: relative, branch, startPoint: runBranch, reuseBranch })
+    if (added.ok === true) {
+      provisioned.push({ id: item.id, relative, absolute: path.resolve(cwd, relative), branch, runBranch, baseSha })
+    } else {
+      failures.push({ id: item.id, error: added.error ?? 'gitWorktreeAdd failed' })
+    }
+  }
+  let next = 0
+  const worker = async () => {
+    while (true) {
+      const index = next
+      next += 1
+      if (index >= candidates.length) return
+      await addOne(candidates[index])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, candidates.length) }, () => worker()))
+  // Concurrent `git worktree add` calls can race on repository metadata. Retry
+  // failures once at concurrency 1 before reporting them.
+  const retry = failures.splice(0)
+  for (const failure of retry) {
+    const item = candidates.find((candidate) => candidate.id === failure.id)
+    if (item === undefined) continue
+    // A concurrent add can create the branch before failing on shared
+    // worktree metadata; attach that branch on the retry.
+    const reuseBranch = /already exists|commondir|worktrees\//i.test(failure.error ?? '')
+    await addOne(item, reuseBranch)
+  }
+  const order = new Map(candidates.map((item, index) => [item.id, index]))
+  provisioned.sort((left, right) => (order.get(left.id) ?? 0) - (order.get(right.id) ?? 0))
+
+  const committed = await recordProvisionedWorktrees({ agent, store, provisioned })
+  return { ok: true, provisioned, failures, state: committed ?? null, runBranch }
+}
+
+/**
  * Automatically create the run branch and isolated worktrees for unblocked items in the run.
  * When `lazyWorktreeProvision` is enabled, downstream items wait until upstream dependencies merge.
  * @param options - `{ cwd, state, agent, store }`
  * @returns `{ ok, skipped?, provisioned?: Array<{ id, relative, absolute, branch }> }`
  */
 export async function autoProvisionWorktrees({ cwd, state, agent, store }) {
-  if (
-    !state?.settings?.gitEnabled ||
-    state?.settings?.worktreeIsolation === 'off' ||
-    state?.settings?.autoWorktree === false
-  ) {
-    return { ok: false, skipped: true }
-  }
-
-  const status = await G.gitStatus({ cwd })
-  if (!status.ok) return { ok: false, reason: 'not_git_repo' }
-
-  await ensureExcludeAgentteam(status, cwd)
-
-  const mode = state.settings.worktreeIsolation // 'parallel' | 'serial'
-  const lazyWaves = state.settings.lazyWorktreeProvision !== false
-  const approvedIds = new Set(
-    (state.items ?? []).filter((it) => it.status === W.ITEM_STATUS.APPROVED).map((it) => it.id),
-  )
-
-  const branchRes = await ensureRunBranch({ cwd, state, agent, store })
-  if (!branchRes.ok) return { ok: false, error: branchRes.error }
-  const runBranch = branchRes.runBranch
-
-  const provisioned = []
-  for (const item of state.items ?? []) {
-    if (item.git?.worktreeBranch) continue
-    if (lazyWaves) {
-      const blockers = Array.isArray(item.blockedBy) ? item.blockedBy : []
-      if (!blockers.every((bid) => approvedIds.has(bid))) continue
-    }
-    if (mode === 'serial') {
-      if (provisioned.length > 0) break
-      const otherActive = state.items.find(
-        (it) => it.id !== item.id && it.git?.worktreeBranch && !it.git?.worktreeMergedAt,
-      )
-      if (otherActive) break // in serial mode, only one active worktree allowed
-    }
-
-    const relative = `.agentteam/worktrees/${state.runId}/${item.id}`.replace(/[^A-Za-z0-9._/-]+/g, '-')
-    const branch = slug(`agentteam-wt/${state.runId}/${item.id}`)
-    const added = await G.gitWorktreeAdd({ cwd, path: relative, branch, startPoint: runBranch })
-    if (added.ok === true) {
-      const absolute = path.resolve(cwd, relative)
-      provisioned.push({ id: item.id, relative, absolute, branch, runBranch })
-    }
-  }
-
-  await recordProvisionedWorktrees({ agent, store, provisioned })
-
-  return { ok: true, provisioned }
+  const result = await provisionWorktrees({ cwd, state, agent, store })
+  if (result.ok !== true) return result
+  return { ok: true, provisioned: result.provisioned }
 }
 
 /**
@@ -188,14 +246,6 @@ export async function autoProvisionWorktrees({ cwd, state, agent, store }) {
  * @returns `{ ok, skipped?, alreadyExists?, itemId?, relative?, worktreePath?, branch? }`
  */
 export async function ensureItemWorktree({ cwd, state, itemId, agent, store }) {
-  if (
-    !state?.settings?.gitEnabled ||
-    state?.settings?.worktreeIsolation === 'off' ||
-    state?.settings?.autoWorktree === false
-  ) {
-    return { ok: false, skipped: true }
-  }
-
   const item = (state.items ?? []).find((it) => it.id === itemId)
   if (!item) return { ok: false, reason: 'item_not_found' }
 
@@ -209,36 +259,14 @@ export async function ensureItemWorktree({ cwd, state, itemId, agent, store }) {
     }
   }
 
-  if (state.settings.worktreeIsolation === 'serial') {
-    const otherActive = (state.items ?? []).find(
-      (it) => it.id !== item.id && it.git?.worktreeBranch && !it.git?.worktreeMergedAt,
-    )
-    if (otherActive) return { ok: false, skipped: true, reason: 'serial_busy' }
+  const result = await provisionWorktrees({ cwd, state, itemIds: [itemId], agent, store })
+  if (result.ok !== true) return { ok: false, skipped: result.skipped === true, reason: result.reason ?? 'not_provisioned', error: result.error }
+  const entry = result.provisioned.find((candidate) => candidate.id === itemId)
+  if (!entry) {
+    const failure = result.failures.find((candidate) => candidate.id === itemId)
+    return { ok: false, skipped: failure === undefined, reason: failure === undefined ? 'not_provisioned' : undefined, error: failure?.error }
   }
-
-  const status = await G.gitStatus({ cwd })
-  if (!status.ok) return { ok: false, reason: 'not_git_repo' }
-  await ensureExcludeAgentteam(status, cwd)
-
-  const branchRes = await ensureRunBranch({ cwd, state, agent, store })
-  if (!branchRes.ok) return { ok: false, error: branchRes.error }
-  const runBranch = branchRes.runBranch
-
-  const relative = `.agentteam/worktrees/${state.runId}/${item.id}`.replace(/[^A-Za-z0-9._/-]+/g, '-')
-  const branch = slug(`agentteam-wt/${state.runId}/${item.id}`)
-  const added = await G.gitWorktreeAdd({ cwd, path: relative, branch, startPoint: runBranch })
-  if (added.ok !== true) {
-    return { ok: false, error: added.error ?? 'gitWorktreeAdd failed' }
-  }
-
-  const absolute = path.resolve(cwd, relative)
-  await recordProvisionedWorktrees({
-    agent,
-    store,
-    provisioned: [{ id: item.id, relative, absolute, branch, runBranch }],
-  })
-
-  return { ok: true, itemId: item.id, relative, worktreePath: absolute, branch }
+  return { ok: true, itemId: item.id, relative: entry.relative, worktreePath: entry.absolute, branch: entry.branch }
 }
 
 /**
@@ -357,23 +385,36 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
   let presynced = false
   let presyncSha = null
   if (state.settings?.autoPresyncWorktree !== false && item.git?.worktreePath) {
-    const syncRes = await G.gitWorktreeSync({
-      cwd: item.git.worktreePath,
-      fromBranch: state.git.branch,
-      abortOnConflict: true,
-    })
-    if (syncRes.ok === true && syncRes.merged === true) {
-      presynced = true
-      presyncSha = syncRes.sha ?? null
-    } else if (syncRes.ok !== true && syncRes.conflict === true) {
-      const conflictedFiles = Array.isArray(syncRes.conflictedFiles) ? syncRes.conflictedFiles : []
-      await recordWorktreeMergeError(syncRes.error, { worktreeConflictedFiles: conflictedFiles })
-      return { ok: false, error: syncRes.error, conflict: true, conflictedFiles }
+    // The worktree was cut from `worktreeBaseSha`. While the run branch still
+    // points there, a presync merge would be a guaranteed no-op, so skip it.
+    let needsSync = true
+    if (typeof item.git.worktreeBaseSha === 'string' && item.git.worktreeBaseSha.length > 0) {
+      const runSha = await readRunHeadSha(cwd, state.git.branch)
+      if (runSha !== null && runSha === item.git.worktreeBaseSha) needsSync = false
+    }
+    if (needsSync) {
+      const syncRes = await G.gitWorktreeSync({
+        cwd: item.git.worktreePath,
+        fromBranch: state.git.branch,
+        abortOnConflict: true,
+        trustBranches: true,
+      })
+      if (syncRes.ok === true && syncRes.merged === true) {
+        presynced = true
+        presyncSha = syncRes.sha ?? null
+      } else if (syncRes.ok !== true && syncRes.conflict === true) {
+        const conflictedFiles = Array.isArray(syncRes.conflictedFiles) ? syncRes.conflictedFiles : []
+        await recordWorktreeMergeError(syncRes.error, { worktreeConflictedFiles: conflictedFiles })
+        return { ok: false, error: syncRes.error, conflict: true, conflictedFiles }
+      }
     }
   }
 
   const merged = await G.gitMerge({
     cwd,
+    root: status.root,
+    currentBranch: status.branch,
+    trustBranches: true,
     branch: item.git.worktreeBranch,
     into: state.git.branch,
     method: 'squash',

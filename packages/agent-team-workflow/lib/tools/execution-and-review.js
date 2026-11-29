@@ -87,13 +87,16 @@ export async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, no
   return hostVerified
 }
 
-async function mergeAndProvisionAfterApproval({ cwd, state, itemId, agent, store }) {
+async function mergeAndProvisionAfterApproval({ cwd, state, itemId, agent, store, orchestrator }) {
   await autoMergeApprovedWorktree({ cwd, state, itemId, agent, store }).catch(() => {})
   let nextState = (await store.readState(agent)) ?? state
-  if (
-    nextState?.settings?.worktreeIsolation === 'serial' ||
-    (nextState?.settings?.worktreeIsolation === 'parallel' && nextState?.settings?.lazyWorktreeProvision !== false)
-  ) {
+  const runSettings = nextState?.settings ?? {}
+  // Provision synchronously only when the orchestrator will not do it on dispatch.
+  const orchestratorProvisions = Boolean(orchestrator) &&
+    runSettings.autoOrchestrate !== false && runSettings.autoWakeUnblocked !== false &&
+    runSettings.deferWorktreeProvision !== false
+  if (!orchestratorProvisions && (runSettings.worktreeIsolation === 'serial' ||
+      (runSettings.worktreeIsolation === 'parallel' && runSettings.lazyWorktreeProvision !== false))) {
     await autoProvisionWorktrees({ cwd, state: nextState, agent, store }).catch(() => {})
     nextState = (await store.readState(agent)) ?? nextState
   }
@@ -339,7 +342,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
             orchestrator?.markNotified?.(teamKey, 'arbitrate-escalation', 'lead', item.id, state.rev)
           } else syncWarnings.push(failure)
         } else if (item.status === W.ITEM_STATUS.APPROVED) {
-          state = await mergeAndProvisionAfterApproval({ cwd, state, itemId: item.id, agent, store })
+          state = await mergeAndProvisionAfterApproval({ cwd, state, itemId: item.id, agent, store, orchestrator })
         } else {
           const reviewTargets = Array.isArray(outcome.nextReviewers) && outcome.nextReviewers.length > 0
             ? outcome.nextReviewers
@@ -576,7 +579,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           const failure = settings.autoNotify ? await sendPeer(ctx, agent, item.owner, approvedMessage(state, item, outcome.review), exec.signal) : null
           if (failure === null && settings.autoNotify) notified.push(item.owner)
           else if (failure !== null) syncWarnings.push(failure)
-          state = await mergeAndProvisionAfterApproval({ cwd: store.workingDir(agent), state, itemId: item.id, agent, store })
+          state = await mergeAndProvisionAfterApproval({ cwd: store.workingDir(agent), state, itemId: item.id, agent, store, orchestrator })
         }
         if (outcome.nextReviewOpened === true && outcome.nextReviewer !== null && outcome.nextReviewer !== undefined) {
           if (!isLiveMember(ctx, agent, outcome.nextReviewer)) {

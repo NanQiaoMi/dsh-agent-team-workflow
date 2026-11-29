@@ -24,7 +24,7 @@ import {
   stallNudgeMessage,
 } from './protocol.js'
 import { computeUsage } from './telemetry.js'
-import { autoCleanupRunWorktrees, autoMergeApprovedWorktree, ensureItemWorktree, getWorktreeDiffSummary, readRunHeadSha, runIntegrationVerify, toIntegrationGateRecord } from './worktree-manager.js'
+import { autoCleanupRunWorktrees, autoMergeApprovedWorktree, getWorktreeDiffSummary, provisionWorktrees, readRunHeadSha, runIntegrationVerify, toIntegrationGateRecord } from './worktree-manager.js'
 
 /**
  * Build an orchestrator instance bound to the plugin context and store.
@@ -400,7 +400,11 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
       }
     }
 
+    // Multiple reviewers in one pass ask for the same diff; compute it once.
+    const passDiffCache = new Map()
     async function computeDiffForItem(item, sinceSha = null) {
+      const cacheKey = `${item.id}:${sinceSha ?? ''}`
+      if (passDiffCache.has(cacheKey)) return passDiffCache.get(cacheKey)
       const cwd = store.workingDir(root)
       const rawDiff = await getWorktreeDiffSummary({
         cwd,
@@ -409,11 +413,14 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
         maxLines: settings.reviewDiffLines,
         sinceSha,
       }).catch(() => null)
-      if (rawDiff === null) return null
-      if (settings.reviewDiffBytes > 0 && rawDiff.length > settings.reviewDiffBytes) {
-        return `${rawDiff.slice(0, settings.reviewDiffBytes)}\n… (diff truncated to ${settings.reviewDiffBytes} bytes)`
+      let result = null
+      if (rawDiff !== null) {
+        result = settings.reviewDiffBytes > 0 && rawDiff.length > settings.reviewDiffBytes
+          ? `${rawDiff.slice(0, settings.reviewDiffBytes)}\n… (diff truncated to ${settings.reviewDiffBytes} bytes)`
+          : rawDiff
       }
-      return rawDiff
+      passDiffCache.set(cacheKey, result)
+      return result
     }
 
     // Per-member queue so multiple unblocked/review assignments coalesce into 1 digest
@@ -429,6 +436,40 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
       state.items.filter((it) => it.status === ITEM_STATUS.APPROVED).map((it) => it.id),
     )
 
+    // Provision every newly unblocked worktree in one batch before dispatch.
+    // This keeps one state mutation for the whole wave instead of one per item
+    // and avoids re-reading the state after each add.
+    if (
+      settings.autoWakeUnblocked &&
+      state.settings?.gitEnabled &&
+      state.settings?.worktreeIsolation !== 'off' &&
+      state.settings?.autoWorktree !== false
+    ) {
+      const needsWorktree = []
+      for (const item of state.items) {
+        if (item.status !== ITEM_STATUS.PENDING && item.status !== ITEM_STATUS.CHANGES_REQUESTED) continue
+        if (typeof item.owner !== 'string' || item.owner.length === 0) continue
+        if (item.git?.worktreePath) continue
+        const blockers = Array.isArray(item.blockedBy) ? item.blockedBy : []
+        if (!blockers.every((bid) => approvedIds.has(bid))) continue
+        needsWorktree.push(item.id)
+      }
+      if (needsWorktree.length > 0) {
+        const provisioned = await provisionWorktrees({
+          cwd: store.workingDir(root),
+          state,
+          itemIds: needsWorktree,
+          agent: root,
+          store,
+        }).catch(() => null)
+        if (provisioned?.ok === true && provisioned.state) {
+          state = provisioned.state
+          stateRev = Number.isInteger(state.rev) ? state.rev : stateRev
+          lastRevByTeam.set(teamId, stateRev)
+        }
+      }
+    }
+
     // 1. Check unblocked tasks and wake or lazy-spawn assigned workers
     if (settings.autoWakeUnblocked) {
       for (const item of state.items) {
@@ -437,37 +478,6 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
 
         if ((item.status === ITEM_STATUS.PENDING || item.status === ITEM_STATUS.CHANGES_REQUESTED) && isUnblocked) {
           if (item.owner && typeof item.owner === 'string' && item.owner.length > 0) {
-            if (
-              state.settings?.gitEnabled &&
-              state.settings?.worktreeIsolation !== 'off' &&
-              state.settings?.autoWorktree !== false &&
-              !item.git?.worktreePath
-            ) {
-              const ensured = await ensureItemWorktree({
-                cwd: store.workingDir(root),
-                state,
-                itemId: item.id,
-                agent: root,
-                store,
-              }).catch(() => null)
-              if (ensured?.ok && ensured.worktreePath) {
-                item.git = {
-                  ...(item.git ?? {}),
-                  worktree: ensured.relative ?? item.git?.worktree,
-                  worktreePath: ensured.worktreePath,
-                  worktreeBranch: ensured.branch ?? item.git?.worktreeBranch,
-                }
-                const refreshed = await store.readState(root).catch(() => null)
-                if (refreshed) {
-                  const updatedItem = refreshed.items?.find((it) => it.id === item.id)
-                  if (updatedItem?.git) item.git = updatedItem.git
-                  if (Number.isInteger(refreshed.rev) && refreshed.rev > stateRev) {
-                    stateRev = refreshed.rev
-                    lastRevByTeam.set(teamId, stateRev)
-                  }
-                }
-              }
-            }
             const m = memberMap.get(item.owner)
             const scopes = Array.isArray(item.writeScopes) && item.writeScopes.length > 0
               ? item.writeScopes.join(', ')
@@ -646,8 +656,8 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
       }
     }
 
-    // Flush coalesced per-member dispatches (1 message per member)
-    for (const [targetName, entries] of queuedDispatches.entries()) {
+    // Flush coalesced per-member dispatches (1 message per member) in parallel.
+    await Promise.allSettled([...queuedDispatches.entries()].map(async ([targetName, entries]) => {
       if (entries.length === 1) {
         const entry = entries[0]
         const ok = await sendNotice(root, targetName, entry.message)
@@ -668,7 +678,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
           }
         }
       }
-    }
+    }))
 
     // 3. Check escalated items and wake Lead for arbitration
     for (const item of state.items) {
@@ -717,8 +727,23 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
       )
       if (unmergedReady.length > 0) {
         const cwd = store.workingDir(root)
+        let mergedAny = false
         for (const it of unmergedReady) {
-          await autoMergeApprovedWorktree({ cwd, state, itemId: it.id, agent: root, store }).catch(() => {})
+          const result = await autoMergeApprovedWorktree({ cwd, state, itemId: it.id, agent: root, store }).catch(() => null)
+          if (result?.ok === true) {
+            it.git = {
+              ...(it.git ?? {}),
+              worktreeMergedAt: result.mergedAt,
+              worktreeMergeMethod: 'squash',
+              worktreeMergeError: null,
+              worktreeConflictedFiles: null,
+            }
+            mergedAny = true
+          }
+        }
+        // One refresh covers all merges in this pass; per-item reads are not
+        // needed because the loop only consumes each item once.
+        if (mergedAny) {
           state = (await store.readState(root)) ?? state
           stateRev = state?.rev ?? stateRev
         }

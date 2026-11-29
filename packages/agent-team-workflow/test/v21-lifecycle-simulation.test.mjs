@@ -313,6 +313,8 @@ test('v2.1/v2.2 full lifecycle simulation: lazy worktrees, stall escalation, aut
       { item_id: 'T2', verdict: 'approve', summary: 'Light review passed', evidence_checked: ['host_verified'] },
       { agent: reviewer1Agent },
     )
+    // Provisioning is deferred to the orchestrator's dispatch path.
+    await orchestrator.whenIdle()
 
     state = await store.readState(harness.lead)
     const t2Merged = state.items.find((it) => it.id === 'T2')
