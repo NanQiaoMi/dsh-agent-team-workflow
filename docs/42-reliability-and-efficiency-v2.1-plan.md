@@ -249,7 +249,7 @@
 
 > 计划：`docs/43-agent-execution-efficiency-plan.md`
 >
-> 状态：PR #23–#28 已提交，按分支链堆叠等待合并；下列实测均来自各分支本地门禁，未合入 `main` 前不代表 `main` 状态。
+> 状态：PR #23–#28 已按顺序合并到 `main`，PR #29（本文档所在分支）随后合并；下列实测均来自各分支本地门禁。
 >
 > 证据：`docs/evidence/live-v25/`（结构性 bench 已采集；真实 live run A/B 仍待采集）。
 
