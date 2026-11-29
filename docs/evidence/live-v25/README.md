@@ -1,0 +1,97 @@
+# v2.5 执行效率证据（docs/43 / PR-7）
+
+> 采集日期：2026-11-30  
+> 环境：macOS（darwin），Node v22.14.0，本地 SSD，单进程  
+> 计划：`docs/43-agent-execution-efficiency-plan.md`  
+> 代码基线：`docs/v25-efficiency-evidence`（堆叠在 PR-6 `d36c776` 之上）
+
+## 1. 证据状态
+
+| 证据类型 | 状态 | 文件 |
+|---|---|---|
+| 结构性 payload bench（真实命令输出） | ✅ 已采集 | [`bench-payloads.txt`](bench-payloads.txt) |
+| 结构性 runtime bench（真实命令输出） | ✅ 已采集 | [`bench-runtime.txt`](bench-runtime.txt) |
+| 三包测试与架构门禁 | ✅ 已采集 | [`gates.txt`](gates.txt) |
+| 真实 live run 的 token / 墙钟 A/B | ⏳ 待采集 | [`live-run-capture.md`](live-run-capture.md) |
+
+> **不包含虚构的 live run 数据。** 本目录只记录可直接复现的命令输出。
+> PR-7 的「同任务、同成员的 before/after token 与墙钟对比」需要在具备 DSH 运行环境、
+> 能发起真实模型调用的机器上按 `live-run-capture.md` 采集；采集完成前，该项验收保持未完成。
+
+## 2. 结构性结果摘要
+
+### 2.1 工具与策略体积（`node bench/measure-payloads.mjs --check`）
+
+| 指标 | 实测 | 回归预算 |
+|---|---:|---:|
+| `tools.lead`（全量 19 工具） | **11,356 B** | ≤11,800 |
+| `tools.lead.coordinate`（16 工具） | **9,364 B** | ≤9,800 |
+| `tools.lead.planned`（17 工具，待批计划） | **10,036 B** | ≤10,500 |
+| `tools.worker` | **6,486 B** | ≤11,000 |
+| `tools.reviewer` | **4,092 B** | ≤7,500 |
+| `tools.verifier` | **2,066 B** | ≤4,200 |
+| `policy.lead` / `worker` / `reviewer` | **2,045 / 1,704 / 1,316 B** | ≤3,200 / 2,200 / 1,800 |
+
+### 2.2 运行时结构指标（`node bench/measure-runtime.mjs --check`）
+
+| 指标 | 实测 | 回归预算 / v2.5 目标 |
+|---|---:|---:|
+| reconcile 状态读取（5 passes × 8 items） | **5 calls** | ≤10 |
+| reconcile stall 写入（8 items） | **8 writes** | ≤12 |
+| 首次 nudge 延迟 | **45 s** | ≤60 / 60 |
+| provision 状态写（4 items） | **1 write** | ≤2 / 1 |
+| provision git 调用（4 items） | **12 calls** | ≤20 / 12 |
+| approval 状态读取（2 items） | **1 call** | ≤2 / 1 |
+| approval git 调用（2 items） | **17 calls** | ≤28 / 12 |
+| verify 真跑（3 stages × 2 相同命令） | **1 run** | ≤1 / 1 |
+| verify 缓存命中 | **2 hits** | — / 2 |
+| 20-item 热态状态体积 | **314,880 B** | ≤400,000 / 700,000 |
+| 20-item 状态读取 / 写入 | **1.4 ms / 4.4 ms** | 仅记录 |
+
+耗时类指标是单次观测，只作信息参考；CI 只对结构性计数与字节数设硬门槛。
+
+## 3. 与 v2.1 基线的方向性对比
+
+> v2.1 基线见 `docs/42` §0.1（`main` `82e2004`）。两者之间还包含 v2.2–v2.4 的改动，
+> 因此以下数字只说明演进方向，不是同一 commit 的严格 A/B。
+
+| 指标 | v2.1 基线 | v2.5 | 变化 |
+|---|---:|---:|---:|
+| `tools.lead` | 23,724 B | **11,356 B** | **-52.1%** |
+| `tools.worker` | 14,376 B | **6,486 B** | **-54.9%** |
+| `tools.reviewer` | 8,365 B | **4,092 B** | **-51.1%** |
+| `tools.verifier` | 4,477 B | **2,066 B** | **-53.9%** |
+| `policy.lead` | 5,604 B | **2,045 B** | **-63.5%** |
+| `policy.worker` | 1,644 B | 1,704 B | +3.7%（操作要点从 Schema 移入 Policy） |
+| `policy.reviewer` | 1,208 B | 1,316 B | +8.9%（同上） |
+| `status.full` | 7,784 B | 8,388 B | +7.8%（新增可靠性/用量字段） |
+| 全量测试 | 252/253 | **368/368** | 全绿，+115 条 |
+| approval git 子进程（2 items） | 64（PR-3 前） | **17** | -73.4% |
+| verify 真跑（3 stages） | 6 | **1** | -83.3% |
+
+测试数量从 252/253 增长到 368/368，其中包含本计划新增的 bench 断言与回归测试。
+
+## 4. 复现
+
+在仓库根目录执行：
+
+```bash
+cd packages/tool-guard-kit && node --test test/*.test.mjs
+cd packages/dsh-git-graph && node --test test/*.test.mjs
+cd packages/agent-team-workflow
+node bench/measure-payloads.mjs --check
+node bench/measure-runtime.mjs --check
+node bench/check-architecture.mjs --check
+node --test test/*.test.mjs
+```
+
+原始输出见本目录的 `bench-payloads.txt`、`bench-runtime.txt` 与 `gates.txt`。
+
+## 5. 缺口与下一步
+
+1. **真实 live run A/B 未采集**：需要 DSH Host 与真实 provider。采集协议、样本量、
+   环境固定项与字段定义见 [`live-run-capture.md`](live-run-capture.md)。
+2. **样本量**：建议至少 3 次 before / 3 次 after，报告中位数与 min–max，并注明模型、
+   provider、仓库 fixture 与测试命令。
+3. **判定标准**：只有同时满足「同任务、同成员配置、同模型、同验证命令」的对照 run
+   才可写入本目录；单次 run 或不同任务的数字只能作为观察，不能作为收益结论。

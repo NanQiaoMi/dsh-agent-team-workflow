@@ -1,0 +1,20 @@
+runtime bench · node v22.14.0 · darwin
+ok   reconcile.state-reads.5-passes.8-items         5 calls   budget 10
+ok   reconcile.stall-writes.8-items                 8 writes  budget 12
+info reconcile.first-pass-ms.8-items              3.7 ms      budget -
+ok   stall.first-nudge                             45 s       budget 60 target 60
+ok   provision.worktree-adds.4-items                4 calls   budget 4
+ok   provision.state-writes.4-items                 1 writes  budget 2 target 1
+ok   provision.git-calls.4-items                   12 calls   budget 20 target 12
+info provision.duration.4-items                  1646 ms      budget -
+ok   approval.state-reads.2-items                   1 calls   budget 2 target 1
+ok   approval.git-calls.2-items                    17 calls   budget 28 target 12
+info approval.duration.2-items                    940 ms      budget -
+ok   verify.executions.3-stages-2-cmds              1 runs    budget 1 target 1
+info verify.cache-hits.3-stages                     2 hits    budget - target 2
+info verify.duration.3-stages                     134 ms      budget -
+ok   state.bytes.20-items                      314880 B       budget 400000 target 700000
+info state.read-ms.20-items                       1.4 ms      budget -
+info state.mutate-ms.20-items                     4.4 ms      budget -
+
+17 measurements, 10 gated

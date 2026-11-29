@@ -45,3 +45,23 @@ This file records key architectural choices and trade-offs across the repository
 - **Decision**: Add `packages/agent-team-workflow/bench/check-architecture.mjs --check` to CI to verify zero external `dependencies` across all packages, an acyclic ESM import graph across `packages/agent-team-workflow/lib/**/*.js`, and strict line-count budgets for barrel facades (`<= 120` lines) and domain modules.
 - **Rationale**: After breaking `lib/tools.js`, `lib/workflow.js`, and `lib/dashboard.js` into layered submodules (ADR-002), automated checks prevent accidental circular imports, barrel bloat, or third-party runtime dependency creep in future PRs.
 - **Trade-off**: Existing large legacy modules (`lib/git.js`, `lib/orchestrator.js`, `lib/tools/plan-and-gate.js`, etc.) carry explicit tight headroom overrides until they are decomposed further.
+
+## ADR-007: v2.5 Execution-Efficiency Invariants
+
+- **Decision**: Keep the v2.5 (`docs/43`) efficiency mechanisms behind the following invariants:
+  1. **Content-addressed verify cache** (`lib/verify-cache.js`, `lib/verify-command.js`): a command result is reusable only when tree SHA, normalized command string, and stable working directory all match; a dirty worktree is never cached; failed results use a short TTL; `verifyCache:false` disables it.
+  2. **State read cache + compact persistence** (`lib/store.js`): reads are cached per state file metadata, writes are batched per pass, and serialized state omits derived/transient fields; archived approved items remain retrievable and gate-compatible.
+  3. **Earliest-deadline watchdog scheduling** (`lib/watchdog-scheduler.js`): the next wake-up is `min(backoff, pending stall deadline)`, and only un-escalated stalls hold a deadline.
+  4. **Tool schema compression + Lead stage-aware pruning** (`lib/tool-matrix.js`, `lib/tools/*`): schemas stay under `bench/measure-payloads.mjs` budgets; Lead starts with 16 tools, gains approval/report tools by stage, and `leadStageToolPruning:false` / `legacyAllTools:true` restore the legacy surface.
+  5. **Worker dispatch governor** (`lib/dispatch-governor.js`): `maxActiveWorkers` caps distinct awake workers per pass; over-cap items stay READY and retry later, and denials increment `dispatchSuppressed`; `0` (default) disables the cap.
+  6. **Opt-in standard-review host-snapshot reuse** (`reviewReuseHostVerify`, `lib/protocol.js`): only `standard` reviews, only when `hostVerified.sha` equals current HEAD, only when every configured verify command is covered by a successful host result; the reviewer must still sample-check and cite the snapshot.
+- **Rationale**: Each mechanism targets a measured structural cost in `docs/43` §2.1 / `docs/evidence/live-v25/bench-runtime.txt`: duplicate verification runs, repeated state reads/writes, late stall nudges, per-turn schema re-sending, and worker fan-out.
+- **Trade-off**: Cache hits depend on tree SHA rather than file content, so dirty/untracked-worktree verification is deliberately uncached; the dispatch cap can delay ready items (by design) and its default stays off for compatibility; host-snapshot reuse remains opt-in because it trades independent verification for latency.
+
+## ADR-008: Evidence Discipline for Efficiency Claims
+
+- **Decision**: Split efficiency evidence into two explicitly labeled classes and never mix them:
+  1. **Structural bench**: deterministic local output from `bench/measure-payloads.mjs`, `bench/measure-runtime.mjs`, `bench/check-architecture.mjs`, and the three package test suites, archived verbatim under `docs/evidence/`.
+  2. **Live run A/B**: real DSH/model runs comparing token usage and wall-clock under the same fixture, provider, model, task, and member configuration, with at least 3 runs per side, reporting median and min–max.
+- **Rationale**: Structural counters are reproducible and gate-able but do not prove model-level token or wall-clock savings; live runs are noisy and environment-dependent but are the only valid evidence for end-to-end efficiency. Conflating them invites fabricated or misleading conclusions.
+- **Rule**: A live-run conclusion may only be written after following `docs/evidence/live-v25/live-run-capture.md`; until then the item stays explicitly pending. If `state.usage` is unavailable for a run, its token metrics are "not available", never zero.
