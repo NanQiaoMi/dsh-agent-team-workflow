@@ -234,11 +234,59 @@
 |---|---|---|---|---|
 | **v2.4-PR1** | `ci/monorepo-coverage-and-project-memory` | CI 全包覆盖 + 项目记忆防失忆 | `.github/workflows/ci.yml` 纳入 `dsh-git-graph`；新增根目录 `AGENTS.md` 与 `docs/DECISIONS.md`；同步 `docs/42` | **已合入 `main`（PR #16 / `c1c8650`）** |
 | **v2.4-PR2** | `refactor/split-workflow-by-domain` | 按领域拆分 `lib/workflow.js` | 将 `lib/workflow.js`（2,309 行）拆分为 `lib/workflow/{constants,plan,review,collaboration,status-and-gates}.js` + 薄门面 + 导出一致性回归测试 | **已合入 `main`（PR #17 / `e50a035`）** |
-| **v2.4-PR3** | `refactor/split-dashboard-by-domain` | 按领域拆分 `lib/dashboard.js` | 将 `lib/dashboard.js`（1,521 行）拆分为 `lib/dashboard/{shared,items-and-git,collaboration,snapshot}.js` + 薄门面 + 导出一致性回归测试 | **进行中** |
-| **v2.4-PR4** | `chore/architecture-guardrails` | 轻量架构护栏脚本与 CI 门禁 | 新增零依赖 `bench/check-architecture.mjs`（校验子模块无环依赖与单模块行数预算，排除受沙箱约束的 `client.js`），接入 `ci.yml` 与 `AGENTS.md` | 待开始 |
+| **v2.4-PR3** | `refactor/split-dashboard-by-domain` | 按领域拆分 `lib/dashboard.js` | 将 `lib/dashboard.js`（1,521 行）拆分为 `lib/dashboard/{shared,items-and-git,collaboration,snapshot}.js` + 薄门面 + 导出一致性回归测试 | **已合入 `main`（PR #19 / `a337994`）** |
+| **v2.4-PR4** | `chore/architecture-guardrails` | 轻量架构护栏脚本与 CI 门禁 | 新增零依赖 `bench/check-architecture.mjs`（校验子模块无环依赖与单模块行数预算，排除受沙箱约束的 `client.js`），接入 `ci.yml` 与 `AGENTS.md` | **已合入 `main`（PR #20 / `bd4b781`）** |
 
 ### v2.4 终态验收标准
 
 1. **三包测试 100% 覆盖与全绿**：`tool-guard-kit`、`dsh-git-graph`、`agent-team-workflow` 与 Payload 预算门禁在本地与 GitHub Actions（Node 22 & 24）均全绿通过。
 2. **核心模块无巨石**：`lib/workflow.js` 与 `lib/dashboard.js` 门面均 `< 80` 行，拆分后所有子模块 `< 650` 行且零循环依赖；现有调用方零改动。
 3. **项目记忆与护栏生效**：根目录具备 `AGENTS.md` 与 `docs/DECISIONS.md`，且 `check-architecture.mjs` 在 CI 中持续把关防反弹。
+
+---
+
+## 10. v2.5 Agent 执行效率（`docs/43`，堆叠 PR 交付中）
+
+> 计划：`docs/43-agent-execution-efficiency-plan.md`
+>
+> 状态：PR #23–#28 已按顺序合并到 `main`，PR #29（本文档所在分支）随后合并；下列实测均来自各分支本地门禁。
+>
+> 证据：`docs/evidence/live-v25/`（结构性 bench 已采集；真实 live run A/B 仍待采集）。
+
+分支链：
+
+```text
+perf/runtime-bench-and-metrics
+  → perf/content-addressed-verify-cache
+  → perf/approval-hot-path-and-state-io
+  → perf/stall-deadline-scheduling
+  → perf/lead-tool-surface-and-schema-slimming
+  → perf/state-hygiene-and-dispatch-governor
+  → docs/v25-efficiency-evidence
+```
+
+| 阶段 | PR | 分支 / commit | 主题 | 实测结果 |
+|---|---|---|---|---|
+| **PR-1** | #23 | `perf/runtime-bench-and-metrics` / `edefbd6` | Track H：runtime bench + reliability metrics + CI 接入 | 建立 17 项 runtime bench 与 8 项可靠性/效率计数器；基线写入 `docs/evidence/runtime-baseline.md` |
+| **PR-2** | #24 | `perf/content-addressed-verify-cache` / `f21787b` | Track A：内容寻址验证缓存 + 命令去重 + 超时治理 | verify 真跑 6→**1**，缓存命中 **2**；失败短缓存、脏工作区不落缓存 |
+| **PR-3** | #25 | `perf/approval-hot-path-and-state-io` / `30f873c` | Track B + C1/C2：批准热路径、presync 短路、批量状态、读缓存、紧凑状态 | approval git 子进程 64→**17**；provision 状态写 5→**1**；20-item 状态 **314,801 B**；352/352 |
+| **PR-4** | #26 | `perf/stall-deadline-scheduling` / `f13008b` | Track D：按最早截止时间调度 watchdog | 首次 stall nudge **45 s**（预算 60 s）；355/355 |
+| **PR-5** | #27 | `perf/lead-tool-surface-and-schema-slimming` / `bb88c08` | Track E：Schema 压缩 + Lead 阶段化工具 | `tools.lead` 14,153→**11,356 B**；Top4 **1,546 / 997 / 859 / 850 B**；361/361 |
+| **PR-6** | #28 | `perf/state-hygiene-and-dispatch-governor` / `d36c776` | Track C3 + F + G：冷数据策略评估、并发阀门、标准评审复用 | 20-item 状态 **314,880 B**；6 item + `maxActiveWorkers:2` 首轮 **2** 条 dispatch；368/368 |
+| **PR-7** | 本 PR | `docs/v25-efficiency-evidence` | 证据归档、路线图与 AGENTS/DECISIONS 同步 | `docs/evidence/live-v25/`；368/368、三包与 bench 全绿 |
+
+### v2.5 终态验收进度
+
+| 验收项（`docs/43` §6） | 状态 | 证据 |
+|---|---|---|
+| 1. 验证不重复 | ✅ | verify 真跑 1 次 + 2 次缓存命中 |
+| 2. 关键路径不阻塞 | ✅ | approval 状态读 1 次；git 子进程 17（预算 28） |
+| 3. 状态 I/O 可度量 | ✅ | 8-item pass 读 1 次；20-item 314,880 B |
+| 4. 卡死恢复及时 | ✅ | 首次 nudge 45 s（≤60 s） |
+| 5. 工具表面达标 | ✅ | `tools.lead` 11,356 B ≤ 11,800；阶段化/回退单测 |
+| 6. 零回归 | ✅ | 三包 368/368、9/9、16/16；payload/runtime/architecture 全绿 |
+| 7. 可回滚 | ✅ | 各 PR 开关单测覆盖 |
+| 8. 真实证据（live run token/墙钟 A/B） | ⏳ 未完成 | 需按 `docs/evidence/live-v25/live-run-capture.md` 采集 |
+
+> PR-7 不伪造 live run 数据：结构性指标已由真实 bench 输出归档；第 8 项在具备 DSH
+> 真实模型调用环境前保持未完成，`docs/evidence/live-v25/README.md` 已明确标注。

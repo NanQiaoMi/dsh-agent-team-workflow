@@ -11,7 +11,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
 ├── .github/workflows/ci.yml        # CI matrix (Node 22 & 24, ubuntu-latest)
 ├── docs/
 │   ├── DECISIONS.md                # Architecture Decision Records (ADRs)
-│   └── 42-reliability-and-efficiency-v2.1-plan.md  # v2.1–v2.4 roadmap & delivery log
+│   └── 42-reliability-and-efficiency-v2.1-plan.md  # v2.1–v2.5 roadmap & delivery log
 └── packages/
     ├── agent-team-workflow/        # Core multi-agent workflow plugin (@local/dsh-agent-team-workflow)
     │   ├── index.js                # Cordis plugin entrypoint, lifecycle, tool/prompt/sandbox wiring
@@ -19,7 +19,8 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   ├── cordis.patch.yml        # Default deployment patch overrides
     │   ├── bench/
     │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check)
-    │   │   └── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
+    │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
+    │   │   └── measure-runtime.mjs    # State I/O, git calls, stall deadline & verify cache bench (--check)
     │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, scan-devkit.mjs)
     │   ├── lib/
     │   │   ├── config.js           # Settings resolution, presets, reversible feature switches
@@ -27,6 +28,10 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── workflow.js         # Thin barrel facade aggregating lib/workflow/*.js
     │   │   ├── workflow/           # Domain workflow submodules (constants, plan, review, collaboration, status-and-gates)
     │   │   ├── orchestrator.js     # Event-driven dispatcher, stall watchdog, auto-finalize
+    │   │   ├── dispatch-governor.js # Worker dispatch concurrency cap (maxActiveWorkers)
+    │   │   ├── watchdog-scheduler.js # Earliest-deadline scheduling for pending stall nudges
+    │   │   ├── verify-cache.js     # Content-addressed verify cache (tree SHA + command + cwd)
+    │   │   ├── verify-command.js   # Verify command normalization shared by git verify, cache & integration gate
     │   │   ├── worktree-manager.js # Lazy Wave 1+ worktrees, auto-commit, auto-presync, integration verify
     │   │   ├── protocol.js         # Role policies, briefs, stall nudges, report rendering
     │   │   ├── tool-matrix.js      # Role/preset-scoped dynamic tool pruning
@@ -45,7 +50,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── tool-guard.js       # Team role subject resolver for tool-guard-kit
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 24 Node test suites (*.test.mjs)
+    │   └── test/                   # 31 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
@@ -71,17 +76,20 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
    - All workflow/orchestration features must be gated behind explicit switches in `packages/agent-team-workflow/lib/config.js` with safe defaults, and must remain backward-compatible with existing `.agentteam/teams/<id>/state.json` records.
 5. **No Host-Path Coupling in Tests**:
    - All tests must pass in plain Node / Ubuntu GitHub Actions without requiring `/Applications/DSH Desktop.app` or local-only binaries.
+6. **Evidence Discipline**:
+   - Efficiency claims must cite reproducible bench output archived under `docs/evidence/` (see ADR-008). Structural bench numbers and live model-run token/wall-clock data are separate evidence classes: never present one as the other, and never fabricate live-run numbers.
 
 ---
 
 ## 3. Local Verification Commands (Run All Before Pushing)
 
-All 5 gates run in `.github/workflows/ci.yml` on Node 22 & Node 24 and must pass locally before pushing:
+All 6 gates run in `.github/workflows/ci.yml` on Node 22 & Node 24 and must pass locally before pushing:
 
 ```bash
 cd packages/tool-guard-kit && node --test test/*.test.mjs
 cd packages/dsh-git-graph && node --test test/*.test.mjs
 cd packages/agent-team-workflow && node bench/measure-payloads.mjs --check
+cd packages/agent-team-workflow && node bench/measure-runtime.mjs --check
 cd packages/agent-team-workflow && node bench/check-architecture.mjs --check
 cd packages/agent-team-workflow && node --test test/*.test.mjs
 ```

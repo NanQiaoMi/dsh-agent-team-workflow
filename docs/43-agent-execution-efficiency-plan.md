@@ -144,7 +144,7 @@
 | `tools.lead`（全量 19 个） | 14,153 B | **11,356 B** | ≤11,800 |
 | `tools.lead.coordinate`（16 个） | — | **9,364 B** | ≤10,800 |
 | `tools.lead.planned`（17 个，含待批计划） | — | **10,036 B** | ≤10,500（bench 预算） |
-| `policy.lead` / `worker` / `reviewer` | 1,875 / 1,644 / 1,208 B | **2,069 / 1,729 / 1,335 B** | ≤3,200 / 2,200 / 1,800 |
+| `policy.lead` / `worker` / `reviewer` | 1,875 / 1,644 / 1,208 B | **2,069 / 1,729 / 1,335 B**（PR-5 当时；v2.5 终态为 2,045 / 1,704 / 1,316 B） | ≤3,200 / 2,200 / 1,800 |
 
 - E1：压缩/删除工具参数 `description`，把操作要点移入对应角色 Policy；`team_flow_review_submit` 的 `findings[].id`（execute 自动生成）与 `findings[].suggestion`（仍被接受，Policy 保留提示）不再出现在 Schema 中，换取 141B 的达标空间。
 - E2：Lead 默认只有 16 个启动工具；出现待批准计划时动态补回 `team_flow_plan_approval`，计划结算后移除；Lead 拥有未完成 item 时补回 `team_flow_report`/`team_flow_review_respond`，不再拥有时移除。`leadStageToolPruning:false` 或 `legacyAllTools:true` 回退 19 个。
@@ -351,7 +351,7 @@
 
 **落地（PR-5）**：
 
-- E1 的 Top 4 全部达标（1,546 / 997 / 859 / 850B）；`tools.lead` 从 14,153B 降到 11,356B。Policy 仍有余量（lead 2,069/3,200、worker 1,729/2,200、reviewer 1,335/1,800），因此把操作要点放进 Policy 没有引发预算回退。
+- E1 的 Top 4 全部达标（1,546 / 997 / 859 / 850B）；`tools.lead` 从 14,153B 降到 11,356B。Policy 仍有余量（lead 2,045/3,200、worker 1,704/2,200、reviewer 1,316/1,800；PR-5 当时为 2,069/1,729/1,335，PR-6 后小幅回落，以 `docs/evidence/live-v25/bench-payloads.txt` 为准），因此把操作要点放进 Policy 没有引发预算回退。
 - `team_flow_review_submit` 的 `findings[].id` 由 execute 自动生成，`findings[].suggestion` 仍被接受；二者从 Schema 移除后共省 62B，配合顶层 description 压缩达到 850B 目标。评审 Policy 仍提示可选 `suggestion`。
 - E2 的 `resolveAllowedToolNames` 对 lead 返回 `Set`；`install()` 返回 `Map<name, dispose>`，`syncAgentTools` 在 refresh 时增删工具。新增 `team_flow_plan_approval` 提交/批准后的 lead refresh，以及 repair 后的 lead refresh。
 - 当前协议仍禁止 Lead 成为 item owner（`assertMemberName` 与 plan/createItem 校验），owner-only 分支暂无正常入口；保留该分支并用状态注入单测锁定，避免以后开放接管时再改工具层。
@@ -460,7 +460,7 @@
 
 ## 5. PR 拆分与交付计划
 
-严格遵循单分支单主题、本地 5 道门禁全绿、远端 CI 全绿后人工拍板。
+严格遵循单分支单主题、本地 6 道门禁全绿、远端 CI 全绿后人工拍板。
 
 | 阶段 | 分支名 | 主题 | 主要文件 | 独立验收 |
 |---|---|---|---|---|
@@ -471,9 +471,9 @@
 | **PR-4** | `perf/stall-deadline-scheduling` | Track D：按最早截止时间调度看门狗 | `lib/watchdog-scheduler.js`、`lib/orchestrator.js`、`test/pr4-watchdog-scheduling.test.mjs` | 假时钟下：pending stall 把 180s 退避压到截止时间（已过期则 250ms）；无 stall 保持 30/60/120/180s；运行级 nudge 延迟同步影响调度；全量 355/355 绿 |
 | **PR-5** | `perf/lead-tool-surface-and-schema-slimming` | Track E：Schema 压缩 + Lead 阶段化 | `lib/tools/*.js`、`lib/tool-matrix.js`、`lib/config.js`、`index.js`、`bench/measure-payloads.mjs`、`test/pr5-tool-surface.test.mjs`、`test/plugin.test.mjs` | `tools.lead` 14,153→11,356B（≤11,800）；协调阶段 9,364B（≤10,800）；Top4 1,546/997/859/850B 达标；回退开关单测有效；全量 361/361 绿 |
 | **PR-6** | `perf/state-hygiene-and-dispatch-governor` | Track C3 + F + G：冷数据默认策略评估、并发阀门、标准评审复用（默认关） | `lib/config.js`、`lib/dispatch-governor.js`、`lib/orchestrator.js`、`lib/protocol.js`、`lib/worktree-manager.js`、`lib/tools/execution-and-review.js`、`lib/tools/plan-and-gate.js`、测试 | C3 评估：20-item 314,880B（≤400,000）；F：6 item + cap2 首轮 2 条、释放后补发 1 条；G1：flag 关闭/standard 匹配时提示，HEAD 探测按需；全量 368/368 绿 |
-| **PR-7** | `docs/v25-efficiency-evidence` | 实测 A/B 与收尾：live run 证据、`docs/42` 路线图标记、AGENTS/DECISIONS 同步 | `docs/evidence/live-v25/*`、`docs/42-*.md`、`AGENTS.md`、`docs/DECISIONS.md` | 有真实 run 的 token/墙钟对比；全套门禁绿 |
+| **PR-7** | `docs/v25-efficiency-evidence` | 证据归档与收尾：结构性 bench 原始输出、live run 采集协议、`docs/42` 路线图标记、AGENTS/DECISIONS 同步 | `docs/evidence/live-v25/*`、`docs/42-*.md`、`AGENTS.md`、`docs/DECISIONS.md` | `docs/evidence/live-v25/` 归档真实 bench 与门禁输出；live run A/B 按 `live-run-capture.md` 待采集（不伪造）；全套 6 道门禁绿 |
 
-依赖关系：PR-1 先行为其它 PR 提供基线；PR-2 与 PR-3 可并行开发（文件重叠少，但都在 `execution-and-review.js`/`worktree-manager.js`，建议串行合并）；PR-4/PR-5 独立；PR-6 最后。
+依赖关系：PR-1 先行为其它 PR 提供基线；PR-2 与 PR-3 可并行开发（文件重叠少，但都在 `execution-and-review.js`/`worktree-manager.js`，建议串行合并）；PR-4/PR-5 独立；PR-6 之后由 PR-7 堆叠做证据与文档收尾。
 
 ---
 
