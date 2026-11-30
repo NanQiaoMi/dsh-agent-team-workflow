@@ -23,6 +23,7 @@ import { createStore } from '../lib/store.js'
 import { wrapToolDefinitions } from '../lib/tools/shared.js'
 import { verifyWithCache } from '../lib/verify-cache.js'
 import { buildTools } from '../lib/tools.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 const DSH_TOOLS =
   process.env.DSH_TOOLS_PATH ||
@@ -260,7 +261,7 @@ function createHarness(cwd) {
     return agent
   }
 
-  return { ctx, lead, agentTeams, addTeammate, tasks, messages, spawns, interrupts }
+  return { ctx: bridgeTeam(ctx), lead, agentTeams, addTeammate, tasks, messages, spawns, interrupts }
 }
 
 const settings = resolveSettings({})

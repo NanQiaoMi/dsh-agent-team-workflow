@@ -19,7 +19,7 @@ import {
   taskDescription,
 } from './shared.js'
 
-export function buildDomainTools({ ctx, settings, store, refreshMemberTools, triggerOrchestrator }) {
+export function buildDomainTools({ ctx, roster, settings, store, refreshMemberTools, triggerOrchestrator }) {
   return [
     {
       name: 'team_flow_item',
@@ -65,7 +65,7 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
         required: ['item_id', 'subject'],
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_item')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_item')
         if (String(args.action ?? 'create') !== 'create') throw new Error('team_flow_item supports action:"create"')
         const writeScopes = Array.isArray(args.write_scopes) ? args.write_scopes : []
         const definitionOfDone = Array.isArray(args.definition_of_done) ? args.definition_of_done : []
@@ -130,13 +130,13 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
         })
         const notifications = []
         if (item.owner !== undefined && item.owner !== null && item.owner !== '' && item.owner !== membership.name) {
-          const failure = await sendPeer(ctx, agent, item.owner, `[ITEM] ${membership.name} created ${item.id} "${item.subject}" for you.\nScope: ${item.writeScopes.join(', ')}\nDoD:\n${item.definitionOfDone.map((entry) => `- ${entry}`).join('\n')}\nAction: call team_flow_status, then do the work and report with team_flow_report.`, exec.signal)
+          const failure = await sendPeer(roster, agent, item.owner, `[ITEM] ${membership.name} created ${item.id} "${item.subject}" for you.\nScope: ${item.writeScopes.join(', ')}\nDoD:\n${item.definitionOfDone.map((entry) => `- ${entry}`).join('\n')}\nAction: call team_flow_status, then do the work and report with team_flow_report.`, exec.signal)
           if (failure === null) notifications.push(item.owner)
           else warnings.push(failure)
         } else if (item.owner === '' || item.owner === null || item.owner === undefined) {
           const targets = audienceFor(await store.readState(agent), membership.name)
           for (const target of targets) {
-            const failure = await sendPeer(ctx, agent, target, `[ITEM] open queue item ${item.id} "${item.subject}" published by ${membership.name}: claim it with team_flow_work {action:"claim", item_id:"${item.id}"}.`, exec.signal)
+            const failure = await sendPeer(roster, agent, target, `[ITEM] open queue item ${item.id} "${item.subject}" published by ${membership.name}: claim it with team_flow_work {action:"claim", item_id:"${item.id}"}.`, exec.signal)
             if (failure === null) notifications.push(target)
             else warnings.push(failure)
           }
@@ -156,7 +156,7 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
           created_by: item.createdBy ?? membership.name,
           notifications,
           warnings,
-          next_actions: state === null ? [] : W.nextActions(state, { me: { name: membership.name, role: membership.role }, role: membership.role, members: ctx.agentTeams.listMembers(agent).map((member) => ({ name: member.name, role: member.role })), settings: state.settings, now: new Date().toISOString() }),
+          next_actions: state === null ? [] : W.nextActions(state, { me: { name: membership.name, role: membership.role }, role: membership.role, members: (await roster.listMembers(agent)).map((member) => ({ name: member.name, role: member.role })), settings: state.settings, now: new Date().toISOString() }),
         }
       },
     },
@@ -189,7 +189,7 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
         required: ['message_id'],
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_talk')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_talk')
         const rawTarget = String(args.target ?? '').trim()
         const text = String(args.text ?? '').trim()
         if (text.length === 0) throw new Error('team_flow_talk needs non-empty text')
@@ -197,7 +197,7 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
         if (rawTarget !== 'team') {
           to = rawTarget
           if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(to)) throw new Error(`target "${to}" is not a member name (lower-kebab-case, digits allowed)`)
-          if (!isLiveMember(ctx, agent, to)) {
+          if (!(await isLiveMember(roster, agent, to))) {
             throw new Error(`"${to}" is not in the live roster; call team_flow_status to see the members, or use target:"team"`)
           }
         }
@@ -219,11 +219,10 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
         })
         const warnings = []
         const delivered = []
-        const roster = ctx.agentTeams.listMembers(agent).map((member) => member.name).filter((name) => name !== membership.name)
         const targets = to === 'team' ? audienceFor(await store.readState(agent), membership.name) : [to]
         const prefix = `[CHANNEL ${message.id}] ${membership.name}${to === 'team' ? ' (to team)' : ''}${args.item_id ? ` [item ${args.item_id}]` : ''}: `
         for (const name of targets) {
-          const failure = await sendPeer(ctx, agent, name, `${prefix}${text}`, exec.signal)
+          const failure = await sendPeer(roster, agent, name, `${prefix}${text}`, exec.signal)
           if (failure === null) delivered.push(name)
           else warnings.push(failure)
         }
@@ -267,13 +266,21 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
         required: ['item_id', 'action'],
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_work')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_work')
         const action = String(args.action ?? '')
         const itemId = String(args.item_id ?? '').trim()
         if (itemId.length === 0) throw new Error('team_flow_work needs item_id')
         const now = new Date().toISOString()
         let outcome = null
         let state = null
+        // Roster lookups are asynchronous, so they run before the synchronous
+        // board mutation instead of inside it.
+        let liveNames = new Set()
+        try {
+          liveNames = new Set((await roster.listMembers(agent)).map((member) => member.name))
+        } catch {
+          liveNames = new Set()
+        }
         await store.mutateState(agent, (current) => {
           if (current === null) throw new Error('no workflow run exists yet; the Lead must call team_flow_plan first')
           requireWritableRun(current, 'team_flow_work')
@@ -283,13 +290,13 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
           else if (action === 'request_review') {
             const reviewer = args.reviewer === undefined || args.reviewer === null || String(args.reviewer).trim() === '' ? null : String(args.reviewer).trim()
             if (reviewer !== null && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(reviewer)) throw new Error(`reviewer "${reviewer}" is not a member name (lower-kebab-case, digits allowed)`)
-            if (reviewer !== null && !isLiveMember(ctx, agent, reviewer)) throw new Error(`"${reviewer}" is not in the live roster`)
+            if (reviewer !== null && !liveNames.has(reviewer)) throw new Error(`"${reviewer}" is not in the live roster`)
             outcome = { kind: 'request_review', item: W.findItem(current, itemId), request: W.requestReviewFromPeer(current, { itemId, caller: membership.name, reviewer, now }) }
           }
           else if (action === 'take_review') outcome = { kind: 'take_review', ...W.takeReview(current, { itemId, caller: membership.name, now }) }
           else if (action === 'handoff_offer') {
             const to = assertMemberName(args.to, 'to')
-            if (!isLiveMember(ctx, agent, to)) throw new Error(`"${to}" is not in the live roster`)
+            if (!liveNames.has(to)) throw new Error(`"${to}" is not in the live roster`)
             outcome = { kind: 'handoff_offer', item: W.findItem(current, itemId), handoff: W.offerHandoff(current, { itemId, caller: membership.name, to, reason: args.reason, now }) }
           } else if (action === 'handoff_accept' || action === 'handoff_decline') {
             outcome = { kind: action, ...W.respondHandoff(current, { itemId, caller: membership.name, accept: action === 'handoff_accept', reason: args.reason, now }) }
@@ -312,7 +319,7 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
               warnings.push(`backing Team task ${taskId} not claimed: ${error instanceof Error ? error.message : String(error)}`)
             }
           }
-          const failure = await sendPeer(ctx, agent, 'lead', `[CLAIM] ${membership.name} claimed ${item.id} "${item.subject}" from the open queue.`, exec.signal)
+          const failure = await sendPeer(roster, agent, 'lead', `[CLAIM] ${membership.name} claimed ${item.id} "${item.subject}" from the open queue.`, exec.signal)
           if (failure !== null) warnings.push(failure)
         } else if (action === 'release') {
           const taskId = item.taskId
@@ -324,7 +331,7 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
               warnings.push(`backing Team task ${taskId} not reopened: ${error instanceof Error ? error.message : String(error)}`)
             }
           }
-          const failure = await sendPeer(ctx, agent, 'lead', `[HANDOFF] ${membership.name} released ${item.id}${args.reason ? `: ${args.reason}` : '.'}`, exec.signal)
+          const failure = await sendPeer(roster, agent, 'lead', `[HANDOFF] ${membership.name} released ${item.id}${args.reason ? `: ${args.reason}` : '.'}`, exec.signal)
           if (failure !== null) warnings.push(failure)
         } else if (action === 'request_review') {
           const request = outcome.request
@@ -333,19 +340,19 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
             : [request.reviewer]
           const text = `[REVIEW] ${membership.name} requests a peer review of ${item.id} "${item.subject}".${request.reviewer === null ? ' This is an open invitation: take it with team_flow_work {action:"take_review", item_id:"' + item.id + '"}.' : ' It is addressed to you; accept with team_flow_work {action:"take_review", item_id:"' + item.id + '"}, or decline in the channel.'}`
           for (const target of targets) {
-            const failure = await sendPeer(ctx, agent, target, text, exec.signal)
+            const failure = await sendPeer(roster, agent, target, text, exec.signal)
             if (failure === null) notifications.push(target)
             else warnings.push(failure)
           }
         } else if (action === 'take_review') {
           const owner = item.owner
           if (typeof owner === 'string' && owner.length > 0) {
-            const failure = await sendPeer(ctx, agent, owner, `[REVIEW] ${membership.name} accepted the review of ${item.id}; findings will arrive through team_flow_review_submit and the channel.`, exec.signal)
+            const failure = await sendPeer(roster, agent, owner, `[REVIEW] ${membership.name} accepted the review of ${item.id}; findings will arrive through team_flow_review_submit and the channel.`, exec.signal)
             if (failure === null) notifications.push(owner)
             else warnings.push(failure)
           }
         } else if (action === 'handoff_offer') {
-          const failure = await sendPeer(ctx, agent, outcome.handoff.to, `[HANDOFF] ${membership.name} offers you ${item.id} "${item.subject}"${args.reason ? `: ${args.reason}` : '.'}\nAccept with team_flow_work {action:"handoff_accept", item_id:"${item.id}"} or decline with {action:"handoff_decline"}.`, exec.signal)
+          const failure = await sendPeer(roster, agent, outcome.handoff.to, `[HANDOFF] ${membership.name} offers you ${item.id} "${item.subject}"${args.reason ? `: ${args.reason}` : '.'}\nAccept with team_flow_work {action:"handoff_accept", item_id:"${item.id}"} or decline with {action:"handoff_decline"}.`, exec.signal)
           if (failure === null) notifications.push(outcome.handoff.to)
           else warnings.push(failure)
         } else {
@@ -360,7 +367,7 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
               warnings.push(`backing Team task ${taskId} not reassigned: ${error instanceof Error ? error.message : String(error)}`)
             }
           }
-          const failure = await sendPeer(ctx, agent, outcome.handoff.by, `[HANDOFF] ${membership.name} ${action === 'handoff_accept' ? 'accepted' : 'declined'} ${item.id}${args.reason ? `: ${args.reason}` : '.'}`, exec.signal)
+          const failure = await sendPeer(roster, agent, outcome.handoff.by, `[HANDOFF] ${membership.name} ${action === 'handoff_accept' ? 'accepted' : 'declined'} ${item.id}${args.reason ? `: ${args.reason}` : '.'}`, exec.signal)
           if (failure === null) notifications.push(outcome.handoff.by)
           else warnings.push(failure)
         }
@@ -421,10 +428,10 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
         required: ['proposal_id', 'status'],
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_decide')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_decide')
         const action = String(args.action ?? '')
         const now = new Date().toISOString()
-        const members = ctx.agentTeams.listMembers(agent).map((member) => ({ name: member.name, role: member.role }))
+        const members = (await roster.listMembers(agent)).map((member) => ({ name: member.name, role: member.role }))
         let outcome = null
         await store.mutateState(agent, (current) => {
           if (current === null) throw new Error('no workflow run exists yet; the Lead must call team_flow_plan first')
@@ -453,33 +460,33 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
         if (action === 'propose') {
           for (const name of outcome.affected) {
             if (name === membership.name) continue
-            const failure = await sendPeer(ctx, agent, name, `[PROPOSAL] ${membership.name} opened ${proposal.id} (${proposal.kind}${proposal.itemId ? ` on ${proposal.itemId}` : ''}): ${proposal.text}\nVote with team_flow_decide {action:"vote", proposal_id:"${proposal.id}", vote:"yes|no|abstain"}.`, exec.signal)
+            const failure = await sendPeer(roster, agent, name, `[PROPOSAL] ${membership.name} opened ${proposal.id} (${proposal.kind}${proposal.itemId ? ` on ${proposal.itemId}` : ''}): ${proposal.text}\nVote with team_flow_decide {action:"vote", proposal_id:"${proposal.id}", vote:"yes|no|abstain"}.`, exec.signal)
             if (failure === null) notifications.push(name)
             else warnings.push(failure)
           }
         } else if (action === 'vote') {
           const tally = outcome.tally
           if (proposal.by !== membership.name) {
-            const failure = await sendPeer(ctx, agent, proposal.by, `[VOTE] ${membership.name} voted ${args.vote ?? 'yes'} on ${proposal.id}; tally yes=${tally.yes} no=${tally.no} abstain=${tally.abstain} of ${tally.affected} affected.`, exec.signal)
+            const failure = await sendPeer(roster, agent, proposal.by, `[VOTE] ${membership.name} voted ${args.vote ?? 'yes'} on ${proposal.id}; tally yes=${tally.yes} no=${tally.no} abstain=${tally.abstain} of ${tally.affected} affected.`, exec.signal)
             if (failure === null) notifications.push(proposal.by)
             else warnings.push(failure)
           }
           if (outcome.resolution === 'escalated') {
-            const failure = await sendPeer(ctx, agent, 'lead', `[DECISION] ${proposal.id} ended in a tie and needs Lead arbitration: ${proposal.text}`, exec.signal)
+            const failure = await sendPeer(roster, agent, 'lead', `[DECISION] ${proposal.id} ended in a tie and needs Lead arbitration: ${proposal.text}`, exec.signal)
             if (failure === null) notifications.push('lead')
             else warnings.push(failure)
           }
         } else if (action === 'resolve') {
           for (const name of members.map((member) => member.name)) {
             if (name === membership.name) continue
-            const failure = await sendPeer(ctx, agent, name, `[DECISION] The Lead settled ${proposal.id}: ${proposal.resolution ?? ''}`, exec.signal)
+            const failure = await sendPeer(roster, agent, name, `[DECISION] The Lead settled ${proposal.id}: ${proposal.resolution ?? ''}`, exec.signal)
             if (failure === null) notifications.push(name)
             else warnings.push(failure)
           }
         } else {
           for (const name of members.map((member) => member.name)) {
             if (name === membership.name) continue
-            const failure = await sendPeer(ctx, agent, name, `[PROPOSAL] ${membership.name} withdrew ${proposal.id}.`, exec.signal)
+            const failure = await sendPeer(roster, agent, name, `[PROPOSAL] ${membership.name} withdrew ${proposal.id}.`, exec.signal)
             if (failure === null) notifications.push(name)
             else warnings.push(failure)
           }
@@ -530,16 +537,21 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
         },
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_read')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_read')
         let state = await requireRun(store, agent, 'team_flow_read')
         W.ensureCollaboration(state)
         {
-          const liveMembers = (() => { try { return ctx.agentTeams.listMembers(agent).map((member) => ({ name: member.name, role: member.role })) } catch { return [] } })()
+          let liveMembers = []
+          try {
+            liveMembers = (await roster.listMembers(agent)).map((member) => ({ name: member.name, role: member.role }))
+          } catch {
+            liveMembers = []
+          }
           const settled = W.settleExpiredProposals(state, { now: new Date().toISOString(), settings: state.settings, members: liveMembers })
           if (settled.length > 0) await store.writeState(agent, state)
         }
         const limit = Math.min(Math.max(Number.isInteger(args.limit) ? args.limit : 30, 1), 100)
-        const members = ctx.agentTeams.listMembers(agent).map((member) => ({ name: member.name, role: member.role }))
+        const members = (await roster.listMembers(agent)).map((member) => ({ name: member.name, role: member.role }))
         const summary = W.collaborationSummary(state, { me: membership.name, role: membership.role, members })
         const itemId = args.item_id === undefined || args.item_id === null || String(args.item_id).trim() === '' ? null : String(args.item_id).trim()
         let item = null

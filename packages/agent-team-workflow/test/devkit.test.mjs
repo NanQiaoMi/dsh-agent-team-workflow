@@ -36,6 +36,7 @@ import { createOrchestrator } from '../lib/orchestrator.js'
 import { createStore } from '../lib/store.js'
 import { buildTools } from '../lib/tools.js'
 import * as W from '../lib/workflow.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 test('extractExports handles functions, classes, vars, and block exports', () => {
   const code = `
@@ -251,6 +252,7 @@ test('tools integration: team_dev_lookup, team_dev_contract, handoff_packet in r
         updateTask: async () => {},
       },
     }
+    bridgeTeam(ctx)
 
     const store = createStore({ ctx, settings: resolveSettings({}) })
     const tools = buildTools({ ctx, settings: resolveSettings({}), store, version: '1.27.0' })
@@ -385,6 +387,7 @@ test('orchestrator transmits upstream handoff packets when waking unblocked work
         getTask: () => null,
       },
     }
+    bridgeTeam(ctx)
 
     const store = createStore({ ctx, settings: resolveSettings({}) })
     const NOW = new Date().toISOString()
@@ -676,6 +679,7 @@ test('team_dev_contract action stub and team_flow_report auto-validation with st
         updateTask: async () => {},
       },
     }
+    bridgeTeam(ctx)
 
     const settings = resolveSettings({ strictContracts: true })
     const store = createStore({ ctx, settings })
@@ -850,6 +854,7 @@ export function revokeSession(sessionId) {
         },
       },
     }
+    bridgeTeam(ctx)
     const store = createStore({ ctx, settings: resolveSettings({}) })
     const tools = buildTools({ ctx, settings: resolveSettings({}), store, version: '1.0.0' })
     const contractTool = tools.find((t) => t.name === 'team_dev_contract')

@@ -32,7 +32,7 @@ import {
   taskDescription,
 } from './shared.js'
 
-export function buildDomainTools({ ctx, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, triggerOrchestrator }) {
+export function buildDomainTools({ ctx, roster, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, triggerOrchestrator }) {
   return [
     {
       name: 'team_flow_plan',
@@ -99,7 +99,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
         },
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_plan')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_plan')
         requireLead(membership, 'team_flow_plan')
         const now = new Date().toISOString()
         const rawItems = Array.isArray(args.items) ? args.items : []
@@ -349,7 +349,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           ...(settings.lazyStaffing ? [] : reviewerSpawn.map((entry) => ({ ...entry, kind: 'reviewer' }))),
         ]
         const staffed = autoSpawn
-          ? await staffEntries({ ctx, agent, entries: staffInputs, settings, signal: exec.signal })
+          ? await staffEntries({ ctx, roster, agent, entries: staffInputs, settings, signal: exec.signal })
           : { spawned: [], woken: [], skipped: [], failed: [], needs_spawn: staffInputs.map((entry) => ({ name: entry.name, kind: entry.kind, reason: 'auto_staff disabled' })) }
         if (settings.lazyStaffing) {
           staffed.deferred = deferred
@@ -450,7 +450,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
         required: ['action', 'item_id'],
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_plan_approval')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_plan_approval')
         const action = String(args.action ?? '')
         const itemId = String(args.item_id ?? '')
         const now = new Date().toISOString()
@@ -487,7 +487,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
         })
         if (action === 'submit' && plan !== null && plan.status === 'pending') {
           refreshMemberTools?.(agent, 'lead', null)
-          const failure = await sendPeer(ctx, agent, 'lead', `[PLAN] ${membership.name} submitted a plan for ${itemId}: ${plan.steps.length} step(s); approve with team_flow_plan_approval {action:"approve", item_id:"${itemId}"}.`, exec.signal)
+          const failure = await sendPeer(roster, agent, 'lead', `[PLAN] ${membership.name} submitted a plan for ${itemId}: ${plan.steps.length} step(s); approve with team_flow_plan_approval {action:"approve", item_id:"${itemId}"}.`, exec.signal)
           if (failure !== null) warnings.push(failure)
         }
         if ((action === 'approve' || action === 'reject') && plan !== null) refreshMemberTools?.(agent, 'lead', null)

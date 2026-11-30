@@ -2,13 +2,15 @@
  * Agent Team Workflow — a Cordis Host plugin for DeepSeek Harness.
  *
  * It layers a standard, injected multi-agent workflow on top of the shipped
- * Agent Teams runtime (`ctx.agentTeams`) instead of replacing it:
+ * Agent Teams runtime (`ctx.agentTeams`, with member identity, messaging and
+ * staffing resolved through `lib/roster.js` over `ctx.subagents`) instead of
+ * replacing it:
  *
  *   plan → parallel independent execution → mutual review → quality gates → converge
  *
  * Three things are added to every Team member:
  *   1. an injected protocol section in the system prompt (the "injection");
- *   2. seven workflow tools that make each phase transition auditable;
+ *   2. the workflow tools that make each phase transition auditable;
  *   3. a persisted run board under `<cwd>/.agentteam/` acting as a blackboard.
  *
  * Tooling is installed in the exact Agent scope of each Team member, following
@@ -18,6 +20,7 @@
 
 import { resolveSettings, WORKFLOW_VERSION } from './lib/config.js'
 import { createStore } from './lib/store.js'
+import { createRoster } from './lib/roster.js'
 import { buildPolicy } from './lib/protocol.js'
 import { buildTools } from './lib/tools.js'
 import { registerDashboardRoute } from './lib/dashboard-route.js'
@@ -34,14 +37,15 @@ import { pendingReviewFor } from './lib/workflow.js'
 export const name = 'agent-team-workflow'
 
 /** Services this plugin needs; the plugin stays inactive without Agent Teams. */
-export const inject = ['agents', 'agentTeams', 'tools', 'systemPrompt', 'workingDirectory']
+export const inject = ['agents', 'agentTeams', 'subagents', 'tools', 'systemPrompt', 'workingDirectory']
 
-const VERSION = '1.27.0'
+const VERSION = '2.0.0'
 
 /** Shared tool list, built once per plugin instance. */
 export function apply(ctx, config = {}) {
   const settings = resolveSettings(config)
-  const store = createStore({ ctx, settings })
+  const roster = createRoster({ ctx })
+  const store = createStore({ ctx, roster, settings })
 
   // Optional seam: query model reasoning capabilities from Host LLM runtime.
   let resolveModelInfoFn = null
@@ -61,12 +65,13 @@ export function apply(ctx, config = {}) {
 
   const thinkingRouter = createThinkingRouter({
     ctx,
+    roster,
     store,
     settings,
     resolveModelInfo: () => resolveModelInfoFn,
     tokenUsage: () => tokenUsage,
   })
-  const orchestrator = createOrchestrator({ ctx, store, settings, tokenUsage: () => tokenUsage, thinkingRouter, surfaceMetrics })
+  const orchestrator = createOrchestrator({ ctx, roster, store, settings, tokenUsage: () => tokenUsage, thinkingRouter, surfaceMetrics })
   const installed = new Map()
 
   const computeDuties = (membership, state) => {
@@ -83,6 +88,19 @@ export function apply(ctx, config = {}) {
     return duties
   }
 
+  /**
+   * The role used for protocol text and the tool matrix: a run-level
+   * assignment wins over the runtime's member role, so `team_flow_plan`'s
+   * `entries[].role` still shapes a member's surface on this runtime.
+   * @param membership - Team identity `{ name, role }`.
+   * @param state - cached run state, or null.
+   * @returns the effective role name.
+   */
+  const roleOf = (membership, state) => {
+    const assigned = state?.roleAssignments?.[membership.name]
+    return typeof assigned === 'string' && assigned.length > 0 ? assigned : membership.role
+  }
+
   let tools = []
 
   const syncAgentTools = (agent, stateHint = null) => {
@@ -91,7 +109,7 @@ export function apply(ctx, config = {}) {
       maybeInstall(agent)
       return
     }
-    const membership = ctx.agentTeams.tryMembership(agent)
+    const membership = roster.tryMembership(agent)
     if (membership === undefined) return
     // `defer` installs the whole role surface once: there is nothing to
     // reconcile, so no state read or registration happens on refresh.
@@ -105,8 +123,9 @@ export function apply(ctx, config = {}) {
       }
     }
     const duties = computeDuties(membership, state)
+    const memberRole = roleOf(membership, state)
     const allowedNames = resolveAllowedToolNames({
-      role: membership.role,
+      role: memberRole,
       duties,
       settings,
       preset: state?.preset ?? null,
@@ -143,7 +162,7 @@ export function apply(ctx, config = {}) {
     if (scopeGuardInstalled) return
     scopeGuardInstalled = true
     ctx.effect(
-      () => ctx.tools.guard((exec) => scopeGuardReason(exec, ctx, store, settings)),
+      () => ctx.tools.guard((exec) => scopeGuardReason(exec, roster, store, settings)),
       'agent-team-workflow.scopeGuard()',
     )
   }
@@ -151,14 +170,14 @@ export function apply(ctx, config = {}) {
   const refreshMemberTools = (callerAgent, memberName = null, stateHint = null) => {
     try {
       if (stateHint?.settings?.enforceWriteScopes === true) ensureScopeGuard()
-      const callerMembership = ctx.agentTeams.tryMembership(callerAgent)
+      const callerMembership = roster.tryMembership(callerAgent)
       if (!callerMembership) return
       const seen = new Set()
       const candidates = [...(ctx.agents?.list?.() ?? []), ...installed.keys()]
       for (const targetAgent of candidates) {
         if (!targetAgent || seen.has(targetAgent)) continue
         seen.add(targetAgent)
-        const targetMembership = ctx.agentTeams.tryMembership(targetAgent)
+        const targetMembership = roster.tryMembership(targetAgent)
         if (!targetMembership) continue
         const sameTeam =
           targetMembership.root === callerMembership.root ||
@@ -174,6 +193,7 @@ export function apply(ctx, config = {}) {
 
   tools = buildTools({
     ctx,
+    roster,
     settings,
     store,
     version: VERSION,
@@ -191,11 +211,13 @@ export function apply(ctx, config = {}) {
     'agent-team-workflow.watchdog()',
   )
 
-  // Event-driven dispatch: react immediately when any teammate becomes idle
-  if (settings.eventDrivenOrchestrator !== false && typeof ctx.on === 'function') {
+  // Team mode can be switched on after the Lead already exists, so installation
+  // is also retried on every status transition instead of only on agent/created.
+  if (typeof ctx.on === 'function') {
     ctx.on('agent/status', ({ agent, status }) => {
+      if (!installed.has(agent)) maybeInstall(agent)
       if (status !== 'idle') return
-      if (ctx.agentTeams.tryMembership(agent) === undefined) return
+      if (roster.tryMembership(agent) === undefined) return
       orchestrator.scheduleReconcile(agent)
     })
   }
@@ -205,7 +227,7 @@ export function apply(ctx, config = {}) {
   // reusable @local/dsh-tool-guard-kit; this plugin binds it to the run board.
   installToolSandbox(ctx, {
     policies: settings.roles,
-    resolveSubject: teamSubjectResolver(ctx, store),
+    resolveSubject: teamSubjectResolver(roster, store),
     failOpen: true,
     auditLimit: 64,
     label: 'agent-team-workflow.toolSandbox()',
@@ -219,9 +241,8 @@ export function apply(ctx, config = {}) {
 
   const maybeInstall = (agent) => {
     if (installed.has(agent)) return
-    const membership = ctx.agentTeams.tryMembership(agent)
+    const membership = roster.tryMembership(agent)
     if (membership === undefined) return
-    const policy = buildPolicy(settings, membership.role)
 
     // Inspect cached state to see if member has reviewer/implementer duties in any planned item
     let state = null
@@ -232,9 +253,11 @@ export function apply(ctx, config = {}) {
     }
     if (state?.settings?.enforceWriteScopes === true) ensureScopeGuard()
     const duties = computeDuties(membership, state)
+    const memberRole = roleOf(membership, state)
+    const policy = buildPolicy(settings, memberRole)
 
     const allowedNames = resolveAllowedToolNames({
-      role: membership.role,
+      role: memberRole,
       duties,
       settings,
       preset: state?.preset ?? null,
@@ -246,7 +269,7 @@ export function apply(ctx, config = {}) {
     // removed and re-added later, which would invalidate the prompt cache.
     const fullNames = surfaceStrategy === 'dynamic'
       ? allowedNames
-      : resolveFullRoleToolNames({ role: membership.role, settings })
+      : resolveFullRoleToolNames({ role: memberRole, settings })
     const scopedTools = filterToolsByRole(tools, fullNames).map((definition) =>
       surfaceStrategy === 'defer' && allowedNames !== null && !allowedNames.has(definition.name)
         ? { ...definition, deferLoading: true }
@@ -277,7 +300,7 @@ export function apply(ctx, config = {}) {
     () => () => {
       for (const entry of installed.values()) disposeEntry(entry)
       installed.clear()
-      thinkingRouter.clearCache()
+      thinkingRouter.dispose()
     },
     'agent-team-workflow.scopedTools()',
   )
@@ -318,13 +341,14 @@ export function apply(ctx, config = {}) {
 
   ctx.inject(['connection'], (scope) => {
     scope.effect(
-      () => registerDashboardRoute({ connection: scope.connection, ctx, store, settings, thinkingRouter }),
+      () => registerDashboardRoute({ connection: scope.connection, ctx, roster, store, settings, thinkingRouter }),
       'agent-team-workflow: live board route',
     )
     scope.effect(
       () => registerMemberRoute({
         connection: scope.connection,
         ctx,
+        roster,
         store,
         settings,
         transcript: async (sessionId, options) => {
@@ -338,6 +362,17 @@ export function apply(ctx, config = {}) {
   })
 
   ctx.logger?.info?.(`agent-team-workflow ${VERSION} applied (policy=${settings.injectPolicy}, artifacts=${settings.artifactsDir})`)
+}
+
+/**
+ * Keep a registry-provided prompt order usable on Hosts that moved or removed
+ * the placement key.
+ * @param value - value returned by `getSectionOrder` / `getContextOrder`.
+ * @param fallback - order to use when the Host has no such placement.
+ * @returns a finite order.
+ */
+function finiteOrder(value, fallback) {
+  return Number.isFinite(value) ? value : fallback
 }
 
 /**
@@ -355,17 +390,22 @@ function install(agent, ctx, options) {
   const register = (disposer) => disposers.push(disposer)
   try {
     if (options.settings.injectPolicy) {
+      // Placement keys come from the Host's registry; a Host that does not own
+      // `TEAM_POLICY`/`TEAM_IDENTITY` still gets a finite order (both throw on
+      // a non-finite one).
+      const sectionOrder = finiteOrder(scoped.systemPrompt.getSectionOrder?.('TEAM_POLICY'), 600)
+      const contextOrder = finiteOrder(scoped.systemPrompt.getContextOrder?.('TEAM_IDENTITY'), sectionOrder) + 1
       register(
         scoped.systemPrompt.section({
           name: 'team:workflow',
-          order: scoped.systemPrompt.getSectionOrder('TEAM_POLICY'),
+          order: sectionOrder,
           text: options.policy,
         }),
       )
       register(
         scoped.systemPrompt.context({
           name: 'team:workflow-state',
-          order: scoped.systemPrompt.getContextOrder('TEAM_IDENTITY') + 1,
+          order: contextOrder,
           required: true,
           text: () => options.store.cachedSummary(agent) ?? '',
         }),

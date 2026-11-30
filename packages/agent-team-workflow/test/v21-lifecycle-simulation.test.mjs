@@ -29,6 +29,7 @@ import { selectThinkingPlan } from '../lib/thinking-router.js'
 import { resolveAllowedToolNames } from '../lib/tool-matrix.js'
 import { buildTools } from '../lib/tools.js'
 import * as W from '../lib/workflow.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 function realExec(file, args, options = {}) {
   return new Promise((resolvePromise) => {
@@ -142,13 +143,13 @@ function createHarness(cwd) {
     members,
     messages,
     tasks,
-    ctx: {
+    ctx: bridgeTeam({
       agentTeams,
       agents: { list: () => [lead] },
       workingDirectory: { get: () => cwd },
       artifactsDir: () => join(cwd, '.dsh-artifacts'),
       logger: { warn() {}, info() {}, debug() {} },
-    },
+    }),
   }
 }
 

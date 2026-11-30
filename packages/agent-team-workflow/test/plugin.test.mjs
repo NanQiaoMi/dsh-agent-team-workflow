@@ -22,6 +22,7 @@ import { createStore } from '../lib/store.js'
 import { filterToolsByRole, resolveAllowedToolNames } from '../lib/tool-matrix.js'
 import { buildTools } from '../lib/tools.js'
 import * as W from '../lib/workflow.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 // Default surface (toolSurfaceStrategy 'stable'): every role registers its
 // full matrix once, including duty-only tools it may need later, so the prompt
@@ -96,6 +97,17 @@ function createContext(cwd) {
 
   const scopedFor = (agent) => {
     const scopedListeners = new Map()
+    // The Host owns the durable selection; the runtime captures it before
+    // `agent/pre-step` and rejects route/effort changes from `agent/request`.
+    let selection = { provider: 'deepseek', model: 'deepseek-v4-pro' }
+    agent.model = {
+      current() {
+        return { ...selection }
+      },
+      select(next) {
+        selection = { ...next }
+      },
+    }
     return {
       tools: {
         register(definition) {
@@ -261,7 +273,7 @@ function createContext(cwd) {
       },
     },
   }
-  return { ctx, lead, teammate, outsider, tools, sections, contexts, guards, handlers, membership, scopedFor, tasks, messages, routes, effects }
+  return { ctx: bridgeTeam(ctx), lead, teammate, outsider, tools, sections, contexts, guards, handlers, membership, scopedFor, tasks, messages, routes, effects }
 }
 
 async function withWorkspace(fn) {
@@ -645,7 +657,7 @@ test('event-driven agent/status idle wakes unblocked downstream members immediat
   })
 })
 
-test('apply wires ctx.llm capability probing and agent/request thinking router cleanly until disposal', () => {
+test('apply wires ctx.llm capability probing and records thinking selections through agent.model.select until disposal', () => {
   return withWorkspace(async (cwd) => {
     const harness = createContext(cwd)
     harness.ctx.llm = {
@@ -675,16 +687,21 @@ test('apply wires ctx.llm capability probing and agent/request thinking router c
         { agent: harness.lead, signal: new AbortController().signal },
       )
 
-      assert.equal(harness.teammate.ctx.listenerCount('agent/request'), 1)
-      const routed = await harness.teammate.ctx.runWaterfall(
-        'agent/request',
-        { turn: 1, step: 1, signal: new AbortController().signal },
-        { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'low' },
+      assert.equal(harness.teammate.ctx.listenerCount('agent/pre-step'), 1)
+      await harness.teammate.ctx.runWaterfall(
+        'agent/pre-step',
+        { turn: 1, step: 1, signal: new AbortController().signal, messages: [], modelSelection: harness.teammate.model.current() },
+        async () => ({ kind: 'enter', messages: [] }),
       )
-      assert.equal(routed.reasoningEffort, 'high', 'complex item must elevate worker thinking to high')
+      assert.equal(
+        harness.teammate.model.current().reasoningEffort,
+        'high',
+        'complex item must elevate worker thinking to high for the next step',
+      )
 
       harness.ctx.emit('agent/disposed', { agent: harness.teammate })
-      assert.equal(harness.teammate.ctx.listenerCount('agent/request'), 0, 'disposal must unregister agent/request listener')
+      assert.equal(harness.teammate.ctx.listenerCount('agent/pre-step'), 0, 'disposal must unregister the pre-step router')
+      assert.equal(harness.teammate.ctx.listenerCount('agent/request'), 0, 'disposal must unregister the request observer')
     } finally {
       for (const dispose of harness.effects) {
         if (typeof dispose === 'function') dispose()

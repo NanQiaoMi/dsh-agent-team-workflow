@@ -24,6 +24,7 @@ import { createOrchestrator } from '../lib/orchestrator.js'
 import { createStore } from '../lib/store.js'
 import { buildTools } from '../lib/tools.js'
 import * as W from '../lib/workflow.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const CLI_PATH = join(__dirname, '../bin/agent-team-dev.mjs')
@@ -98,7 +99,7 @@ function createSimulationHarness(cwd) {
     logger: { info() {}, warn() {}, error() {} },
   }
 
-  return { ctx, lead: leadAgent, alice: aliceAgent, bob: bobAgent, carol: carolAgent, messages, tasks, members }
+  return { ctx: bridgeTeam(ctx), lead: leadAgent, alice: aliceAgent, bob: bobAgent, carol: carolAgent, messages, tasks, members }
 }
 
 test('end-to-end devkit & contracts simulation: scan, lookup, stub parallelization, contract gating, handoff transfer, and CLI', async () => {

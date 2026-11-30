@@ -25,6 +25,7 @@ import { buildTools } from '../lib/tools.js'
 import * as Git from '../lib/git.js'
 import { autoMergeApprovedWorktree, getWorktreeDiffSummary } from '../lib/worktree-manager.js'
 import { pruneOrphanWorktrees, worktreeConflictMessage } from '../lib/worktree-gc.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 function realExec(file, args, options = {}) {
   return new Promise((resolvePromise) => {
@@ -151,7 +152,7 @@ function createHarness(cwd, customMembers = []) {
     },
   }
 
-  return { ctx, lead, members, messages, tasks }
+  return { ctx: bridgeTeam(ctx), lead, members, messages, tasks }
 }
 
 test('autoProvisionWorktrees automatically sets up parallel worktrees on plan', async () => {

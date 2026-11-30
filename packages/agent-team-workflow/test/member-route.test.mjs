@@ -16,6 +16,7 @@ import { resolveSettings } from '../lib/config.js'
 import { MEMBER_PATH, registerMemberRoute } from '../lib/member-route.js'
 import { createStore } from '../lib/store.js'
 import * as W from '../lib/workflow.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 const SETTINGS = resolveSettings({ roles: { 'fast-reviewer': { provider: 'review-fast', prompt: 'Focus on auth.' } } })
 const NOW = '2026-11-02T00:00:00.000Z'
@@ -41,7 +42,7 @@ function createHarness(cwd) {
       },
     },
   }
-  return { ctx, lead, impl, members, delivered }
+  return { ctx: bridgeTeam(ctx), lead, impl, members, delivered }
 }
 
 function createConnectionDouble() {

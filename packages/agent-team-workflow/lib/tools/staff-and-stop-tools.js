@@ -16,7 +16,7 @@ import {
   staffEntries,
 } from './shared.js'
 
-export function buildDomainTools({ ctx, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, triggerOrchestrator }) {
+export function buildDomainTools({ ctx, roster, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, triggerOrchestrator }) {
   return [
     {
       name: 'team_flow_staff',
@@ -39,7 +39,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
         },
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_staff')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_staff')
         requireLead(membership, 'team_flow_staff')
         const state = await requireRun(store, agent, 'team_flow_staff')
         W.ensureCollaboration(state)
@@ -78,14 +78,14 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           const brief = renderQueueBrief(state, name, openItems, state.settings.workerContext)
           entries.push({ ...brief, kind: 'worker-pool', provider: providerFor(role), prompt: brief.prompt + roleGuidance(settings, role) })
         }
-        const staffed = await staffEntries({ ctx, agent, entries, settings, signal: exec.signal })
+        const staffed = await staffEntries({ ctx, roster, agent, entries, settings, signal: exec.signal })
         const warnings = staffed.failed.map((entry) => `${entry.name}: ${entry.error}`)
         if (staffed.needs_spawn.length > 0) warnings.push(`capacity limit: ${staffed.needs_spawn.map((entry) => entry.name).join(', ')}`)
         if (args.reason) warnings.push(`reason: ${String(args.reason).slice(0, 200)}`)
         return {
           staffed,
           warnings,
-          next_actions: W.nextActions(state, { me: { name: membership.name, role: membership.role }, role: membership.role, members: ctx.agentTeams.listMembers(agent).map((member) => ({ name: member.name, role: member.role })), settings: state.settings, now: new Date().toISOString() }),
+          next_actions: W.nextActions(state, { me: { name: membership.name, role: membership.role }, role: membership.role, members: (await roster.listMembers(agent)).map((member) => ({ name: member.name, role: member.role })), settings: state.settings, now: new Date().toISOString() }),
         }
       },
     },
@@ -115,7 +115,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
         required: ['action'],
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_stop')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_stop')
         const action = String(args.action ?? '')
         const now = new Date().toISOString()
         const warnings = []
@@ -144,13 +144,13 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           })
           if (action === 'interrupt') {
             try {
-              ctx.agentTeams.interrupt(agent, target)
+              await roster.interrupt(agent, target)
             } catch (error) {
               warnings.push(`interrupt failed: ${error instanceof Error ? error.message : String(error)}`)
             }
             return { action, stop: record, warnings }
           }
-          const failure = await sendPeer(ctx, agent, target, `[SHUTDOWN] The Lead asks you to stop${typeof args.reason === 'string' && args.reason.trim().length > 0 ? `: ${args.reason.trim()}` : '.'}\nAccept with team_flow_stop {action:"accept", reason?} or reject with {action:"reject", reason:"why you should continue"}. Finish the current tool call safely before accepting.`, exec.signal)
+          const failure = await sendPeer(roster, agent, target, `[SHUTDOWN] The Lead asks you to stop${typeof args.reason === 'string' && args.reason.trim().length > 0 ? `: ${args.reason.trim()}` : '.'}\nAccept with team_flow_stop {action:"accept", reason?} or reject with {action:"reject", reason:"why you should continue"}. Finish the current tool call safely before accepting.`, exec.signal)
           if (failure !== null) warnings.push(failure)
           return { action, stop: record, warnings }
         }
@@ -169,7 +169,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
             record = W.respondStop(current, { by: membership.name, accept: action === 'accept', reason: args.reason, now })
             return current
           })
-          const failure = await sendPeer(ctx, agent, 'lead', `[SHUTDOWN] ${membership.name} ${action === 'accept' ? 'accepted' : 'rejected'} the stop request${typeof args.reason === 'string' && args.reason.trim().length > 0 ? `: ${args.reason.trim()}` : '.'}`, exec.signal)
+          const failure = await sendPeer(roster, agent, 'lead', `[SHUTDOWN] ${membership.name} ${action === 'accept' ? 'accepted' : 'rejected'} the stop request${typeof args.reason === 'string' && args.reason.trim().length > 0 ? `: ${args.reason.trim()}` : '.'}`, exec.signal)
           if (failure !== null) warnings.push(failure)
           return { action, stop: record, warnings }
         }

@@ -26,7 +26,7 @@ import {
   sendPeer,
 } from './shared.js'
 
-export function buildDomainTools({ ctx, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, triggerOrchestrator }) {
+export function buildDomainTools({ ctx, roster, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, triggerOrchestrator }) {
   return [
     {
       name: 'team_flow_status',
@@ -65,16 +65,21 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
         },
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_status')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_status')
         let state = await store.readState(agent)
         if (state !== null) {
-          const members = (() => { try { return ctx.agentTeams.listMembers(agent).map((member) => ({ name: member.name, role: member.role })) } catch { return [] } })()
+          let members = []
+          try {
+            members = (await roster.listMembers(agent)).map((member) => ({ name: member.name, role: member.role }))
+          } catch {
+            members = []
+          }
           const settled = W.settleExpiredProposals(state, { now: new Date().toISOString(), settings: state.settings, members })
           if (settled.length > 0) await store.writeState(agent, state)
         }
         let members = []
         try {
-          members = ctx.agentTeams.listMembers(agent).map((member) => ({
+          members = (await roster.listMembers(agent)).map((member) => ({
             name: member.name,
             role: member.role,
             status: member.status,
@@ -173,7 +178,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
         },
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_gate')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_gate')
         requireLead(membership, 'team_flow_gate')
         const now = new Date().toISOString()
         const overrides = (Array.isArray(args.overrides) ? args.overrides : []).map((override) => ({
@@ -190,7 +195,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           nativeTasks = []
         }
         try {
-          members = ctx.agentTeams.listMembers(agent).map((member) => ({
+          members = (await roster.listMembers(agent)).map((member) => ({
             name: member.name,
             role: member.role,
             status: member.status,
@@ -405,7 +410,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
         },
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_repair')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_repair')
         requireLead(membership, 'team_flow_repair')
         const now = new Date().toISOString()
         const action = String(args.action ?? '')
@@ -474,7 +479,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
             syncWarnings.push(`backing Team task not reopened: ${error instanceof Error ? error.message : String(error)}`)
           }
           const failure = await sendPeer(
-            ctx,
+            roster,
             agent,
             item.owner,
             `[HANDOFF] ${item.id} "${item.subject}" was reopened by the Lead for rework.\nReason: ${reason}\nAction: re-read team_flow_status, redo the work inside ${item.writeScopes.join(', ') || 'the declared scope'}, then call team_flow_report again.`,
@@ -492,7 +497,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
             syncWarnings.push(`backing Team task not reassigned: ${error instanceof Error ? error.message : String(error)}`)
           }
           const failure = await sendPeer(
-            ctx,
+            roster,
             agent,
             item.owner,
             `[HANDOFF] You are now the owner of ${item.id} "${item.subject}".\nReason for reassignment: ${reason}\nAction: call team_flow_status, do the work inside ${item.writeScopes.join(', ') || 'the declared scope'}, then report with team_flow_report.`,
@@ -502,10 +507,10 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           else syncWarnings.push(failure)
         } else {
           const target = W.pendingReview(item)?.reviewer ?? item.reviewers[0]
-          if (!isLiveMember(ctx, agent, target)) {
+          if (!(await isLiveMember(roster, agent, target))) {
             syncWarnings.push(`reviewer "${target}" is not in the roster; spawn it, then reset the review again`)
           } else {
-            const failure = await sendPeer(ctx, agent, target, await reviewRequestMessageWithHead(state, item, null, item.resolvedReview, { readHead: worktreeHeadReader(store.workingDir(agent)) }), exec.signal)
+            const failure = await sendPeer(roster, agent, target, await reviewRequestMessageWithHead(state, item, null, item.resolvedReview, { readHead: worktreeHeadReader(store.workingDir(agent)) }), exec.signal)
             if (failure === null) notified.push(target)
             else syncWarnings.push(failure)
           }

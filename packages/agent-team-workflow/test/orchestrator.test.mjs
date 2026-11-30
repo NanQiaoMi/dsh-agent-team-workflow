@@ -16,6 +16,7 @@ import { resolveSettings } from '../lib/config.js'
 import { createStore } from '../lib/store.js'
 import { createOrchestrator } from '../lib/orchestrator.js'
 import { buildTools } from '../lib/tools.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 function createHarness(cwd) {
   const lead = { id: 'session-lead', session: { id: 'session-lead' } }
@@ -105,7 +106,7 @@ function createHarness(cwd) {
     },
   }
 
-  return { ctx, lead, members, messages, tasks, spawns }
+  return { ctx: bridgeTeam(ctx), lead, members, messages, tasks, spawns }
 }
 
 async function withWorkspace(run) {

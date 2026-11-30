@@ -31,9 +31,9 @@ function callingAgent(agent, toolName) {
 }
 
 /** @returns `{agent, membership}` for one tool execution. */
-export function resolveCaller(ctx, exec, toolName) {
+export function resolveCaller(roster, exec, toolName) {
   const agent = callingAgent(exec.agent, toolName)
-  const membership = ctx.agentTeams.membership(agent)
+  const membership = roster.membership(agent)
   return { agent, membership }
 }
 
@@ -87,14 +87,14 @@ export function readHeadSha(cwd) {
 export function assertMemberName(name, field) {
   const value = String(name ?? '').trim()
   if (value === 'lead') throw new Error(`${field} cannot be "lead"; the Lead coordinates and gates`)
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) throw new Error(`${field} "${value}" is not a spawnable member name (lower-kebab-case, digits allowed)`)
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(value)) throw new Error(`${field} "${value}" is not a spawnable member name (lower-kebab-case starting with a letter, at most 32 characters)`)
   return value
 }
 
 /** Send one peer message, converting transport failures into a warning. */
-export async function sendPeer(ctx, agent, target, text, signal) {
+export async function sendPeer(roster, agent, target, text, signal) {
   try {
-    await ctx.agentTeams.sendMessage(agent, { target, content: [{ type: 'text', text }], signal })
+    await roster.sendMessage(agent, { target, content: [{ type: 'text', text }], signal })
     return null
   } catch (error) {
     return `could not notify "${target}": ${error instanceof Error ? error.message : String(error)}`
@@ -114,16 +114,16 @@ const TEAM_MEMBER_LIMIT = 8
  * @param options - `{ ctx, agent, entries, signal }`.
  * @returns `{ spawned, woken, skipped, failed, needs_spawn }`.
  */
-export async function staffEntries({ ctx, agent, entries, settings, signal }) {
+export async function staffEntries({ ctx, roster, agent, entries, settings, signal }) {
   const outcome = { spawned: [], woken: [], skipped: [], failed: [], needs_spawn: [] }
-  let roster = []
+  let members = []
   try {
-    roster = ctx.agentTeams.listMembers(agent).map((member) => ({ name: member.name, status: member.status }))
+    members = await roster.listMembers(agent)
   } catch {
-    roster = []
+    members = []
   }
-  const known = new Map(roster.map((member) => [member.name, member.status]))
-  let memberCount = roster.length
+  const known = new Map(members.map((member) => [member.name, member.status]))
+  let memberCount = members.length
   const seen = new Set()
   for (const entry of entries) {
     const name = typeof entry?.name === 'string' ? entry.name.trim() : ''
@@ -131,7 +131,7 @@ export async function staffEntries({ ctx, agent, entries, settings, signal }) {
     seen.add(name)
     if (known.has(name)) {
       if (known.get(name) === 'inactive') {
-        const failure = await sendPeer(ctx, agent, name, `[RESUME] ${entry.description ?? entry.kind ?? 'work'}
+        const failure = await sendPeer(roster, agent, name, `[RESUME] ${entry.description ?? entry.kind ?? 'work'}
 
 ${entry.prompt ?? ''}`, signal)
         if (failure === null) outcome.woken.push(name)
@@ -155,7 +155,7 @@ ${entry.prompt ?? ''}`, signal)
         : context === 'fork'
           ? (settings?.forkProvider ?? 'fork')
           : (settings?.freshProvider ?? 'spawn')
-      await ctx.agentTeams.spawnTeammate(agent, {
+      await roster.spawnTeammate(agent, {
         name,
         description: String(entry.description ?? `${entry.kind ?? 'worker'} for the Agent Team workflow`).slice(0, 200),
         prompt: [{ type: 'text', text: String(entry.prompt ?? '') }],
@@ -280,9 +280,10 @@ export function assertRoleAllowed(settings, state, memberName, toolName, action)
 }
 
 /** @returns whether one member name is currently in the roster. */
-export function isLiveMember(ctx, agent, name) {
+export async function isLiveMember(roster, agent, name) {
   try {
-    return ctx.agentTeams.listMembers(agent).some((member) => member.name === name)
+    const members = await roster.listMembers(agent)
+    return members.some((member) => member.name === name)
   } catch {
     return false
   }
@@ -316,7 +317,7 @@ export async function syncTaskComplete(ctx, agent, taskId) {
  * Reopen one backing Team task so a rework round is visible on the shared board.
  * @returns status text or a warning.
  */
-export async function syncTaskReopen(ctx, agent, taskId) {
+export async function syncTaskReopen(roster, ctx, agent, taskId) {
   if (taskId === null) return null
   try {
     const task = ctx.agentTeams.getTask(agent, taskId)
@@ -324,7 +325,7 @@ export async function syncTaskReopen(ctx, agent, taskId) {
     // The reviewer may reopen the item, but the native shared task only accepts
     // mutations from its owner or the Team Lead. Run the reopen as the Lead so
     // a request_changes round does not leave the backing task stuck completed.
-    const membership = ctx.agentTeams.tryMembership(agent)
+    const membership = roster.tryMembership(agent)
     const caller = membership !== undefined && membership !== null && membership.root !== undefined ? membership.root : agent
     await ctx.agentTeams.updateTask(caller, { taskId, expectedRevision: task.revision, action: 'reopen' })
     return null

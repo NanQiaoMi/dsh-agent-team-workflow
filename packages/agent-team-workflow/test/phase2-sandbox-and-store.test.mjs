@@ -14,6 +14,7 @@ import { apply as applyPlugin } from '../index.js'
 import { scopeGuardReason } from '../lib/scope-guard.js'
 import { createStore } from '../lib/store.js'
 import { teamStateGetter, teamSubjectResolver } from '../lib/tool-guard.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 test('NEW-3: production installToolSandbox with teamSubjectResolver allows team_flow_* even under strict allow list', () => {
   const lead = { id: 'session-lead' }
@@ -37,6 +38,7 @@ test('NEW-3: production installToolSandbox with teamSubjectResolver allows team_
       fn()
     },
   }
+  bridgeTeam(ctx)
   const store = {
     peekCachedState: () => ({ roleAssignments: { reviewer: 'reviewer' }, items: [] }),
     cachedState: () => ({ roleAssignments: { reviewer: 'reviewer' }, items: [] }),
@@ -91,6 +93,7 @@ test('A5 & NEW-5: scopeGuardReason supports worktree paths and run-level enforce
       },
     },
   }
+  bridgeTeam(ctx)
   const store = {
     peekCachedState: () => state,
     cachedState: () => state,
@@ -173,6 +176,7 @@ test('NEW-5: plugin apply keeps 1 guard by default and lazily installs scopeGuar
       artifactsDir: () => join(dir, '.dsh-artifacts'),
       logger: { warn: () => {}, debug: () => {}, info: () => {} },
     }
+    bridgeTeam(baseCtx)
     lead.ctx = {
       systemPrompt: {
         getSectionOrder: () => 0,
@@ -263,6 +267,7 @@ test('NEW-6: readState returns an isolated clone and peekCachedState returns zer
       workingDirectory: { get: () => dir },
       artifactsDir: () => join(dir, '.dsh-artifacts'),
     }
+    bridgeTeam(ctx)
     const store = createStore({ ctx, settings: { writeArtifacts: true, artifactsDir: '.agentteam' } })
     await store.mutateState(lead, () => ({
       workflowVersion: 1,
@@ -328,6 +333,7 @@ test('NEW-7: teamStateGetter prefers the zero-clone peekCachedState over cloning
       },
     },
   }
+  bridgeTeam(ctx)
   let cachedStateCalls = 0
   const store = {
     peekCachedState: (agent) => (agent.id === lead.id ? state : null),

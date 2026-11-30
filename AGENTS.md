@@ -49,7 +49,8 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── tool-matrix.js      # Role/preset scoping + full role surface for stable/defer strategies
     │   │   ├── tools.js            # Thin barrel facade aggregating lib/tools/*.js
     │   │   ├── tools/              # Domain tool submodules (shared, plan-tools, gate-and-repair-tools, staff-and-stop-tools, execution-and-review, escalate-tool, git-tools, collab-tools, devkit-tools)
-    │   │   ├── thinking-router.js  # Adaptive reasoning effort & 80% token-budget downgrade (effort mapping re-exported)
+    │   │   ├── thinking-router.js  # Model selection via agent.model.select(), capability cache, routing telemetry
+    │   │   ├── thinking-plan.js    # Pure plan selection: role × stage × complexity → tier + role route
     │   │   ├── thinking-effort.js  # Tier→effort mapping & budget pressure, pure helpers
     │   │   ├── review-policy.js    # Risk classification & review depth/rubric routing
     │   │   ├── telemetry.js        # Token usage, cache-hit ratio, routing switches & reliability metrics
@@ -63,9 +64,10 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── contract-stubs.js   # Contract validation, TS/ESM mock stub generation
     │   │   ├── scope-guard.js      # Runtime write-scope enforcement
     │   │   ├── tool-guard.js       # Team role subject resolver for tool-guard-kit
+    │   │   ├── roster.js           # Team roster port over ctx.subagents (identity, roster, message, spawn, interrupt)
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 37 Node test suites (*.test.mjs)
+    │   └── test/                   # 38 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
@@ -86,7 +88,9 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
    - Both `packages/agent-team-workflow/client.js` and `packages/dsh-git-graph/client.js` run inside the Host webview sandbox and must not contain external `require(...)` or Node-only imports. Always verify via `test/client.contract.test.mjs`.
 3. **Barrel Facade Pattern for Large Modules**:
    - When splitting large `lib/*.js` files (as done for `lib/tools.js` → `lib/tools/*.js`), preserve the top-level `lib/<module>.js` file as a thin barrel facade re-exporting the exact public API so existing callers and tests remain 100% compatible.
-   - Keep submodule dependencies strictly acyclic (layered downwards toward a `shared` / `constants` leaf).
+   - Agent Teams identity, messaging and staffing go through `lib/roster.js` over `ctx.subagents` (`rootOf`, `namesOf`, `listDescendants`, `sendMessage`, `startActivation`, `interrupt`). This requires DSH ≥ 0.2.1-rc.2; the pre-migration `ctx.agentTeams.{tryMembership,membership,listMembers,sendMessage,spawnTeammate,interrupt}` API no longer exists upstream and must not be reintroduced.
+   - Model route and reasoning effort are recorded with `agent.model.select()`, never proposed from the `agent/request` waterfall: on DSH ≥ 0.2.1-rc.2 a step's selection is fixed before that waterfall and any change throws. `agent.model.select()` only affects the following step, so `lib/thinking-router.js` decides at `agent/pre-step`, after every board commit (`store.subscribe`), and at install; `agent/request` is observed for telemetry only.
+- Keep submodule dependencies strictly acyclic (layered downwards toward a `shared` / `constants` leaf).
 4. **Reversible Feature Switches & State Compatibility**:
    - All workflow/orchestration features must be gated behind explicit switches in `packages/agent-team-workflow/lib/config.js` with safe defaults, and must remain backward-compatible with existing `.agentteam/teams/<id>/state.json` records.
 5. **No Host-Path Coupling in Tests**:

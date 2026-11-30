@@ -14,7 +14,7 @@ import {
 } from '../devkit.js'
 import { jsonOutput, resolveCaller } from './shared.js'
 
-export function buildDomainTools({ ctx, store, version }) {
+export function buildDomainTools({ ctx, roster, store, version }) {
   return [
     {
       name: 'team_dev_lookup',
@@ -51,7 +51,7 @@ export function buildDomainTools({ ctx, store, version }) {
         },
       }),
       async execute(args, exec) {
-        const { agent } = resolveCaller(ctx, exec, 'team_dev_lookup')
+        const { agent } = resolveCaller(roster, exec, 'team_dev_lookup')
         const cwd = store.workingDir(agent)
         if (args.refresh) {
           await ensureDevkit(cwd, { refresh: true })
@@ -97,7 +97,7 @@ export function buildDomainTools({ ctx, store, version }) {
         },
       }),
       async execute(args, exec) {
-        const { agent } = resolveCaller(ctx, exec, 'team_dev_contract')
+        const { agent } = resolveCaller(roster, exec, 'team_dev_contract')
         const cwd = store.workingDir(agent)
         const action = String(args.action ?? '').toLowerCase().trim()
 

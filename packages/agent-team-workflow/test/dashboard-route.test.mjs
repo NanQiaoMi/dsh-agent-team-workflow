@@ -18,6 +18,7 @@ import { resolveSettings } from '../lib/config.js'
 import { registerDashboardRoute, SNAPSHOT_PATH } from '../lib/dashboard-route.js'
 import { createStore } from '../lib/store.js'
 import * as W from '../lib/workflow.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 const SETTINGS = resolveSettings({})
 const NOW = '2026-11-01T00:00:00.000Z'
@@ -41,7 +42,7 @@ function createHarness(cwd) {
       listTasks: () => tasks,
     },
   }
-  return { ctx, lead, members, tasks }
+  return { ctx: bridgeTeam(ctx), lead, members, tasks }
 }
 
 /** Connection double capturing the one registered route. */

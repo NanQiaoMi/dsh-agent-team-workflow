@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { activeScopesOf, pathInScope, scopeGuardReason, toWorkspacePath } from '../lib/scope-guard.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 const LEAD = { id: 'session-lead' }
 const WORKER = { id: 'session-worker' }
@@ -37,7 +38,7 @@ function harness({ items = ITEMS, enforce = true, state = true } = {}) {
     cachedState: () => (state ? { items } : null),
     workingDir: () => '/ws',
   }
-  return { ctx, store, settings: { enforceWriteScopes: enforce } }
+  return { ctx: bridgeTeam(ctx), store, settings: { enforceWriteScopes: enforce } }
 }
 
 test('scoped writes inside the declared scope pass, outside are denied', () => {

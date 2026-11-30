@@ -11,6 +11,7 @@
  * serialized-body cache makes repeated polls allocation-free.
  */
 
+import { createRoster } from './roster.js'
 import { createHash } from 'node:crypto'
 
 import { SNAPSHOT_VERSION } from './dashboard.js'
@@ -74,13 +75,14 @@ function textOf(value, limit = 4000) {
 }
 
 /** Register the member route on one Connection service. */
-export function registerMemberRoute({ connection, ctx, store, settings, transcript }) {
+export function registerMemberRoute({ connection, ctx, roster = null, store, settings, transcript }) {
+  roster = roster ?? createRoster({ ctx })
   const cache = new Map()
   return connection.fetch.register({
     path: MEMBER_PATH,
     methods: ['GET', 'POST'],
     requestBody: 'buffered',
-    fetch: (request) => handleMemberRequest({ request, ctx, store, settings, transcript, cache }),
+    fetch: (request) => handleMemberRequest({ request, ctx, roster, store, settings, transcript, cache }),
   })
 }
 
@@ -93,7 +95,7 @@ function parseTarget(url, body) {
   return { sessionId, name }
 }
 
-async function handleMemberRequest({ request, ctx, store, settings, transcript, cache }) {
+async function handleMemberRequest({ request, ctx, roster, store, settings, transcript, cache }) {
   try {
     const url = new URL(request.url, 'http://dashboard.invalid')
     let body = null
@@ -110,18 +112,17 @@ async function handleMemberRequest({ request, ctx, store, settings, transcript, 
     if (agent === undefined) return jsonResponse(404, { ok: false, error: 'that session is not live right now' })
     let membership = null
     try {
-      membership = ctx.agentTeams.tryMembership(agent) ?? null
+      membership = roster.tryMembership(agent) ?? null
     } catch {
       membership = null
     }
     if (membership === null) return jsonResponse(400, { ok: false, error: 'that session is not a Team member' })
-    const members = (() => {
-      try {
-        return ctx.agentTeams.listMembers(agent)
-      } catch {
-        return []
-      }
-    })()
+    let members = []
+    try {
+      members = await roster.listMembers(agent)
+    } catch {
+      members = []
+    }
     const member = members.find((entry) => entry.name === target.name)
     if (member === undefined) return jsonResponse(404, { ok: false, error: `no teammate named "${target.name}"` })
 
@@ -130,7 +131,7 @@ async function handleMemberRequest({ request, ctx, store, settings, transcript, 
       if (message.length === 0) return jsonResponse(400, { ok: false, error: 'message must be a non-empty string' })
       if (message.length > 4000) return jsonResponse(400, { ok: false, error: 'message must be at most 4000 characters' })
       try {
-        await ctx.agentTeams.sendMessage(agent, {
+        await roster.sendMessage(agent, {
           target: target.name,
           content: [{ type: 'text', text: message }],
           signal: AbortSignal.timeout(15_000),
