@@ -116,7 +116,7 @@ test('the dashboard usage block carries cacheHitRatio and metrics', () => {
   assert.equal(snapshot.run.usage.metrics.thinkingModelSwitches, 2)
 })
 
-const exec = (rev, name = 'team_flow_status') => ({ name, agent: { id: 'agent-1' } })
+const exec = (rev, name = 'team_flow_status', args = {}) => ({ name, agent: { id: 'agent-1' }, arguments: args })
 const result = (value, chars = 200) => ({
   value,
   content: [{ type: 'text', text: 'x'.repeat(chars) }],
@@ -150,6 +150,14 @@ test('a repeated call on the same rev returns an unchanged stub even when small'
   assert.equal(stub.rev, 7)
   // A new rev is a normal result again.
   assert.equal(compact(exec(8), result({ rev: 8 }, 200)), undefined)
+})
+
+test('two reads of different items at the same rev are not collapsed', () => {
+  const compact = createHistoryCompactor()
+  assert.equal(compact(exec(9, 'team_flow_read', { id: 'W1' }), result({ rev: 9 }, 200)), undefined)
+  assert.equal(compact(exec(9, 'team_flow_read', { id: 'W2' }), result({ rev: 9 }, 200)), undefined)
+  const repeat = compact(exec(9, 'team_flow_read', { id: 'W1' }), result({ rev: 9 }, 200))
+  assert.equal(JSON.parse(repeat[0].text).unchanged, true)
 })
 
 test('the compactor ignores errors, unknown tools, and non-board values without throwing', () => {

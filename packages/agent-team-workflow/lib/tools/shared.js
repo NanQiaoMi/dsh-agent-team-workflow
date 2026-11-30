@@ -493,7 +493,11 @@ export function createHistoryCompactor() {
       if (value === null || typeof value !== 'object') return undefined
       const rev = Number.isInteger(value.rev) ? value.rev : null
       const callerId = exec.agent?.id ?? exec.agent?.session?.id ?? 'anonymous'
-      const key = `${callerId}:${exec.name}`
+      // A different target is a different question even at the same rev: two
+      // reads of different items must never collapse into one "unchanged" stub.
+      const args = exec.arguments ?? {}
+      const target = args.id ?? args.item_id ?? args.itemId ?? args.scope ?? args.query ?? ''
+      const key = `${callerId}:${exec.name}:${String(target)}`
       const repeated = rev !== null && lastRevision.get(key) === rev
       if (rev !== null) lastRevision.set(key, rev)
       const chars = contentChars(result.content)
