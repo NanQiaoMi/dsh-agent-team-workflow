@@ -1054,7 +1054,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
             const membership = ctx.agentTeams?.tryMembership?.(agent)
             if (membership?.role !== 'lead') continue
             const teamKey = store.teamIdOf?.(agent) ?? agent.id
-            const cached = store.cachedState?.(agent)
+            const cached = (typeof store.peekCachedState === 'function' ? store.peekCachedState : store.cachedState)?.(agent)
             if (cached && (cached.phase === RUN_PHASE.FINALIZED || cached.phase === RUN_PHASE.ABORTED)) {
               continue
             }
