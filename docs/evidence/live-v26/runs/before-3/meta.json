@@ -1,0 +1,38 @@
+{
+  "label": "before-3",
+  "arm": "before",
+  "commit": "f8c991156f9b3a0212e405a4b0f8344b81d5d916",
+  "sourceHead": "f8c991156f9b3a0212e405a4b0f8344b81d5d916",
+  "tree": "9041624abf595cbf5bce50f1a0ef2d389c811ce7",
+  "baseline": "6d6364f (v2.5 main)",
+  "armLabel": "v2.5 (6d6364f) + DSH subagent Team API migration + install-retry port fix (bench/v25-api-port)",
+  "date": "2026-11-30T18:08:31.138Z",
+  "startedAt": "2026-11-30T18:08:31.138Z",
+  "endedAt": "2026-11-30T18:10:43.871Z",
+  "wallClockSeconds": 133,
+  "logWallClockSeconds": 210,
+  "exitCode": 0,
+  "phase": "finalized",
+  "runId": "run-20261130180831-lp0e",
+  "dshVersion": "2.0.24-next (dsh 0.2.2-rc.5)",
+  "node": "v24.21.0 (embedded)",
+  "os": "darwin",
+  "provider": "magpie",
+  "model": "mistral/deepseek-v4-1-flash-1017",
+  "thinking": "auto (bias low)",
+  "permissionMode": "workspace-write",
+  "approvalPolicy": "never",
+  "fixtureHead": "17ee30aadfae202c4509c03dffff789edee39b58",
+  "fixture": "fixed Node ESM fixture (3 items)",
+  "itemCount": 3,
+  "reviewDepth": "standard",
+  "worktreeMode": "parallel",
+  "verifyCommands": [
+    "node --test test/*.test.mjs"
+  ],
+  "integrationVerifyCommands": [
+    "node --test test/*.test.mjs"
+  ],
+  "objective": "fixed 3-item Node ESM fixture task (see task.txt)",
+  "notes": "Before arm = 6d6364f + subagent-API migration only. The install-retry on agent/status is a migration fix (late-spawned/resumed members), not a v2.6 optimization. No v2.6 perf features."
+}

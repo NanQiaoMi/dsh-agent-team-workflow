@@ -1,0 +1,38 @@
+{
+  "label": "after-2b",
+  "arm": "after",
+  "commit": "2abbe68",
+  "sourceHead": "1124352d6dc72a34be94ccc0bd8afa080a6dd869",
+  "tree": "cbead4ec6b66cbe4bb513f626a6b219e58d6c08a",
+  "baseline": null,
+  "armLabel": "v2.6 + DSH subagent Team API migration (origin/main 2abbe68)",
+  "date": "2026-11-30T18:04:20.943Z",
+  "startedAt": "2026-11-30T18:04:20.943Z",
+  "endedAt": "2026-11-30T18:06:32.231Z",
+  "wallClockSeconds": 131,
+  "logWallClockSeconds": 218,
+  "exitCode": 0,
+  "phase": "finalized",
+  "runId": "run-20261130180420-aq79",
+  "dshVersion": "2.0.24-next (dsh 0.2.2-rc.5)",
+  "node": "v24.21.0 (embedded)",
+  "os": "darwin",
+  "provider": "magpie",
+  "model": "mistral/deepseek-v4-1-flash-1017",
+  "thinking": "auto (bias low)",
+  "permissionMode": "workspace-write",
+  "approvalPolicy": "never",
+  "fixtureHead": "17ee30aadfae202c4509c03dffff789edee39b58",
+  "fixture": "fixed Node ESM fixture (3 items)",
+  "itemCount": 3,
+  "reviewDepth": "standard",
+  "worktreeMode": "parallel",
+  "verifyCommands": [
+    "node --test test/*.test.mjs"
+  ],
+  "integrationVerifyCommands": [
+    "node --test test/*.test.mjs"
+  ],
+  "objective": "fixed 3-item Node ESM fixture task (see task.txt)",
+  "notes": "After arm = origin/main 2abbe68 (v2.6 PRs + subagent-API migration). sourceHead is the profile-linked working tree; its package tree equals 2abbe68."
+}
