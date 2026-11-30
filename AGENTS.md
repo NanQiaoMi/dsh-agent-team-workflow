@@ -80,7 +80,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
 5. **No Host-Path Coupling in Tests**:
    - All tests must pass in plain Node / Ubuntu GitHub Actions without requiring `/Applications/DSH Desktop.app` or local-only binaries.
 6. **Evidence Discipline**:
-   - Efficiency claims must cite reproducible bench output archived under `docs/evidence/` (see ADR-008). Structural bench numbers and live model-run token/wall-clock data are separate evidence classes: never present one as the other, and never fabricate live-run numbers.
+   - Efficiency claims must cite reproducible bench output archived under `docs/evidence/` (see ADR-008). Structural bench numbers and live model-run token/wall-clock data are separate evidence classes: never present one as the other, and never fabricate live-run numbers. Bench harnesses that wrap executables must warm the wrapper before starting timers; OS first-execution scan cost is not product duration.
 
 ---
 

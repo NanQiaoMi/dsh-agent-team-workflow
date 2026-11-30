@@ -275,6 +275,7 @@ perf/runtime-bench-and-metrics
 | **PR-6** | #28 | `perf/state-hygiene-and-dispatch-governor` / `d36c776` | Track C3 + F + G：冷数据策略评估、并发阀门、标准评审复用 | 20-item 状态 **314,880 B**；6 item + `maxActiveWorkers:2` 首轮 **2** 条 dispatch；368/368 |
 | **PR-7** | 本 PR | `docs/v25-efficiency-evidence` | 证据归档、路线图与 AGENTS/DECISIONS 同步 | `docs/evidence/live-v25/`；368/368、三包与 bench 全绿 |
 | **后续** | 待开 | `perf/approval-git-probe-reuse` | 批准路径批内复用 repo/branch/run-head 探针 | approval git 17→12（预算收紧到 12）；370/370 |
+| **后续** | 待开 | `perf/bench-timing-warmup` | 修复 runtime bench 计时污染并重采墙钟 | shim 预热后 approval/provision duration 回落到亚秒级；结构性门禁不变 |
 
 ### v2.5 终态验收进度
 
