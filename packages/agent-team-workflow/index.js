@@ -93,6 +93,9 @@ export function apply(ctx, config = {}) {
     }
     const membership = ctx.agentTeams.tryMembership(agent)
     if (membership === undefined) return
+    // `defer` installs the whole role surface once: there is nothing to
+    // reconcile, so no state read or registration happens on refresh.
+    if (surfaceStrategy === 'defer') return
     let state = stateHint
     if (!state) {
       try {
@@ -112,9 +115,6 @@ export function apply(ctx, config = {}) {
     })
     const targetTools = filterToolsByRole(tools, allowedNames)
     const targetNames = new Set(targetTools.map((def) => def.name))
-    // `defer` installs the whole role surface once: nothing to reconcile, so
-    // the prompt tool block stays byte-identical across the run.
-    if (surfaceStrategy === 'defer') return
     if (surfaceStrategy === 'stable') {
       // Add-only: a wider duty set may introduce a tool, but nothing is ever
       // removed, so the cached prefix only ever grows at its tail.
