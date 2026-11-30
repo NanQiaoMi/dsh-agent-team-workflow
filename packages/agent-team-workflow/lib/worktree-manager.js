@@ -109,10 +109,12 @@ export async function provisionWorktrees({ cwd, state, itemIds = null, agent, st
     return { ok: false, skipped: true, provisioned: [], failures: [] }
   }
 
-  const status = await G.gitStatus({ cwd })
-  if (!status.ok) return { ok: false, reason: 'not_git_repo', provisioned: [], failures: [] }
+  // Provisioning only needs the repository root; a full gitStatus would spend
+  // extra probes on the worktree summary and remote that this path never reads.
+  const repoContext = await G.gitRepoContext({ cwd })
+  if (repoContext.ok !== true) return { ok: false, reason: 'not_git_repo', provisioned: [], failures: [] }
 
-  await ensureExcludeAgentteam(status, cwd)
+  await ensureExcludeAgentteam(repoContext, cwd)
 
   const mode = state.settings.worktreeIsolation // 'parallel' | 'serial'
   const lazyWaves = state.settings.lazyWorktreeProvision !== false
@@ -156,7 +158,7 @@ export async function provisionWorktrees({ cwd, state, itemIds = null, agent, st
   const addOne = async (item, reuseBranch = false) => {
     const relative = `.agentteam/worktrees/${state.runId}/${item.id}`.replace(/[^A-Za-z0-9._/-]+/g, '-')
     const branch = slug(`agentteam-wt/${state.runId}/${item.id}`)
-    const added = await G.gitWorktreeAdd({ cwd, path: relative, branch, startPoint: runBranch, reuseBranch })
+    const added = await G.gitWorktreeAdd({ cwd, root: repoContext.root, path: relative, branch, startPoint: runBranch, reuseBranch })
     if (added.ok === true) {
       provisioned.push({ id: item.id, relative, absolute: path.resolve(cwd, relative), branch, runBranch, baseSha })
     } else {
