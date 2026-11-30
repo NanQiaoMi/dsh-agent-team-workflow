@@ -7,7 +7,9 @@ import { validateItemHandoff } from '../devkit.js'
 import { reReviewRequestMessage, reviewRequestMessageWithHead } from '../protocol.js'
 import { notifyOwnerAfterVerdict } from '../review-notify.js'
 import { classifyDiffRisk, normalizeDodChecks } from '../review-policy.js'
-import { secondsToMs, verifyWithCache } from '../verify-cache.js'
+import { runHostVerifyIfEnabled } from '../host-verify.js'
+
+export { runHostVerifyIfEnabled }
 import * as W from '../workflow.js'
 import {
   autoCommitWorktreeIfSafe,
@@ -22,7 +24,6 @@ import {
   formatToolValidationError,
   isLiveMember,
   jsonOutput,
-  readHeadSha,
   reportView,
   requireLead,
   requireWritableRun,
@@ -34,59 +35,6 @@ import {
   syncTaskComplete,
   syncTaskReopen,
 } from './shared.js'
-
-export async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, now, toolName, allowDeviation = false, cacheFile = null, signal = null }) {
-  const effective = snapshot?.settings ?? settings ?? {}
-  const pick = (key, fallback) => (effective?.[key] !== undefined ? effective[key] : settings?.[key] !== undefined ? settings[key] : fallback)
-  const hostVerifyEnabled = pick('hostVerifyOnReport', true)
-  const verifyCommands = pick('gitVerifyCommands', [])
-  if (hostVerifyEnabled === false || !Array.isArray(verifyCommands) || verifyCommands.length === 0) return null
-  const verifyCwd = item.git?.worktreePath || cwd
-  const sha = await readHeadSha(verifyCwd)
-  const verified = await verifyWithCache({
-    cwd: verifyCwd,
-    commands: verifyCommands,
-    timeoutMs: secondsToMs(pick('hostVerifyTimeoutSeconds', 600), 600_000),
-    concurrency: pick('verifyCommandConcurrency', 1),
-    cacheFile,
-    cacheEnabled: pick('verifyCache', true) !== false,
-    successTtlMs: secondsToMs(pick('verifyCacheTtlSeconds', 1800), 1_800_000),
-    failureTtlMs: secondsToMs(pick('verifyFailureTtlSeconds', 60), 60_000),
-    maxEntries: pick('verifyCacheMaxEntries', 200),
-    signal,
-  })
-  if (verified.aborted === true) throw Object.assign(new Error('host verification aborted'), { code: 'ABORT_ERR' })
-  const hostVerified = {
-    ok: verified.ok === true,
-    sha,
-    cwd: verifyCwd,
-    capturedAt: now,
-    cacheHits: Number.isFinite(verified.cacheHits) ? verified.cacheHits : 0,
-    treeSha: verified.treeSha ?? null,
-    commands: (verified.results ?? []).map((r) => ({
-      command: r.command,
-      exitCode: r.exitCode,
-      outputTail: clip(String(r.outputTail ?? ''), 300),
-      ...(r.allowedFailure === true ? { allowedFailure: true } : {}),
-      ...(r.cached === true ? { cached: true, cachedAt: r.cachedAt ?? null } : {}),
-    })),
-  }
-  if (!hostVerified.ok && pick('preReportCheck', true) !== false && !allowDeviation) {
-    const failing = hostVerified.commands.filter((c) => c.exitCode !== 0)
-    const summary = failing.length > 0
-      ? failing.map((c) => `"${c.command}" (exit ${c.exitCode})`).join(', ')
-      : (verified.error ?? 'verification command failed')
-    throw new Error(
-      formatToolValidationError({
-        tool: toolName,
-        reason: `host verification failed: ${summary}`,
-        missing: ['passing verification commands'],
-        example: `Fix the failing command(s) in your workspace and re-run ${toolName}.`,
-      }),
-    )
-  }
-  return hostVerified
-}
 
 async function mergeAndProvisionAfterApproval({ cwd, state, itemId, agent, store, orchestrator }) {
   const mergeEnabled = Boolean(state?.settings?.gitEnabled) && state?.settings?.worktreeIsolation !== 'off' && state?.settings?.autoMergeWorktree !== false

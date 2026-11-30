@@ -15,6 +15,7 @@ import {
   roleGuidance,
 } from '../protocol.js'
 import { computeUsage } from '../telemetry.js'
+import { buildWorkspaceQuickMap } from '../workspace-map.js'
 import * as W from '../workflow.js'
 import {
   autoCleanupRunWorktrees,
@@ -23,6 +24,7 @@ import {
   toIntegrationGateRecord,
   worktreeHeadReader,
 } from '../worktree-manager.js'
+import { pruneOrphanWorktrees } from '../worktree-gc.js'
 import {
   assertMemberName,
   formatToolValidationError,
@@ -190,6 +192,12 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
             if (saved !== null) archivedPaths.push(saved)
           }
 
+          // Replacing a run leaves its worktree registrations and temp files
+          // behind; clear what is provably stale before the new run starts.
+          if (existing !== null && existing.settings?.orphanWorktreeGc !== false) {
+            await pruneOrphanWorktrees({ cwd: store.workingDir(agent), state: existing }).catch(() => null)
+          }
+
           const runId = makeRunId(now)
           const state = W.createRun({
             workflowVersion: W.WORKFLOW_VERSION,
@@ -279,11 +287,15 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
         const openItems = currentItems.filter((item) => item.assignment === 'open')
         const assignedItems = currentItems.filter((item) => item.assignment !== 'open')
         const workerNames = new Set(assignedItems.map((item) => item.owner))
-        const workerSpawn = assignedItems.map((item) => {
+        // Zero-scouting digest: one bounded, read-only map per item (PR-7).
+        // Failures stay silent; the brief simply omits the section.
+        const workerSpawn = []
+        for (const item of assignedItems) {
           const reviewing = currentItems.filter((other) => other.reviewers.includes(item.owner)).map((other) => other.id)
-          const brief = renderWorkerBrief(state, item, reviewing, settings.workerContext)
+          const workspaceMap = settings.briefContextDigest === false ? '' : await buildWorkspaceQuickMap({ cwd, item }).catch(() => '')
+          const brief = renderWorkerBrief(state, item, reviewing, settings.workerContext, { workspaceMap })
           const role = roleAssignments[item.owner] ?? (settings.roles[item.role] === undefined ? '' : item.role)
-          return {
+          workerSpawn.push({
             kind: 'worker',
             item_id: item.id,
             name: brief.name,
@@ -291,8 +303,8 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
             context: brief.context,
             provider: providerFor(role),
             prompt: brief.prompt + roleGuidance(settings, role),
-          }
-        })
+          })
+        }
         const queueSpawn = openItems.length === 0 ? [] : poolEntries.map((entry) => {
           const brief = renderQueueBrief(state, entry.name, openItems)
           const role = roleAssignments[entry.name] ?? entry.role ?? ''
@@ -739,6 +751,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           }
           const cwd = store.workingDir(agent)
           await autoCleanupRunWorktrees({ cwd, state, agent, store }).catch(() => {})
+          await pruneOrphanWorktrees({ cwd, state }).catch(() => null)
           state = (await store.readState(agent)) ?? state
         }
         const overrideArgs = overrides.map((override) => ({ item_id: override.itemId, reason: override.reason }))
@@ -956,7 +969,10 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           if (typeof item.owner === 'string' && item.owner.length > 0) {
             const reviewing = state.items.filter((other) => other.reviewers.includes(item.owner)).map((other) => other.id)
             const role = roleOf(item.owner, item.role)
-            const brief = renderWorkerBrief(state, item, reviewing, state.settings.workerContext)
+            const workspaceMap = settings.briefContextDigest === false
+              ? ''
+              : await buildWorkspaceQuickMap({ cwd: store.workingDir(agent), item }).catch(() => '')
+            const brief = renderWorkerBrief(state, item, reviewing, state.settings.workerContext, { workspaceMap })
             entries.push({ ...brief, kind: 'worker', provider: providerFor(role), prompt: brief.prompt + roleGuidance(settings, role) })
           }
           for (const reviewer of item.reviewers) {

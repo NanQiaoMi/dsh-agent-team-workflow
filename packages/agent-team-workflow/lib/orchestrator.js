@@ -14,6 +14,7 @@
 
 import { appendEvent, evaluateGates, ITEM_STATUS, pendingReview, pendingReviews, RUN_PHASE } from './workflow.js'
 import { createWorkerDispatchGovernor } from './dispatch-governor.js'
+import { buildWorkspaceQuickMap } from './workspace-map.js'
 import { classifyDiffRisk } from './review-policy.js'
 import {
   renderReportMarkdown,
@@ -27,6 +28,7 @@ import {
 import { computeUsage } from './telemetry.js'
 import { computeWatchdogDelayMs } from './watchdog-scheduler.js'
 import { autoCleanupRunWorktrees, autoMergeApprovedWorktree, createApprovalMergeContext, getWorktreeDiffSummary, provisionWorktrees, readRunHeadSha, runIntegrationVerify, toIntegrationGateRecord, worktreeHeadReader } from './worktree-manager.js'
+import { pruneOrphanWorktrees, worktreeConflictMessage } from './worktree-gc.js'
 
 /**
  * Build an orchestrator instance bound to the plugin context and store.
@@ -519,7 +521,10 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
                 await autoClaimTask(item)
                 const reviewing = state.items.filter((other) => Array.isArray(other.reviewers) && other.reviewers.includes(item.owner)).map((other) => other.id)
                 const role = state.roleAssignments?.[item.owner] ?? (settings.roles?.[item.role] === undefined ? '' : item.role)
-                const brief = renderWorkerBrief(state, item, reviewing, state.settings?.workerContext ?? settings.workerContext)
+                const workspaceMap = settings.briefContextDigest === false
+                  ? ''
+                  : await buildWorkspaceQuickMap({ cwd: store.workingDir(root), item }).catch(() => '')
+                const brief = renderWorkerBrief(state, item, reviewing, state.settings?.workerContext ?? settings.workerContext, { workspaceMap })
                 const handoffNote = upstreamHandoffs.length > 0 ? `\n\nUpstream handoffs:\n${upstreamHandoffs.map((h) => `  - ${h}`).join('\n')}` : ''
                 await tryLazySpawn({
                   name: item.owner,
@@ -714,28 +719,20 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
 
     // 4. Check worktree auto-merge conflicts and notify Lead and Worker
     for (const item of state.items) {
-      if (item.status === ITEM_STATUS.APPROVED && item.git?.worktreeMergeError) {
-        if (options.force || !isThrottled(teamId, 'worktree-conflict', 'lead', item.id)) {
-          const leadMember = members.find((m) => m.role === 'lead') ?? { name: 'lead' }
-          const workerName = item.owner ?? 'worker'
-          const msg = `[AUTO_DISPATCH] Task ${item.id} "${item.subject}" is APPROVED but encountered a merge conflict during auto-merge into branch "${state.git?.branch ?? ''}".\nError: ${item.git.worktreeMergeError}\nAction required: Worker or Lead can run team_flow_git { action: "worktree_sync", item_id: "${item.id}" } to pull updates and resolve conflicts.`
-          const okLead = await sendNotice(root, leadMember.name, msg)
-          if (workerName !== leadMember.name && memberMap.has(workerName)) {
-            await sendNotice(root, workerName, msg)
-          }
-          if (okLead) markNotified(teamId, 'worktree-conflict', 'lead', item.id, stateRev)
-          actionsTaken.push({ type: 'notify-worktree-conflict', itemId: item.id, error: item.git.worktreeMergeError })
-        }
-      }
+      if (item.status !== ITEM_STATUS.APPROVED || !item.git?.worktreeMergeError) continue
+      if (!options.force && isThrottled(teamId, 'worktree-conflict', 'lead', item.id)) continue
+      const leadMember = members.find((m) => m.role === 'lead') ?? { name: 'lead' }
+      const workerName = item.owner ?? 'worker'
+      const msg = worktreeConflictMessage(item, state.git?.branch)
+      const okLead = await sendNotice(root, leadMember.name, msg)
+      if (workerName !== leadMember.name && memberMap.has(workerName)) await sendNotice(root, workerName, msg)
+      if (okLead) markNotified(teamId, 'worktree-conflict', 'lead', item.id, stateRev)
+      actionsTaken.push({ type: 'notify-worktree-conflict', itemId: item.id, error: item.git.worktreeMergeError })
     }
 
     // 5. Check team convergence
     const allApproved = state.items.length > 0 && state.items.every((it) => it.status === ITEM_STATUS.APPROVED)
-    const requiresWorktreeMerge = Boolean(
-      state.settings?.gitEnabled &&
-      (state.settings?.worktreeIsolation ?? 'off') !== 'off' &&
-      state.settings?.autoMergeWorktree !== false,
-    )
+    const requiresWorktreeMerge = Boolean(state.settings?.gitEnabled && (state.settings?.worktreeIsolation ?? 'off') !== 'off' && state.settings?.autoMergeWorktree !== false)
     if (allApproved && requiresWorktreeMerge) {
       const unmergedReady = state.items.filter(
         (it) => it.git?.worktreeBranch && !it.git?.worktreeMergedAt && !it.git?.worktreeMergeError,
@@ -908,6 +905,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
           // Clean up worktrees
           const cwd = store.workingDir(root)
           await autoCleanupRunWorktrees({ cwd, state, agent: root, store }).catch(() => {})
+          await pruneOrphanWorktrees({ cwd, state }).catch(() => null)
 
           actionsTaken.push({ type: 'auto-finalize', runId: state.runId, reportPath })
 

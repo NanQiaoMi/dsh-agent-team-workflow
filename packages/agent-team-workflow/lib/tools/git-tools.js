@@ -327,7 +327,7 @@ export function buildDomainTools({ ctx, settings, store }) {
           if (commands.length === 0) throw new Error('no verification commands configured; pass commands or set gitVerifyCommands')
           // Isolated items verify their own worktree copy, not the shared checkout.
           const verifyCwd = typeof item.git?.worktreePath === 'string' && item.git.worktreePath.length > 0 ? item.git.worktreePath : cwd
-          const result = await G.gitVerify({ cwd: verifyCwd, commands, signal: exec?.signal })
+          const result = await G.gitVerify({ cwd: verifyCwd, commands, diagnostics: state.settings?.structuredFailureDiagnostics !== false, signal: exec?.signal })
           if (result.aborted === true) {
             const error = new Error('git verify aborted')
             error.code = 'ABORT_ERR'
@@ -436,6 +436,7 @@ export function buildDomainTools({ ctx, settings, store }) {
             into: state.git.branch,
             method,
             message: String(args.message ?? `agentteam(${target.id}): merge worktree ${target.git.worktreeBranch}`),
+            diagnostics: state.settings?.structuredFailureDiagnostics !== false,
           })
           if (result.ok !== true) throw new Error(`worktree merge failed: ${result.error}`)
           let nextItem = null
@@ -459,7 +460,7 @@ export function buildDomainTools({ ctx, settings, store }) {
           const pr = state.git.pr ?? null
           const result = pr !== null && pr.mode === 'gh'
             ? await G.gitPrMerge({ cwd, number: pr.number, method })
-            : await G.gitMerge({ cwd, branch: state.git.branch, into: state.git.base, method: 'no-ff', message: String(args.message ?? `agentteam: merge ${state.runId}`) })
+            : await G.gitMerge({ cwd, branch: state.git.branch, into: state.git.base, method: 'no-ff', message: String(args.message ?? `agentteam: merge ${state.runId}`), diagnostics: state.settings?.structuredFailureDiagnostics !== false })
           if (result.ok !== true) throw new Error(`merge failed: ${result.error}`)
           let next = null
           await store.mutateState(agent, (current) => {
