@@ -827,6 +827,24 @@ test('worktrees can be added, listed and removed in a real repository', async ()
   })
 })
 
+test('gitWorktreeAdd skips the root probe when the caller provides one', async () => {
+  const calls = []
+  const exec = async (file, args) => {
+    calls.push({ file, args: [...args] })
+    return { exitCode: 0, stdout: '', stderr: '' }
+  }
+  const added = await Git.gitWorktreeAdd({
+    cwd: '/tmp/repo',
+    root: '/tmp/repo',
+    path: '.agentteam/worktrees/W1',
+    branch: 'agentteam-wt/W1',
+    exec,
+  })
+  assert.equal(added.ok, true)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].args, ['worktree', 'add', '-b', 'agentteam-wt/W1', '--', '.agentteam/worktrees/W1'])
+})
+
 test('worktree helpers refuse bad paths and non-repositories', async () => {
   const badPath = await Git.gitWorktreeAdd({ cwd: '/tmp', path: '/absolute/path', branch: 'x' })
   assert.equal(badPath.ok, false)

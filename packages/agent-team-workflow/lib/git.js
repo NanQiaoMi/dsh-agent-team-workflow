@@ -996,15 +996,18 @@ export async function gitPrInspect(input = {}) {
  * Worktrees are the only real isolation git offers without rewriting the
  * shared checkout; callers serialize item work because members share a cwd.
  * `reuseBranch` attaches an existing branch instead of creating one, which
- * lets a caller retry after a partially completed concurrent add.
- * @param input - `{ cwd, path, branch, startPoint?, reuseBranch?, exec }`.
+ * lets a caller retry after a partially completed concurrent add. A caller
+ * that already resolved the repository root (batch provisioning) passes
+ * `root` to skip the redundant probe.
+ * @param input - `{ cwd, path, branch, startPoint?, reuseBranch?, root?, exec }`.
  * @returns `{ ok, path, branch }`.
  */
 export async function gitWorktreeAdd(input = {}) {
   try {
     const cwd = textOf(input.cwd).trim()
     if (cwd.length === 0) return fail('gitWorktreeAdd needs a cwd (repository path)')
-    const root = await repoRoot(input.exec, cwd)
+    const providedRoot = textOf(input.root).trim()
+    const root = providedRoot.length > 0 ? providedRoot : await repoRoot(input.exec, cwd)
     if (root === null) return fail(`"${cwd}" is not a git repository`)
     const target = textOf(input.path).trim()
     if (target.length === 0 || target.startsWith('/')) return fail('worktreeAdd needs a relative path')

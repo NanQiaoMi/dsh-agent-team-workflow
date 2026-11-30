@@ -211,6 +211,18 @@
 - 该场景 gate 的是每个 item 的子进程数，不是吞吐；改为 `worktreeProvisionConcurrency: 1` 后计数与 runner 时序脱钩，每 item 的调用数不变。本地连续 5 次均为 **4 adds / 12 calls**。
 - 原始输出见 `docs/evidence/live-v25/bench-runtime-provision-determinism.txt`；决策记录见 ADR-008「bench determinism」规则。
 
+#### 2.1.11 Provision 探针复用（2026-11-30，Node 22.14 / macOS）
+
+| 指标 | 合并前 | 本 PR | 预算 / 目标 |
+|---|---:|---:|---:|
+| `provision.git-calls.4-items` | 12 | **6** | ≤6 / 6 |
+| `provision.worktree-adds.4-items` | 4 | 4 | ≤4 |
+| `provision.state-writes.4-items` | 1 | 1 | ≤1 / 1 |
+
+- `provisionWorktrees` 不再调用完整 `gitStatus`（root + porcelain + remote 三次探测），改用一次 `gitRepoContext` 拿到 root；`gitWorktreeAdd` 新增可选 `root` 入参，批量 provisioning 把同一个 root 传给每次 add，省掉每个 worktree 的重复 `rev-parse --show-toplevel`。
+- 4 个 worktree 的 git 子进程从 `3 + 4×2 + 1 = 12` 降到 `1 + 4×1 + 1 = 6`；worktree 数量与状态写次数不变。`worktreeProvisionConcurrency: 1` 的计数确定性保持不变。
+- 新增 1 条单测锁定「提供 root 时 `gitWorktreeAdd` 只发一次 git 调用」；全量 **411/411** 通过，6 道门禁全绿。原始输出见 `docs/evidence/live-v25/bench-runtime-provision-probe-reuse.txt`；决策记录见 ADR-017。
+
 ### 2.2 明确不做（Non-Goals）
 
 - **不降低验证强度**：缓存只在 `(tree SHA, command, cwd)` 完全一致且缓存未过期时复用；失败结果只做 60s 短缓存，且不会污染成功结果；脏工作区不落缓存；`deep` 评审仍可要求抽检。
@@ -520,6 +532,7 @@
 | **后续** | `perf/approval-git-probe-reuse` | 补齐 PR-3 未达的批准路径目标：批内复用 repo/branch/run-head 探针 | `lib/git.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`bench/measure-runtime.mjs`、`test/git.test.mjs`、`test/pr3-performance.test.mjs` | `approval.git-calls.2-items` 17→12（预算收紧到 12）；全量 370/370；6 道门禁绿 |
 | **后续** | `perf/bench-timing-warmup` | 修复 runtime bench 计时污染：预热 git shim 后重采墙钟 | `bench/measure-runtime.mjs`、`docs/evidence/live-v25/bench-runtime-warmed.txt`、`docs/43-*.md`、`docs/DECISIONS.md`、`AGENTS.md` | shim 预热后 approval/provision duration 回落到亚秒级；17 项指标 / 10 项 gate 不变且全绿；原始输出入库 |
 | **后续** | `perf/approval-context-compaction` | 合并批准上下文探针并收紧 runtime 预算 | `lib/git.js`、`lib/tools/execution-and-review.js`、`bench/measure-runtime.mjs`、`test/git.test.mjs`、`docs/evidence/live-v25/bench-runtime-provision-determinism.txt` | approval git 12→11（预算 11）；reconcile/provision/approval 预算按实测收紧；provision 计数场景串行化后 5 连跑稳定 4/12；371/371；6 道门禁绿 |
+| **后续** | `perf/provision-probe-reuse` | 批量 provisioning 复用 repo root，去掉每个 worktree 的重复探测 | `lib/git.js`、`lib/worktree-manager.js`、`bench/measure-runtime.mjs`、`test/git.test.mjs`、`docs/evidence/live-v25/bench-runtime-provision-probe-reuse.txt` | provision git 12→6（预算 6）；4 adds / 1 state write 不变；411/411；6 道门禁绿 |
 
 依赖关系：PR-1 先行为其它 PR 提供基线；PR-2 与 PR-3 可并行开发（文件重叠少，但都在 `execution-and-review.js`/`worktree-manager.js`，建议串行合并）；PR-4/PR-5 独立；PR-6 之后由 PR-7 堆叠做证据与文档收尾。
 

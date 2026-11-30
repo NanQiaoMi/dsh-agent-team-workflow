@@ -12,6 +12,7 @@
 | 结构性 payload bench（真实命令输出） | ✅ 已采集 | [`bench-payloads.txt`](bench-payloads.txt) |
 | 结构性 runtime bench（真实命令输出） | ✅ 已采集 | [`bench-runtime.txt`](bench-runtime.txt) |
 | provision 计数确定性复核（真实命令输出） | ✅ 已采集 | [`bench-runtime-provision-determinism.txt`](bench-runtime-provision-determinism.txt) |
+| provision 探针复用复核（真实命令输出） | ✅ 已采集 | [`bench-runtime-provision-probe-reuse.txt`](bench-runtime-provision-probe-reuse.txt) |
 | 三包测试与架构门禁 | ✅ 已采集 | [`gates.txt`](gates.txt) |
 | 真实 live run 的 token / 墙钟 A/B | ⏳ 待采集 | [`live-run-capture.md`](live-run-capture.md) |
 
@@ -130,3 +131,9 @@ runtime bench 的 git 计数器通过临时目录里的 `git` shim 记录每次�
 同一提交的 PR #38 CI 上，node 24 报 **4 adds / 12 git calls**，node 22 报 **5 adds / 14 calls**。差额正好是一次 `git worktree add` 重试（`repoRoot` + `add` 共两次子进程）：并发 2 时慢机上发生 worktree 元数据竞态，生产 `provisionWorktrees` 按设计重试一次，node 24 未触发。
 
 该场景 gate 的是每个 item 的子进程数，不是吞吐，因此把计数场景改为 `worktreeProvisionConcurrency: 1`：每 item 调用数不变，计数不再随 runner 时序漂移。本地连续 5 次均为 **4 adds / 12 calls**。原始输出见 [`bench-runtime-provision-determinism.txt`](bench-runtime-provision-determinism.txt)。
+
+## 10. Provision 探针复用（2026-11-30）
+
+`provisionWorktrees` 只需要仓库 root，却先跑了一次完整 `gitStatus`（root、porcelain 摘要、remote 三次探测），随后每个 `git worktree add` 内部又各自探测一次 root。改为一次 `gitRepoContext` 拿 root，并通过 `gitWorktreeAdd` 新增的可选 `root` 入参传给每次 add。
+
+4 个 worktree 的 git 子进程从 **12** 降到 **6**（`1 + 4×1 + 1`），worktree 数量（4）与状态写次数（1）不变。原始输出见 [`bench-runtime-provision-probe-reuse.txt`](bench-runtime-provision-probe-reuse.txt)，决策记录见 ADR-017。
