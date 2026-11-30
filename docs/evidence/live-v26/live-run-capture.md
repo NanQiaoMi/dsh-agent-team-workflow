@@ -20,6 +20,13 @@
 
 每次 run 记录实际 `git rev-parse HEAD`；若使用其他版本，必须在 `meta.json` 中写明原因。
 
+> **2026-12-01 实际采集的移植版基线**：安装的 DSH（`2.0.24-next` / `dsh 0.2.2-rc.5`）已移除
+> `ctx.agentTeams` 花名册 API，`6d6364f` 无法直接加载。before 实际为 `6d6364f` **仅叠加**
+> PR #47 的 subagent-Team-API 迁移（`bench/v25-api-port`，`f8c9911`），另含一处迁移修复：
+> 在 `agent/status` 变化时重试成员工具安装（新运行时会在 activation 驻留前宣告 Agent）；
+> 不含任何 v2.6 优化。after 为 `origin/main` `2abbe68`（v2.6 全量 + 同一迁移）。
+> 原因与逐项数据见 [`README.md`](README.md) 与 [`ab-summary.md`](ab-summary.md)。
+
 ## 3. 固定任务 fixture
 
 六次 run 必须使用同一任务。建议使用仓库内的一个独立小仓库或临时工作区（不要直接用本仓库），

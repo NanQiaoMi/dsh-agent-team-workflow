@@ -1,0 +1,105 @@
+# Shared Live Run A/B overlay (docs/evidence/live-v26/live-run-capture.md).
+# Both arms compose the bundle's recommended config verbatim (a patch replaces
+# the whole config object), then fix the protocol values below: git workflow,
+# parallel worktrees, standard review depth, two review rounds, host verify.
+- id: agent-default-model
+  config:
+    provider: magpie
+    model: mistral/deepseek-v4-1-flash-1017
+- id: agent-team
+  config:
+    defaultEnabled: true
+    maxTasks: 64
+- id: agent-team-workflow
+  name: "@local/dsh-agent-team-workflow"
+  config:
+    artifactsDir: .agentteam
+    writeArtifacts: true
+    stateReadCache: true
+    routeCaching: true
+    richToolPresentation: false
+    suppressNoOpWakeups: true
+    autoConcludeTerminalTools: false
+    toolSurfaceStrategy: stable
+    compactToolHistory: true
+    briefContextDigest: true
+    structuredFailureDiagnostics: true
+    orphanWorktreeGc: true
+    injectPolicy: true
+    maxReviewRounds: 2
+    maxParallelItems: 4
+    maxItems: 12
+    workerContext: fresh
+    strictScopes: false
+    strictContracts: false
+    enforceWriteScopes: false
+    allowScopeOverlap: false
+    autoNotify: true
+    requireReviewEvidence: true
+    proposalTimeoutMinutes: 15
+    autoStaff: true
+    gitEnabled: true
+    gitBaseBranch: main
+    gitRemote: origin
+    gitBranchPrefix: agentteam/
+    gitVerifyCommands:
+      - node --test test/*.test.mjs
+    integrationVerifyCommands:
+      - node --test test/*.test.mjs
+    gitRequireVerify: false
+    hostVerifyOnReport: true
+    verifyCache: true
+    verifyCacheTtlSeconds: 1800
+    verifyFailureTtlSeconds: 60
+    verifyCacheMaxEntries: 200
+    hostVerifyTimeoutSeconds: 600
+    integrationVerifyTimeoutSeconds: 900
+    verifyCommandConcurrency: 1
+    freshProvider: spawn
+    forkProvider: fork
+    roles: {}
+    hooks: {}
+    planFirst: false
+    autoApprovePlan: true
+    planApprover: lead
+    tokenBudgetPerMember: 0
+    tokenBudgetPerRun: 0
+    worktreeIsolation: parallel
+    autoWorktree: true
+    deferWorktreeProvision: true
+    lazyWorktreeProvision: true
+    worktreeProvisionConcurrency: 2
+    autoCommitOnReport: true
+    autoPresyncWorktree: true
+    autoMergeWorktree: true
+    autoCleanupWorktrees: true
+    autoOrchestrate: true
+    autoWakeUnblocked: true
+    autoWakeReviewers: true
+    autoNotifyConverged: true
+    autoFinalize: true
+    eventDrivenOrchestrator: true
+    lazyStaffing: true
+    maxActiveWorkers: 0
+    statusView: brief
+    archiveApprovedItems: true
+    reviewDiffLines: 120
+    reviewDiffBytes: 12288
+    eventDetailMaxChars: 800
+    boardPollMs: 1200
+    watchdogIntervalSeconds: 30
+    watchdogMaxIntervalSeconds: 180
+    maxStallNudges: 2
+    stallNudgeDelaySeconds: 45
+    presetToolPruning: true
+    legacyAllTools: false
+    roleToolScoping: true
+    leadStageToolPruning: true
+    preReportCheck: true
+    nitTolerance: true
+    reviewReuseHostVerify: false
+    thinkingRouting: auto
+    thinkingDefaultBias: low
+    parallelReviews: true
+    defaultReviewDepth: standard
+    strictReviewRubric: false
