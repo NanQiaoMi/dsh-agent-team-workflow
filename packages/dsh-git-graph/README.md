@@ -25,6 +25,7 @@
    - 搜索过滤栏：支持按 commit 信息、SHA 散列、作者名称快速筛选；
    - 右侧详情抽屉：提供 Staged / Unstaged / Untracked 文件手风琴折叠、路径一键复制与 `git show` / `git diff` 快捷操作；
    - **历史提交文件级 Diff 展开**：点击任意历史 Commit，即刻异步按需拉取变更文件清单、代码增删统计（+N / -N）与完整提交说明（Body）；
+   - **多 Agent Worktree 切换条（v2.6）**：检测到多个 linked worktree（如 `agent-team-workflow` 开启 `worktreeIsolation: 'parallel'`）时，顶部出现紧凑切换条：显示各工作树分支、`agentteam-wt/<run>/<item>` 徽章、脏状态圆点、相对主分支的 `↑n↓n`、locked/prunable 标记；点击即按 `?cwd=<worktreePath>` 切换到该工作树的实时改动与提交图谱。
    - **对话界面 Agent 深度协同辅助开发**：
      - 一键生成并自动回填针对当前工作区改动的 Agent 审查提示词（`🤖 评估改动并生成 Commit`）；
      - 一键生成并自动回填针对历史提交的 Agent 代码审查提示词（`🤖 审查此提交`）；
@@ -56,6 +57,7 @@
 |---|---:|---|---|
 | `enableCache` | `true` | `.git` 元数据指纹缓存 + 并发单飞合并 + HTTP `ETag`/`304` | `false` 每次重跑 git |
 | `adaptivePoll` | `true` | 客户端空闲退避 2s → 4s → 8s，页面隐藏时停止轮询 | `false` 固定 `pollMs` |
+| `worktreeAwareness` | `true` | 检测 `.git/worktrees` 后附加 `worktree list` 快照与切换条（无 linked worktree 时零额外子进程） | `false` 不探测，快照 `worktrees: []` |
 | `pollMs` | `2000` | 基准轮询间隔（`<= 0` 关闭自动轮询） | — |
 | `cacheTtlMs` | `1500` | 指纹未变时的直接复用窗口；超出后仅轻量复核 `git status` | `0` 立即复核 |
 

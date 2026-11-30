@@ -94,6 +94,110 @@ export async function resolveRepoContext(cwd, options = {}) {
 }
 
 /**
+ * Resolve the common git directory shared by every linked worktree.
+ *
+ * A linked worktree's own git dir is `<common>/worktrees/<name>`, which carries
+ * a `commondir` file pointing back at the main `.git`. Returns `gitDir` itself
+ * for a normal repository, or when `commondir` is unreadable.
+ * @param {string} gitDir
+ * @param {{ readFile?: Function }} [options]
+ * @returns {Promise<string>}
+ */
+export async function resolveCommonDir(gitDir, options = {}) {
+  const readFn = typeof options.readFile === 'function' ? options.readFile : readFile
+  try {
+    const relative = String(await readFn(join(gitDir, 'commondir'), 'utf8')).trim()
+    if (relative.length === 0) return gitDir
+    return isAbsolute(relative) ? relative : resolve(gitDir, relative)
+  } catch {
+    return gitDir
+  }
+}
+
+/**
+ * Parse `git worktree list --porcelain` into bounded descriptors.
+ *
+ * The first block is the main working tree. `branch` is the short branch name
+ * (null when detached), `locked`/`prunable` are `false` or the recorded reason,
+ * and `agentTeam` carries the run/item badge for `agentteam/*` branches.
+ * @param {string} raw
+ * @returns {Array<object>}
+ */
+export function parseWorktreeList(raw) {
+  const entries = []
+  let current = null
+  const flush = () => {
+    if (current === null) return
+    const branchRef = current.branchRef ?? null
+    const branch = branchRef !== null && branchRef.startsWith('refs/heads/') ? branchRef.slice('refs/heads/'.length) : null
+    entries.push({
+      path: current.path,
+      head: current.head ?? '',
+      branch,
+      detached: current.detached === true || (branchRef === null && current.bare !== true),
+      bare: current.bare === true,
+      locked: current.locked ?? false,
+      prunable: current.prunable ?? false,
+      isMain: entries.length === 0,
+      agentTeam: agentTeamBadgeFor(branch),
+    })
+    current = null
+  }
+  for (const line of String(raw ?? '').split('\n')) {
+    if (line.trim().length === 0) {
+      flush()
+      continue
+    }
+    const space = line.indexOf(' ')
+    const key = space === -1 ? line : line.slice(0, space)
+    const value = space === -1 ? '' : line.slice(space + 1)
+    if (key === 'worktree') {
+      flush()
+      current = { path: value.trim() }
+    } else if (current === null) {
+      continue
+    } else if (key === 'HEAD') {
+      current.head = value.trim()
+    } else if (key === 'branch') {
+      current.branchRef = value.trim()
+    } else if (key === 'detached') {
+      current.detached = true
+    } else if (key === 'bare') {
+      current.bare = true
+    } else if (key === 'locked') {
+      current.locked = value.trim() || true
+    } else if (key === 'prunable') {
+      current.prunable = value.trim() || true
+    }
+  }
+  flush()
+  return entries
+}
+
+/**
+ * Map an `agentteam` branch to the run/item it belongs to.
+ *
+ * `agentteam-wt/<runId>/<itemId>` is a worker worktree, `agentteam/<runId>` is
+ * the run branch. Anything else yields null.
+ * @param {string|null} branch
+ * @returns {{ kind: 'worker'|'run', run: string, item: string|null }|null}
+ */
+export function agentTeamBadgeFor(branch) {
+  if (typeof branch !== 'string' || branch.length === 0) return null
+  if (branch.startsWith('agentteam-wt/')) {
+    const rest = branch.slice('agentteam-wt/'.length)
+    const slash = rest.indexOf('/')
+    if (slash <= 0 || slash === rest.length - 1) return null
+    return { kind: 'worker', run: rest.slice(0, slash), item: rest.slice(slash + 1) }
+  }
+  if (branch.startsWith('agentteam/')) {
+    const run = branch.slice('agentteam/'.length)
+    return run.length > 0 ? { kind: 'run', run, item: null } : null
+  }
+  return null
+}
+
+/**
  * Check if target directory is inside a git repository.
  * @param {string} cwd
  * @returns {Promise<boolean>}
@@ -132,14 +236,11 @@ export async function computeRepoFingerprint(repoRoot, gitDir, options = {}) {
   addTarget('index', join(gitDir, 'index'))
 
   // Linked worktrees keep refs in the common git dir; read `commondir` so a
-  // commit made inside a worktree still moves the fingerprint.
-  let commonDir = gitDir
-  try {
-    const relative = String(await readFn(join(gitDir, 'commondir'), 'utf8')).trim()
-    if (relative.length > 0) commonDir = isAbsolute(relative) ? relative : resolve(gitDir, relative)
-  } catch {
-    /* normal (non-worktree) repository */
-  }
+  // commit made inside a worktree still moves the fingerprint. The worktree
+  // registry itself is statted so adding/removing a worktree invalidates the
+  // snapshot even when no ref moved.
+  const commonDir = await resolveCommonDir(gitDir, { readFile: readFn })
+  addTarget('worktrees', join(commonDir, 'worktrees'))
   addTarget('packed-refs', join(commonDir, 'packed-refs'))
   addTarget('refs/heads', join(commonDir, 'refs', 'heads'))
   addTarget('refs/remotes', join(commonDir, 'refs', 'remotes'))
@@ -208,6 +309,7 @@ export function snapshotEtag(snapshot, limit) {
   const status = snapshot?.status ?? {}
   const branches = Array.isArray(snapshot?.branches) ? snapshot.branches : []
   const files = Array.isArray(status.files) ? status.files : []
+  const worktrees = Array.isArray(snapshot?.worktrees) ? snapshot.worktrees : []
   const material = [
     `limit=${limit}`,
     `repo=${snapshot?.isGitRepo === false ? 'no' : 'yes'}`,
@@ -218,6 +320,9 @@ export function snapshotEtag(snapshot, limit) {
     `sut=${status.staged ?? 0}/${status.unstaged ?? 0}/${status.untracked ?? 0}`,
     `files=${files.map((file) => `${file.path}\u0000${file.xy}`).join('\u0001')}`,
     `branches=${branches.join('\u0001')}`,
+    `worktrees=${worktrees
+      .map((entry) => `${entry.path}\u0000${entry.head}\u0000${entry.branch ?? ''}\u0000${entry.dirty === true ? 1 : 0}\u0000${entry.ahead ?? 0}/${entry.behind ?? 0}\u0000${entry.locked ? 1 : 0}\u0000${entry.prunable ? 1 : 0}`)
+      .join('\u0001')}`,
   ].join('\u0002')
   return `"${createHash('sha1').update(material).digest('hex').slice(0, 32)}"`
 }
@@ -595,9 +700,71 @@ export async function getGitSnapshot(cwd, limit = 60, options = {}) {
   return task
 }
 
+/** Worktrees enriched with a live status probe (beyond this, list-only). */
+const WORKTREE_ENRICH_LIMIT = 6
+
+/**
+ * One `git worktree list --porcelain` costs nothing in a repository without
+ * linked worktrees: the `.git/worktrees` registry is statted first (zero
+ * subprocesses), and the probe returns [] when it is absent.
+ *
+ * @param {object} deps - `{ git, runOptions, commonDir, repoRoot, statFn }`
+ * @returns {Promise<Array<object>>}
+ */
+async function fetchWorktrees({ git, runOptions, commonDir, repoRoot, statFn }) {
+  try {
+    const info = await statFn(join(commonDir, 'worktrees'))
+    if (typeof info?.isDirectory === 'function' && !info.isDirectory()) return []
+  } catch {
+    return []
+  }
+  try {
+    const { stdout } = await git(['worktree', 'list', '--porcelain'], repoRoot, 3000, runOptions)
+    return parseWorktreeList(stdout)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Add dirty/ahead/behind to the first `WORKTREE_ENRICH_LIMIT` worktrees. A
+ * pruned or bare entry has no working tree to probe.
+ * @param {Array<object>} worktrees - parsed entries, mutated in place
+ * @param {object} deps - `{ git, runOptions, repoRoot, baseBranch }`
+ */
+async function enrichWorktrees(worktrees, { git, runOptions, repoRoot, baseBranch }) {
+  const base = typeof baseBranch === 'string' && baseBranch.length > 0 && !baseBranch.startsWith('DETACHED') ? baseBranch : 'main'
+  const targets = worktrees.filter((entry) => entry.prunable === false && entry.bare !== true && entry.path.length > 0).slice(0, WORKTREE_ENRICH_LIMIT)
+  await Promise.all(
+    targets.map(async (entry) => {
+      const probeStatus = async () => {
+        try {
+          const { stdout } = await git(['status', '--porcelain'], entry.path, 1500, runOptions)
+          entry.dirty = String(stdout).trim().length > 0
+        } catch {
+          entry.dirty = null
+        }
+      }
+      const probeAheadBehind = async () => {
+        if (entry.detached === true || entry.head.length === 0) return
+        try {
+          const { stdout } = await git(['rev-list', '--left-right', '--count', `${base}...${entry.head}`], repoRoot, 1500, runOptions)
+          const [behind, ahead] = String(stdout).trim().split(/\s+/).map((value) => parseInt(value, 10))
+          entry.ahead = Number.isInteger(ahead) ? ahead : 0
+          entry.behind = Number.isInteger(behind) ? behind : 0
+        } catch {
+          /* no base branch (or shallow clone): leave the counters absent */
+        }
+      }
+      await Promise.all([probeStatus(), probeAheadBehind()])
+    }),
+  )
+}
+
 async function buildGitSnapshot(cwd, limit, options) {
   const git = typeof options.runGit === 'function' ? options.runGit : runGit
   const now = typeof options.now === 'function' ? options.now : Date.now
+  const statFn = typeof options.stat === 'function' ? options.stat : stat
   const enableCache = options.enableCache !== false
   const cacheTtlMs = Number.isFinite(options.cacheTtlMs) ? Math.max(0, options.cacheTtlMs) : DEFAULT_CACHE_TTL_MS
   const runOptions = options.signal ? { signal: options.signal } : undefined
@@ -607,6 +774,7 @@ async function buildGitSnapshot(cwd, limit, options) {
     cwd,
     error: 'Not a git repository (or git is not installed)',
     generatedAt: new Date(now()).toISOString(),
+    worktrees: [],
   })
 
   let repoRoot
@@ -616,6 +784,10 @@ async function buildGitSnapshot(cwd, limit, options) {
   } catch {
     return notRepo()
   }
+
+  const commonDir = await resolveCommonDir(gitDir, options)
+  const probeWorktrees = options.probeWorktrees !== false
+  const fetchWorktreeList = () => (probeWorktrees ? fetchWorktrees({ git, runOptions, commonDir, repoRoot, statFn }) : Promise.resolve([]))
 
   const cacheKey = `${cwd}\u0000${limit}`
   const fingerprint = enableCache
@@ -685,6 +857,7 @@ async function buildGitSnapshot(cwd, limit, options) {
   let status
   let rawCommits
   let branches
+  let worktrees
   if (sameFingerprint) {
     // The refs did not move; only untracked/working-tree changes can differ.
     // Re-check status alone and reuse log/branch unless it actually changed.
@@ -693,9 +866,12 @@ async function buildGitSnapshot(cwd, limit, options) {
       cached.at = now()
       return cached.snapshot
     }
-    ;[rawCommits, branches] = await Promise.all([fetchLog(), fetchBranches()])
+    ;[rawCommits, branches, worktrees] = await Promise.all([fetchLog(), fetchBranches(), fetchWorktreeList()])
   } else {
-    ;[status, rawCommits, branches] = await Promise.all([fetchStatus(), fetchLog(), fetchBranches()])
+    ;[status, rawCommits, branches, worktrees] = await Promise.all([fetchStatus(), fetchLog(), fetchBranches(), fetchWorktreeList()])
+  }
+  if (worktrees.length > 0) {
+    await enrichWorktrees(worktrees, { git, runOptions, repoRoot, baseBranch: status.headBranch })
   }
 
   if (options.signal?.aborted) {
@@ -712,6 +888,7 @@ async function buildGitSnapshot(cwd, limit, options) {
     generatedAt: new Date(now()).toISOString(),
     status,
     branches,
+    worktrees,
     graph: layoutGitGraph(rawCommits, status),
   }
 

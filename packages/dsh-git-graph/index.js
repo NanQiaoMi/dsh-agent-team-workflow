@@ -32,6 +32,7 @@ export const Config = {
           adaptivePoll: config.adaptivePoll !== false,
           cacheTtlMs: Number.isSafeInteger(config.cacheTtlMs) && config.cacheTtlMs >= 0 ? config.cacheTtlMs : 1500,
           richToolPresentation: config.richToolPresentation === true,
+          worktreeAwareness: config.worktreeAwareness !== false,
         },
       }
     },
@@ -100,6 +101,7 @@ export function apply(ctx, config = {}) {
     adaptivePoll: config.adaptivePoll !== false,
     cacheTtlMs: Number.isSafeInteger(config.cacheTtlMs) && config.cacheTtlMs >= 0 ? config.cacheTtlMs : 1500,
     richToolPresentation: config.richToolPresentation === true,
+    worktreeAwareness: config.worktreeAwareness !== false,
   }
 
   // 1. Register HTTP snapshot route via Connection service
@@ -153,7 +155,7 @@ export function apply(ctx, config = {}) {
               /* fallback */
             }
           }
-          const snapshot = await getGitSnapshot(cwd, 10)
+          const snapshot = await getGitSnapshot(cwd, 10, { probeWorktrees: resolved.worktreeAwareness })
           if (!snapshot.isGitRepo) {
             return { isGitRepo: false, error: snapshot.error }
           }
@@ -205,7 +207,7 @@ export function apply(ctx, config = {}) {
               /* fallback */
             }
           }
-          const snapshot = await getGitSnapshot(cwd, limit)
+          const snapshot = await getGitSnapshot(cwd, limit, { probeWorktrees: resolved.worktreeAwareness })
           if (!snapshot.isGitRepo) {
             return { isGitRepo: false, error: snapshot.error }
           }
