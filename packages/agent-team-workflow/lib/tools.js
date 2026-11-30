@@ -7,9 +7,12 @@
 
 import { buildDomainTools as buildCollabTools } from './tools/collab-tools.js'
 import { buildDomainTools as buildDevkitTools } from './tools/devkit-tools.js'
+import { buildDomainTools as buildEscalateTools } from './tools/escalate-tool.js'
 import { buildDomainTools as buildExecutionAndReviewTools } from './tools/execution-and-review.js'
 import { buildDomainTools as buildGitTools } from './tools/git-tools.js'
-import { buildDomainTools as buildPlanAndGateTools } from './tools/plan-and-gate.js'
+import { buildDomainTools as buildGateAndRepairTools } from './tools/gate-and-repair-tools.js'
+import { buildDomainTools as buildPlanTools } from './tools/plan-tools.js'
+import { buildDomainTools as buildStaffAndStopTools } from './tools/staff-and-stop-tools.js'
 import { REPEATED_FAILURE_THRESHOLD, wrapToolDefinitions } from './tools/shared.js'
 
 export { REPEATED_FAILURE_THRESHOLD }
@@ -36,20 +39,25 @@ export function buildTools({
     }
   }
 
+  const domainOptions = {
+    ctx,
+    settings,
+    store,
+    version,
+    tokenUsage,
+    orchestrator,
+    thinkingRouter,
+    refreshMemberTools,
+    surfaceMetrics,
+    triggerOrchestrator,
+  }
+
   const definitions = [
-    ...buildPlanAndGateTools({
-      ctx,
-      settings,
-      store,
-      version,
-      tokenUsage,
-      orchestrator,
-      thinkingRouter,
-      refreshMemberTools,
-      surfaceMetrics,
-      triggerOrchestrator,
-    }),
+    ...buildPlanTools(domainOptions),
+    ...buildGateAndRepairTools(domainOptions),
+    ...buildStaffAndStopTools(domainOptions),
     ...buildExecutionAndReviewTools({ ctx, settings, store, orchestrator, triggerOrchestrator }),
+    ...buildEscalateTools({ ctx, settings, store }),
     ...buildGitTools({ ctx, settings, store }),
     ...buildCollabTools({ ctx, settings, store, refreshMemberTools, triggerOrchestrator }),
     ...buildDevkitTools({ ctx, store, version }),

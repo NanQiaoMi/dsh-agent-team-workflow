@@ -28,6 +28,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── workflow.js         # Thin barrel facade aggregating lib/workflow/*.js
     │   │   ├── workflow/           # Domain workflow submodules (constants, plan, review, collaboration, status-and-gates)
     │   │   ├── orchestrator.js     # Event-driven dispatcher, stall watchdog, auto-finalize
+    │   │   ├── orchestrator/       # Pass internals: notifications, stall, dispatch, convergence, scheduler
     │   │   ├── dispatch-governor.js # Worker dispatch concurrency cap (maxActiveWorkers)
     │   │   ├── watchdog-scheduler.js # Earliest-deadline scheduling for pending stall nudges
     │   │   ├── exec.js             # Shared child-process runner: timeout + cooperative AbortSignal + SIGTERM/SIGKILL
@@ -35,7 +36,10 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── verify-command.js   # Verify command normalization shared by git verify, cache & integration gate
     │   │   ├── verify-diagnostics.js # Failure signal lines (assertions, stacks, conflict markers) under a fixed budget
     │   │   ├── host-verify.js      # Host-side verify snapshot on report + failing-command diagnostics
-    │   │   ├── worktree-manager.js # Lazy Wave 1+ worktrees, auto-commit, auto-presync, integration verify
+    │   │   ├── review-merge.js     # Post-approval worktree merge + provisioning shared by report/review tools
+    │   │   ├── worktree-manager.js # Lazy Wave 1+ worktrees, auto-commit, auto-presync (integration gate re-exported)
+    │   │   ├── worktree-git.js     # Low-level git helpers shared by worktree-manager & integration-gate
+    │   │   ├── integration-gate.js # Post-merge integration verification + persisted gate record
     │   │   ├── worktree-gc.js      # Orphan worktree registration prune, stale .tmp sweep, conflict wake message
     │   │   ├── workspace-map.js    # Read-only worker brief digest: scope files, test command, devkit modules
     │   │   ├── protocol.js         # Role policies, briefs, stall nudges, report rendering
@@ -43,21 +47,24 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── actionable.js       # "member still has work?" query for wake suppression & terminal turns
     │   │   ├── tool-matrix.js      # Role/preset scoping + full role surface for stable/defer strategies
     │   │   ├── tools.js            # Thin barrel facade aggregating lib/tools/*.js
-    │   │   ├── tools/              # Domain tool submodules (shared, plan-and-gate, execution-and-review, git-tools, collab-tools, devkit-tools)
-    │   │   ├── thinking-router.js  # Adaptive reasoning effort & 80% token-budget downgrade
+    │   │   ├── tools/              # Domain tool submodules (shared, plan-tools, gate-and-repair-tools, staff-and-stop-tools, execution-and-review, escalate-tool, git-tools, collab-tools, devkit-tools)
+    │   │   ├── thinking-router.js  # Adaptive reasoning effort & 80% token-budget downgrade (effort mapping re-exported)
+    │   │   ├── thinking-effort.js  # Tier→effort mapping & budget pressure, pure helpers
     │   │   ├── review-policy.js    # Risk classification & review depth/rubric routing
     │   │   ├── telemetry.js        # Token usage, cache-hit ratio, routing switches & reliability metrics
     │   │   ├── dashboard.js        # Thin barrel facade aggregating lib/dashboard/*.js
     │   │   ├── dashboard/          # Domain dashboard submodules (shared, items-and-git, collaboration, snapshot)
     │   │   ├── dashboard-route.js  # Authenticated Connection route for dashboard state
     │   │   ├── member-route.js     # Authenticated Connection route for member transcript/view
-    │   │   ├── git.js              # Git CLI wrappers & porcelain parsing
-    │   │   ├── devkit.js           # Project devkit scanning & test command discovery
+    │   │   ├── git.js              # Thin barrel facade over lib/git/*.js (repo, PR, worktree)
+    │   │   ├── git/                # repo.js, pr.js, worktree.js, core.js (shared helpers)
+    │   │   ├── devkit.js           # Project devkit scanning & test command discovery (stub generation re-exported)
+    │   │   ├── contract-stubs.js   # Contract validation, TS/ESM mock stub generation
     │   │   ├── scope-guard.js      # Runtime write-scope enforcement
     │   │   ├── tool-guard.js       # Team role subject resolver for tool-guard-kit
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 34 Node test suites (*.test.mjs)
+    │   └── test/                   # 36 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
