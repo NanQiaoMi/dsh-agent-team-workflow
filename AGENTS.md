@@ -20,7 +20,8 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   ├── bench/
     │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check)
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
-    │   │   └── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, transcript tail-scan & git-graph subprocess bench (--check)
+    │   │   ├── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, transcript tail-scan & git-graph subprocess bench (--check)
+    │   │   └── summarize-ab-runs.mjs  # Real DSH Live Run A/B summarizer (before/after state.json → median/min–max, ADR-008)
     │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, scan-devkit.mjs)
     │   ├── lib/
     │   │   ├── config.js           # Settings resolution, presets, reversible feature switches
@@ -64,7 +65,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── tool-guard.js       # Team role subject resolver for tool-guard-kit
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 36 Node test suites (*.test.mjs)
+    │   └── test/                   # 37 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
@@ -107,6 +108,8 @@ cd packages/agent-team-workflow && node bench/measure-runtime.mjs --check
 cd packages/agent-team-workflow && node bench/check-architecture.mjs --check
 cd packages/agent-team-workflow && node --test test/*.test.mjs
 ```
+
+Live DSH A/B evidence is a separate evidence class and is not a CI gate: `node bench/summarize-ab-runs.mjs --before <dir> --after <dir>` summarizes real `state.json` runs (see `docs/evidence/live-v26/README.md`). Never commit hand-written or predicted numbers.
 
 ---
 
