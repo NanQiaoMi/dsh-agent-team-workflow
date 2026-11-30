@@ -14,15 +14,19 @@
  */
 
 import { execFile, execFileSync } from 'node:child_process'
-import { chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 
+import { clearGitSnapshotCache, getGitSnapshot } from '../../dsh-git-graph/lib/git-engine.js'
+import { createToolSandbox } from '../../tool-guard-kit/index.js'
 import { resolveSettings } from '../lib/config.js'
+import { registerDashboardRoute, SNAPSHOT_PATH } from '../lib/dashboard-route.js'
 import { createOrchestrator } from '../lib/orchestrator.js'
 import { createStore } from '../lib/store.js'
+import { summarizeTranscript } from '../lib/transcript.js'
 import * as G from '../lib/git.js'
 import { verifyWithCache } from '../lib/verify-cache.js'
 import * as W from '../lib/workflow.js'
@@ -437,6 +441,182 @@ async function scenarioStateSize() {
   })
 }
 
+/**
+ * Count deep-clone-style work (JSON parse/stringify, structuredClone) during
+ * `fn`. These are the only allocations that can turn a hot path or a cache hit
+ * into a full-state copy, so 0 is the meaningful structural assertion.
+ */
+async function measureCloneWork(fn) {
+  const originalParse = JSON.parse
+  const originalStringify = JSON.stringify
+  const originalClone = globalThis.structuredClone
+  let calls = 0
+  JSON.parse = (...args) => {
+    calls += 1
+    return originalParse(...args)
+  }
+  JSON.stringify = (...args) => {
+    calls += 1
+    return originalStringify(...args)
+  }
+  globalThis.structuredClone = (...args) => {
+    calls += 1
+    return originalClone(...args)
+  }
+  try {
+    await fn()
+  } finally {
+    JSON.parse = originalParse
+    JSON.stringify = originalStringify
+    globalThis.structuredClone = originalClone
+  }
+  return calls
+}
+
+/**
+ * Guard + store hot path: 1,000 synchronous policy checks and 1,000 zero-copy
+ * state peeks must not deep-clone the ~300 KB board even once.
+ */
+async function scenarioHotPath() {
+  return withTempDir('atw-runtime-hotpath-', async (dir) => {
+    const harness = createHarness(dir, { workerCount: 2, reviewer: true })
+    const settings = resolveSettings({ gitEnabled: false })
+    const store = createStore({ ctx: harness.ctx, settings })
+    const items = [makeItem('W1', 'worker-1'), makeItem('W2', 'worker-2')]
+    await store.writeState(harness.lead, makeState({ runId: 'bench-hotpath', settings, items }))
+    const firstPeek = store.peekCachedState(harness.lead)
+    if (firstPeek === null) throw new Error('peekCachedState returned null after a write')
+    const sandbox = createToolSandbox({
+      policies: settings.roles,
+      resolveSubject: () => ({ key: 'worker-1', role: 'implementer' }),
+    })
+    const exec = { name: 'read', agent: harness.members[1], arguments: { path: 'src/W1/a.js' } }
+    sandbox.check(exec) // warm the compiled policy path
+
+    const peekCloneWork = await measureCloneWork(() => {
+      for (let index = 0; index < 1000; index += 1) store.peekCachedState(harness.lead)
+    })
+    const guardStarted = performance.now()
+    const guardCloneWork = await measureCloneWork(() => {
+      for (let index = 0; index < 1000; index += 1) sandbox.check(exec)
+    })
+    const guardMs = performance.now() - guardStarted
+    return {
+      peekCloneWork,
+      guardCloneWork,
+      guardMs,
+      identity: store.peekCachedState(harness.lead) === firstPeek,
+    }
+  })
+}
+
+/** Dashboard cache hit: an unchanged poll must not read state, clone or parse. */
+async function scenarioDashboardCache() {
+  return withTempDir('atw-runtime-dashboard-', async (dir) => {
+    const harness = createHarness(dir, { workerCount: 3, reviewer: true })
+    const settings = resolveSettings({ gitEnabled: false, artifactsDir: '.agentteam', writeArtifacts: true })
+    const base = createStore({ ctx: harness.ctx, settings })
+    const items = Array.from({ length: 3 }, (_, index) => makeItem(`D${index + 1}`, `worker-${index + 1}`))
+    await base.writeState(harness.lead, makeState({ runId: 'bench-dashboard', settings, items }))
+
+    let reads = 0
+    const store = Object.create(base)
+    store.readState = async (...args) => {
+      reads += 1
+      return base.readState(...args)
+    }
+    const registered = []
+    const connection = { fetch: { register: (route) => { registered.push(route); return () => {} } } }
+    registerDashboardRoute({ connection, ctx: harness.ctx, store, settings })
+    const route = registered[0]
+    const url = `http://bench.local${SNAPSHOT_PATH}?session=session-lead`
+    const first = await route.fetch(new Request(url))
+    const body = await first.text()
+    if (first.status !== 200) throw new Error(`first board GET failed: ${first.status}`)
+    const etag = first.headers.get('etag')
+    reads = 0
+
+    let status = 0
+    const cloneWork = await measureCloneWork(async () => {
+      const second = await route.fetch(new Request(url, { headers: { 'if-none-match': etag } }))
+      status = second.status
+      await second.text()
+    })
+    let devkitCreated = 1
+    try {
+      await access(join(dir, '.agentteam', 'devkit'))
+    } catch {
+      devkitCreated = 0
+    }
+    return {
+      status,
+      reads,
+      cloneWork,
+      bodyBytes: Buffer.byteLength(body),
+      devkitCreated,
+    }
+  })
+}
+
+/** Transcript projection: 5,000 events must cost O(limit), not O(N). */
+async function scenarioTranscriptTail() {
+  const events = Array.from({ length: 5000 }, (_, index) => ({
+    seq: index,
+    type: 'assistant/message',
+    data: { message: { content: [{ type: 'text', text: `m${index}` }] } },
+  }))
+  let indexReads = 0
+  const counted = new Proxy(events, {
+    get(target, property, receiver) {
+      if (typeof property === 'string' && /^\d+$/.test(property)) indexReads += 1
+      return Reflect.get(target, property, receiver)
+    },
+  })
+  const result = summarizeTranscript(counted, { limit: 40 })
+  const samples = []
+  for (let round = 0; round < 10; round += 1) {
+    const started = performance.now()
+    summarizeTranscript(events, { limit: 40 })
+    samples.push(performance.now() - started)
+  }
+  return {
+    indexReads,
+    messages: result.messages.length,
+    truncated: result.truncated === true,
+    lastSeq: result.lastSeq,
+    ms: median(samples),
+  }
+}
+
+/** Git graph: one fresh snapshot ≤4 subprocesses; a TTL/fingerprint hit ≤1. */
+async function scenarioGitGraph(repo) {
+  clearGitSnapshotCache()
+  const counter = await createGitCounter()
+  try {
+    await counter.reset()
+    const freshStarted = performance.now()
+    const fresh = await getGitSnapshot(repo, 20)
+    const freshMs = performance.now() - freshStarted
+    const freshCalls = await counter.count()
+
+    await counter.reset()
+    const cachedStarted = performance.now()
+    const cached = await getGitSnapshot(repo, 20)
+    const cachedMs = performance.now() - cachedStarted
+    const cachedCalls = await counter.count()
+    return {
+      freshCalls,
+      cachedCalls,
+      freshMs,
+      cachedMs,
+      sameHead: fresh.head === cached.head,
+    }
+  } finally {
+    await counter.restore()
+    clearGitSnapshotCache()
+  }
+}
+
 const rows = []
 function addRow(name, value, unit, budget, target = null) {
   rows.push({ name, value, unit, budget, target })
@@ -471,6 +651,26 @@ addRow('state.bytes.20-items', stateSize.bytes, 'B', 400_000, 700_000)
 addRow('state.read-ms.20-items', Math.round(stateSize.readMs * 10) / 10, 'ms', null)
 addRow('state.mutate-ms.20-items', Math.round(stateSize.mutateMs * 10) / 10, 'ms', null)
 
+const hotPath = await scenarioHotPath()
+addRow('store.peek-vs-clone.1000-peeks', hotPath.peekCloneWork, 'clones', 0, 0)
+addRow('guard.hotpath.1000-checks-alloc', hotPath.guardCloneWork, 'clones', 0, 0)
+addRow('guard.hotpath.1000-checks-ms', Math.round(hotPath.guardMs * 100) / 100, 'ms', null)
+
+const dashboard = await scenarioDashboardCache()
+addRow('dashboard.route.304-state-reads', dashboard.reads, 'calls', 0, 0)
+addRow('dashboard.route.304-clone-work', dashboard.cloneWork, 'clones', 0, 0)
+addRow('dashboard.route.devkit-created', dashboard.devkitCreated, 'dirs', 0, 0)
+addRow('dashboard.route.body-bytes', dashboard.bodyBytes, 'B', null)
+
+const transcript = await scenarioTranscriptTail()
+addRow('transcript.tail-scan.5000-events', transcript.indexReads, 'reads', 50, 40)
+addRow('transcript.tail-scan-ms', Math.round(transcript.ms * 1000) / 1000, 'ms', null)
+
+const gitGraph = await withRepo(async ({ repo }) => scenarioGitGraph(repo))
+addRow('git-graph.snapshot.calls', gitGraph.freshCalls, 'calls', 4, 4)
+addRow('git-graph.cached.calls', gitGraph.cachedCalls, 'calls', 1)
+addRow('git-graph.snapshot-ms', Math.round(gitGraph.freshMs * 10) / 10, 'ms', null)
+
 let failed = false
 for (const row of rows) {
   const overBudget = row.budget !== null && row.value !== null && row.value > row.budget
@@ -502,6 +702,10 @@ if (WRITE) {
   lines.push('- `verify.executions` is 3 stages × 2 identical commands; after PR-2 dedupe + content-addressed cache, only the first stage really runs (1 execution, 2 cache hits).')
   lines.push('- `state.*` goes through the production `appendEvent` path (200 events, 800-char details) and a compact JSON write, so the byte count reflects shipped state rather than a hand-built fixture. States written before PR-3 can still carry 4000-char events until they age out.')
   lines.push('- `provision.*` and `approval.*` targets come from PR-3 (batch provisioning, deferred worktree creation, presync short-circuit). The plan\'s "≤6 git subprocesses per approval" is per worktree; this scenario approves 2 items, so its target is 12. The approval loop now reuses one repository context and one run-branch HEAD read for the whole batch, so only per-item dirty checks, merges, and the second item\'s required presync remain.')
+  lines.push('- `store.peek-vs-clone` and `guard.hotpath` patch `JSON.parse` / `JSON.stringify` / `structuredClone` and count calls: 1,000 peeks and 1,000 static guard checks must do zero deep-clone work, and every peek must return the same in-memory reference.')
+  lines.push('- `dashboard.route.*` warms one board GET, then sends `If-None-Match`: the 304 path must perform 0 `readState` calls and 0 clone/serialize work, and a GET must never create `.agentteam/devkit` (read-only devkit).')
+  lines.push('- `transcript.tail-scan` counts numeric index reads through a Proxy: a 5,000-event transcript with `limit: 40` reads only the tail, so the count stays near 40 instead of 5,000.')
+  lines.push('- `git-graph.*` counts real git subprocesses through a PATH shim: one fresh snapshot is ≤4 calls, and an immediate fingerprint/TTL hit is ≤1 (target 0).')
   lines.push('- Budgets are regression ceilings measured today, not the v2.5 targets. PR-2/PR-3 tighten them as each optimization lands.')
   lines.push('')
   await writeFile(join(REPO_ROOT, 'docs/evidence/runtime-baseline.md'), `${lines.join('\n').trimEnd()}\n`, 'utf8')
