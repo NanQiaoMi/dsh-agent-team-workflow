@@ -20,7 +20,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   ├── bench/
     │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check)
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
-    │   │   └── measure-runtime.mjs    # State I/O, git calls, stall deadline & verify cache bench (--check)
+    │   │   └── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, transcript tail-scan & git-graph subprocess bench (--check)
     │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, scan-devkit.mjs)
     │   ├── lib/
     │   │   ├── config.js           # Settings resolution, presets, reversible feature switches

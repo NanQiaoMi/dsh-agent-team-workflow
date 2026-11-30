@@ -103,3 +103,13 @@ This file records key architectural choices and trade-offs across the repository
   6. **Client**: the member drawer sends `If-None-Match`, skips `response.json()` and state updates on `304`, and pauses while the document is hidden.
 - **Rationale**: the board polls every ~1.2s and the drawer every few seconds; before this change each poll re-read and deep-cloned state, re-parsed the devkit manifest and re-serialized a ~100–300 KB payload even when nothing changed (`docs/43`).
 - **Trade-off**: the signature must stay in lockstep with the payload — any new field that can change without bumping `rev` must be added to `signatureFor` (tests pin roster and routing invalidation). `routeCaching:false` restores the previous always-`200` behavior while keeping the read-only devkit path.
+
+## ADR-013: Expanded Runtime Bench as the Regression Gate for v2.6 Hot Paths (v2.6 PR-3)
+
+- **Decision**: Extend `bench/measure-runtime.mjs --check` with four structural measurements (now 29 rows, 18 gated) so each v2.6 optimization has a durable gate:
+  1. `store.peek-vs-clone.1000-peeks` / `guard.hotpath.1000-checks-alloc` — patch `JSON.parse` / `JSON.stringify` / `structuredClone` and count calls; 1,000 peeks and 1,000 static guard checks must perform **0** deep-clone operations, and every peek returns the same in-memory reference (budget 0).
+  2. `dashboard.route.304-state-reads` / `dashboard.route.304-clone-work` / `dashboard.route.devkit-created` — warm one board GET, then send `If-None-Match`; the 304 path must make **0** `readState` calls and **0** clone/serialize calls, and a GET must never create `.agentteam/devkit` (all budgets 0).
+  3. `transcript.tail-scan.5000-events` — count numeric index reads through a `Proxy`; a 5,000-event transcript with `limit: 40` must read ≤50 indices (target 40) instead of 5,000.
+  4. `git-graph.snapshot.calls` / `git-graph.cached.calls` — count real git subprocesses through the PATH shim; one fresh snapshot ≤4, an immediate fingerprint/TTL hit ≤1.
+- **Rationale**: PR-0–PR-2 optimizations were pinned by unit tests, but a unit test can pass while a future refactor silently reintroduces clones, full-scan reads or extra subprocesses. Counting the actual work (clone calls, index reads, subprocesses) is deterministic and CI-able, unlike wall-clock timing, which stays informational.
+- **Trade-off**: the counters are proxies — `dashboard.route.304-clone-work` cannot observe `buildSnapshot` directly (the module binding is static), so it pins the observable cost (state read + serialization); the route's unit tests pin the 304/body behavior separately. `git-graph.cached.calls` legitimately stays at 1 for the repository-context probe, so its budget is 1 rather than 0.
