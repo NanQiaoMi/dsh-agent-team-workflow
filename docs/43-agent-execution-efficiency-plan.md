@@ -223,6 +223,17 @@
 - 4 个 worktree 的 git 子进程从 `3 + 4×2 + 1 = 12` 降到 `1 + 4×1 + 1 = 6`；worktree 数量与状态写次数不变。`worktreeProvisionConcurrency: 1` 的计数确定性保持不变。
 - 新增 1 条单测锁定「提供 root 时 `gitWorktreeAdd` 只发一次 git 调用」；全量 **429/429** 通过，6 道门禁全绿。原始输出见 `docs/evidence/live-v25/bench-runtime-provision-probe-reuse.txt`；决策记录见 ADR-020。
 
+#### 2.1.12 卡死 nudge 审计写入批量合并（2026-11-30，Node 22.14 / macOS）
+
+| 指标 | 合并前 | 本 PR | 预算 / 目标 |
+|---|---:|---:|---:|
+| `reconcile.stall-writes.8-items` | 8 | **1** | ≤1 / 1 |
+| `reconcile.state-reads.5-passes.8-items` | 5 | 5 | ≤5 |
+
+- `createStallEventRecorder` 不再每条 nudge/escalation 都 `mutateState`，而是在一轮 reconcile 内缓存事件，由 `flush()` 在派发合并（`flushDispatches`）之前一次写入；`member/stall-nudge`、`member/stall-escalated` 事件内容、顺序与 timestamp 不变。
+- 8 个卡死 item 的一轮 nudge 从 8 次状态写降到 **1** 次；`sentForRev` 与 `stallTracker` 的 revision 同步逻辑原样保留，只是从「每次写后同步」变为「整轮写后同步一次」。
+- 新增 1 条单测：两个卡死 worker 在同一轮 reconcile 里共享 1 次 `mutateState`，且两条审计事件都落盘。全量 **438/438** 通过，6 道门禁全绿。原始输出见 `docs/evidence/live-v25/bench-runtime-stall-batched-writes.txt`；决策记录见 ADR-022。
+
 ### 2.2 明确不做（Non-Goals）
 
 - **不降低验证强度**：缓存只在 `(tree SHA, command, cwd)` 完全一致且缓存未过期时复用；失败结果只做 60s 短缓存，且不会污染成功结果；脏工作区不落缓存；`deep` 评审仍可要求抽检。
@@ -533,6 +544,7 @@
 | **后续** | `perf/bench-timing-warmup` | 修复 runtime bench 计时污染：预热 git shim 后重采墙钟 | `bench/measure-runtime.mjs`、`docs/evidence/live-v25/bench-runtime-warmed.txt`、`docs/43-*.md`、`docs/DECISIONS.md`、`AGENTS.md` | shim 预热后 approval/provision duration 回落到亚秒级；17 项指标 / 10 项 gate 不变且全绿；原始输出入库 |
 | **后续** | `perf/approval-context-compaction` | 合并批准上下文探针并收紧 runtime 预算 | `lib/git.js`、`lib/tools/execution-and-review.js`、`bench/measure-runtime.mjs`、`test/git.test.mjs`、`docs/evidence/live-v25/bench-runtime-provision-determinism.txt` | approval git 12→11（预算 11）；reconcile/provision/approval 预算按实测收紧；provision 计数场景串行化后 5 连跑稳定 4/12；371/371；6 道门禁绿 |
 | **后续** | `perf/provision-probe-reuse` | 批量 provisioning 复用 repo root，去掉每个 worktree 的重复探测 | `lib/git/worktree.js`、`lib/worktree-manager.js`、`bench/measure-runtime.mjs`、`test/git.test.mjs`、`docs/evidence/live-v25/bench-runtime-provision-probe-reuse.txt` | provision git 12→6（预算 6）；4 adds / 1 state write 不变；429/429；6 道门禁绿 |
+| **后续** | `perf/stall-batched-writes` | 一轮 reconcile 的卡死 nudge 审计事件合并为一次状态写 | `lib/orchestrator/stall.js`、`lib/orchestrator.js`、`bench/measure-runtime.mjs`、`test/orchestrator.test.mjs`、`docs/evidence/live-v25/bench-runtime-stall-batched-writes.txt` | `reconcile.stall-writes` 8→1（预算 1）；事件内容与顺序不变；438/438；6 道门禁绿 |
 
 依赖关系：PR-1 先行为其它 PR 提供基线；PR-2 与 PR-3 可并行开发（文件重叠少，但都在 `execution-and-review.js`/`worktree-manager.js`，建议串行合并）；PR-4/PR-5 独立；PR-6 之后由 PR-7 堆叠做证据与文档收尾。
 

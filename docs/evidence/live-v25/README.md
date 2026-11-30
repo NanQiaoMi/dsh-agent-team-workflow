@@ -13,6 +13,7 @@
 | 结构性 runtime bench（真实命令输出） | ✅ 已采集 | [`bench-runtime.txt`](bench-runtime.txt) |
 | provision 计数确定性复核（真实命令输出） | ✅ 已采集 | [`bench-runtime-provision-determinism.txt`](bench-runtime-provision-determinism.txt) |
 | provision 探针复用复核（真实命令输出） | ✅ 已采集 | [`bench-runtime-provision-probe-reuse.txt`](bench-runtime-provision-probe-reuse.txt) |
+| 卡死 nudge 批量写复核（真实命令输出） | ✅ 已采集 | [`bench-runtime-stall-batched-writes.txt`](bench-runtime-stall-batched-writes.txt) |
 | 三包测试与架构门禁 | ✅ 已采集 | [`gates.txt`](gates.txt) |
 | 真实 live run 的 token / 墙钟 A/B | ⏳ 待采集 | [`live-run-capture.md`](live-run-capture.md) |
 
@@ -137,3 +138,9 @@ runtime bench 的 git 计数器通过临时目录里的 `git` shim 记录每次�
 `provisionWorktrees` 只需要仓库 root，却先跑了一次完整 `gitStatus`（root、porcelain 摘要、remote 三次探测），随后每个 `git worktree add` 内部又各自探测一次 root。改为一次 `gitRepoContext` 拿 root，并通过 `gitWorktreeAdd` 新增的可选 `root` 入参传给每次 add。
 
 4 个 worktree 的 git 子进程从 **12** 降到 **6**（`1 + 4×1 + 1`），worktree 数量（4）与状态写次数（1）不变。原始输出见 [`bench-runtime-provision-probe-reuse.txt`](bench-runtime-provision-probe-reuse.txt)，决策记录见 ADR-020。
+
+## 11. 卡死 nudge 批量写（2026-11-30）
+
+此前每个卡死 item 的 nudge/escalation 审计事件都会单独 `mutateState`，8 个 item 的一轮 reconcile 产生 8 次状态写。`createStallEventRecorder` 改为在轮内缓存事件，并在派发合并之前由 `flush()` 一次写入；事件内容、顺序与 timestamp 不变，revision 同步逻辑整体后移一次。
+
+`reconcile.stall-writes.8-items` 从 **8** 降到 **1**（预算收紧到 1），状态读取保持 5 次。原始输出见 [`bench-runtime-stall-batched-writes.txt`](bench-runtime-stall-batched-writes.txt)，决策记录见 ADR-022。
