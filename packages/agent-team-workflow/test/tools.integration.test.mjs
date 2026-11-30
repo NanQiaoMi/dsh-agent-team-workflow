@@ -385,7 +385,10 @@ test('full happy path: plan, report, review, gate, finalize', () => {
     )
     assertOutput(submit, approved)
     assert.equal(approved.item_status, 'approved')
-    assert.equal(harness.messages.at(-1).to, 'impl')
+    // The owner has no further work, so the approval wake is suppressed: the
+    // board and event log already carry it (PR-6 suppressNoOpWakeups).
+    assert.deepEqual(approved.wake_suppressed, ['impl'])
+    assert.equal(harness.messages.at(-1).to, 'rev', 'no new message is sent to the idle owner')
 
     const gateResult = await gate.execute({}, { agent: harness.lead, signal: EXEC_SIGNAL })
     assertOutput(gate, gateResult)

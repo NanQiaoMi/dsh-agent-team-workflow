@@ -15,6 +15,10 @@
         routeCaching: true
         # Host-local tool cards (presentCall/presentResult); opt-in until a live Desktop probe.
         richToolPresentation: false
+        # Do not wake an idle owner just to announce an approval with no further work.
+        suppressNoOpWakeups: true
+        # Let report/review end the caller's turn when nothing else needs them; opt-in until live-verified.
+        autoConcludeTerminalTools: false
         # Tool surface: stable (full role matrix once), dynamic (stage-pruned), defer (cold tools via deferLoading).
         toolSurfaceStrategy: stable
         # Replace over-threshold read-only results with a compact stub at creation time.

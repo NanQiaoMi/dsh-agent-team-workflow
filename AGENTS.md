@@ -36,6 +36,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── worktree-manager.js # Lazy Wave 1+ worktrees, auto-commit, auto-presync, integration verify
     │   │   ├── protocol.js         # Role policies, briefs, stall nudges, report rendering
     │   │   ├── presentation.js     # Host-local presentCall/presentResult cards (richToolPresentation, opt-in)
+    │   │   ├── actionable.js       # "member still has work?" query for wake suppression & terminal turns
     │   │   ├── tool-matrix.js      # Role/preset scoping + full role surface for stable/defer strategies
     │   │   ├── tools.js            # Thin barrel facade aggregating lib/tools/*.js
     │   │   ├── tools/              # Domain tool submodules (shared, plan-and-gate, execution-and-review, git-tools, collab-tools, devkit-tools)

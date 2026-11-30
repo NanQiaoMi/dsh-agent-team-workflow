@@ -145,6 +145,18 @@ export const DEFAULT_SETTINGS = Object.freeze({
   allowScopeOverlap: false,
   /** Notify the assigned reviewer automatically when a report is submitted. */
   autoNotify: true,
+  /**
+   * Do not wake an idle member just to tell them an item was approved when
+   * they own no further actionable work: the board and event log already say
+   * so, and every wake costs a full reply turn.
+   */
+  suppressNoOpWakeups: true,
+  /**
+   * Let terminal tools (`team_flow_report`, `team_flow_review_submit`) end the
+   * caller's turn when nothing else needs them. Host-side `concludeTurn()` is
+   * confirmed; live round savings are unmeasured, so this stays opt-in.
+   */
+  autoConcludeTerminalTools: false,
   /** Reject an approving review that declares no inspection evidence at all. */
   requireReviewEvidence: true,
   /** Minutes an open proposal waits for votes before lazy settlement; 0 disables it. */
@@ -439,6 +451,8 @@ export function resolveSettings(raw = {}) {
     enforceWriteScopes: readBool(config.enforceWriteScopes, DEFAULT_SETTINGS.enforceWriteScopes),
     allowScopeOverlap: readBool(config.allowScopeOverlap, DEFAULT_SETTINGS.allowScopeOverlap),
     autoNotify: readBool(config.autoNotify, DEFAULT_SETTINGS.autoNotify),
+    suppressNoOpWakeups: readBool(config.suppressNoOpWakeups, DEFAULT_SETTINGS.suppressNoOpWakeups),
+    autoConcludeTerminalTools: readBool(config.autoConcludeTerminalTools, DEFAULT_SETTINGS.autoConcludeTerminalTools),
     requireReviewEvidence: readBool(config.requireReviewEvidence, DEFAULT_SETTINGS.requireReviewEvidence),
     proposalTimeoutMinutes: clampInt(config.proposalTimeoutMinutes, DEFAULT_SETTINGS.proposalTimeoutMinutes, 0, 1440),
     autoStaff: readBool(config.autoStaff, DEFAULT_SETTINGS.autoStaff),

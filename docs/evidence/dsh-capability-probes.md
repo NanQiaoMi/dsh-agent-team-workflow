@@ -75,7 +75,7 @@ probe: PASS
 
 - Probe-1 passed → PR-4 declares `isConcurrencySafe` for the read-only tools.
 - Probe-2 host-side passed, live rendering pending → PR-4 ships `richToolPresentation: false` with fail-open presenters (a throwing presenter is caught and degrades to the generic card).
-- Probe-5 (`concludeTurn`/`inject`) is not run yet; it belongs to PR-6 and stays **未实测**.
+- Probe-5 was run for PR-6: `exec.concludeTurn()` passes host-side; `agent.inject()` does not exist in this build (see below).
 
 ## Probe-3 · `deferLoading`
 
@@ -114,6 +114,34 @@ probe: PASS
 
 **Implication for PR-5**: `compactToolHistory` may replace an over-threshold result with a compact stub at creation time. The alternative (rewriting older results) remains forbidden. Live token savings are **not measured** here; this probe only establishes prefix safety.
 
+## Probe-5 · `exec.concludeTurn()` and silent delivery
+
+**Environment**: DSH NEXT 2.0.24-next, `@deepseek-ai/dsh-tools` / `dsh-agent-team` / `dsh-llm` 0.2.2-rc.5.
+
+**Question 1 — does the Host expose `exec.concludeTurn()` to a tool body, and what does it do?**
+
+**Method**: source-level trace of the installed pipeline and contracts (`dsh-tools/src/contracts.ts`, `lib/pipeline.js`).
+
+**Observed**:
+
+| Check | Result |
+|---|---|
+| `ToolExecution.concludeTurn(): void` is in the published contract (`src/contracts.ts:261`) | ✅ |
+| The pipeline puts `concludeTurn()` on every prepared execution (`lib/pipeline.js:319-320`) | ✅ |
+| Calling it marks this execution; `createSuccessResult` then sets `concludesTurn: true` on the success result (`:730-735`) | ✅ |
+| The contract requires it to ride an authoritative successful result; errors and nested non-authoritative results never forward it | ✅ (by contract text) |
+
+**Conclusion (host-side)**: **Pass** — the API exists, is safe to call from `execute`, and only decorates a successful result. Whether the DSH Desktop loop then skips the assistant's extra "done" turn and saves one full round was **not exercised in a live session** (未实测). The feature therefore ships behind `autoConcludeTerminalTools: false`.
+
+**Question 2 — does `agent.inject()` exist for silent notifications?**
+
+**Method**: searched the installed `dsh-agent-team` package (source and README) for any inject/notify API.
+
+**Observed**: no `inject` method on agents or the Team service; the only match is Cordis' `static inject` dependency declaration. The package README states that task changes "do not end waits, add inbox input, or start idle Agents" and directs callers to `send_message` to make an agent act.
+
+**Conclusion**: **Not available** in this build. The planned `silentInfoNotices` switch would toggle nothing, so it is **not shipped**; PR-6 uses the documented fallback — deterministic suppression of the redundant wake (`suppressNoOpWakeups`), which needs no Host API.
+
 ## Follow-ups gated on Probe-5
 
-- Probe-5 (`concludeTurn` / silent `inject`) belongs to PR-6 and stays **未实测**.
+- `concludeTurn` host-side Pass → `autoConcludeTerminalTools` is implemented but stays `false` until live 3-run verification.
+- `agent.inject()` absent → no `silentInfoNotices` switch; redundant wakes are suppressed deterministically instead.
