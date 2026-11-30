@@ -53,5 +53,5 @@ export function buildTools({
     ...buildDevkitTools({ ctx, store, version }),
   ]
 
-  return wrapToolDefinitions(definitions)
+  return wrapToolDefinitions(definitions, { richToolPresentation: settings.richToolPresentation === true })
 }

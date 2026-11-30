@@ -31,6 +31,7 @@ export const Config = {
           enableCache: config.enableCache !== false,
           adaptivePoll: config.adaptivePoll !== false,
           cacheTtlMs: Number.isSafeInteger(config.cacheTtlMs) && config.cacheTtlMs >= 0 ? config.cacheTtlMs : 1500,
+          richToolPresentation: config.richToolPresentation === true,
         },
       }
     },
@@ -98,6 +99,7 @@ export function apply(ctx, config = {}) {
     enableCache: config.enableCache !== false,
     adaptivePoll: config.adaptivePoll !== false,
     cacheTtlMs: Number.isSafeInteger(config.cacheTtlMs) && config.cacheTtlMs >= 0 ? config.cacheTtlMs : 1500,
+    richToolPresentation: config.richToolPresentation === true,
   }
 
   // 1. Register HTTP snapshot route via Connection service
@@ -136,6 +138,12 @@ export function apply(ctx, config = {}) {
         output: jsonOutput(GIT_STATUS_SCHEMA),
         // Pure read-only inspection: safe to run alongside other read tools.
         isConcurrencySafe: () => true,
+        ...(resolved.richToolPresentation
+          ? {
+              presentCall: () => ({ card: 'generic', title: 'Git status', kind: 'read' }),
+              presentResult: () => ({ card: 'generic', title: 'Git status' }),
+            }
+          : {}),
         async execute(_args, exec) {
           let cwd = process.cwd()
           if (exec.agent && ctx.workingDirectory?.ensure) {
@@ -181,6 +189,12 @@ export function apply(ctx, config = {}) {
         output: jsonOutput(GIT_INSPECT_SCHEMA),
         // Pure read-only inspection: safe to run alongside other read tools.
         isConcurrencySafe: () => true,
+        ...(resolved.richToolPresentation
+          ? {
+              presentCall: (args) => ({ card: 'generic', title: `Git graph · last ${typeof args?.limit === 'number' ? args.limit : 20} commits`, kind: 'read' }),
+              presentResult: () => ({ card: 'generic', title: 'Git graph' }),
+            }
+          : {}),
         async execute(args, exec) {
           const limit = typeof args?.limit === 'number' ? Math.min(Math.max(1, args.limit), 50) : 20
           let cwd = process.cwd()

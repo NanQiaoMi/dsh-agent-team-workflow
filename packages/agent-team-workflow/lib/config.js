@@ -123,6 +123,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   stateReadCache: true,
   /** ETag/304, zero-copy body reuse and read-only devkit reads for the board/member routes. */
   routeCaching: true,
+  /** Host-local tool cards via presentCall/presentResult; opt-in until Probe-2 passes live. */
+  richToolPresentation: false,
   /** Treat reported files outside declared write scopes as a hard gate failure. */
   strictScopes: false,
   /** Treat contract mismatches in handoff packets as a hard gate failure. */
@@ -417,6 +419,7 @@ export function resolveSettings(raw = {}) {
     writeArtifacts: readBool(config.writeArtifacts, DEFAULT_SETTINGS.writeArtifacts),
     stateReadCache: readBool(config.stateReadCache, DEFAULT_SETTINGS.stateReadCache),
     routeCaching: readBool(config.routeCaching, DEFAULT_SETTINGS.routeCaching),
+    richToolPresentation: readBool(config.richToolPresentation, DEFAULT_SETTINGS.richToolPresentation),
     strictScopes: readBool(config.strictScopes, DEFAULT_SETTINGS.strictScopes),
     strictContracts: readBool(config.strictContracts, DEFAULT_SETTINGS.strictContracts),
     enforceWriteScopes: readBool(config.enforceWriteScopes, DEFAULT_SETTINGS.enforceWriteScopes),

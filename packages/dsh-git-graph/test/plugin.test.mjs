@@ -198,3 +198,28 @@ test('read-only git tools declare concurrency safety and render compact JSON', a
     assert.deepEqual(JSON.parse(blocks[0].text), { isGitRepo: true, currentBranch: 'main', nested: [1, 2] })
   }
 })
+
+test('richToolPresentation is opt-in and its cards never throw', () => {
+  const schema = Config['~standard']
+  assert.equal(schema.validate({}).value.richToolPresentation, false)
+
+  const plain = createMockContext()
+  apply(plain.ctx, {})
+  for (const tool of plain.tools) {
+    assert.equal(tool.presentCall, undefined)
+    assert.equal(tool.presentResult, undefined)
+  }
+
+  const rich = createMockContext()
+  apply(rich.ctx, { richToolPresentation: true })
+  for (const tool of rich.tools) {
+    assert.equal(typeof tool.presentCall, 'function')
+    assert.equal(typeof tool.presentResult, 'function')
+    for (const args of [undefined, null, {}, { limit: 5 }, { limit: 'nope' }]) {
+      const call = tool.presentCall(args)
+      if (call !== undefined) assert.equal(call.card, 'generic')
+      const result = tool.presentResult(args, { content: [], isError: false })
+      if (result !== undefined) assert.equal(result.card, 'generic')
+    }
+  }
+})

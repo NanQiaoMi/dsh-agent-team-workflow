@@ -37,7 +37,7 @@ import {
   syncTaskReopen,
 } from './shared.js'
 
-export async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, now, toolName, allowDeviation = false, cacheFile = null }) {
+export async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, now, toolName, allowDeviation = false, cacheFile = null, signal = null }) {
   const effective = snapshot?.settings ?? settings ?? {}
   const pick = (key, fallback) => (effective?.[key] !== undefined ? effective[key] : settings?.[key] !== undefined ? settings[key] : fallback)
   const hostVerifyEnabled = pick('hostVerifyOnReport', true)
@@ -55,7 +55,9 @@ export async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, no
     successTtlMs: secondsToMs(pick('verifyCacheTtlSeconds', 1800), 1_800_000),
     failureTtlMs: secondsToMs(pick('verifyFailureTtlSeconds', 60), 60_000),
     maxEntries: pick('verifyCacheMaxEntries', 200),
+    signal,
   })
+  if (verified.aborted === true) throw Object.assign(new Error('host verification aborted'), { code: 'ABORT_ERR' })
   const hostVerified = {
     ok: verified.ok === true,
     sha,
@@ -207,6 +209,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
             toolName: 'team_flow_report',
             allowDeviation: Boolean(args.deviation),
             cacheFile: settings.writeArtifacts === false ? null : (store.verifyCachePath?.(agent) ?? null),
+            signal: exec?.signal ?? null,
           })
         }
         const handoffPacket = args.handoff_packet && typeof args.handoff_packet === 'object'
@@ -517,7 +520,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
               item: { id: item.id, subject: item.subject, owner: item.owner, writeScopes: item.writeScopes, status: item.status },
               verdict: args.verdict,
               reviewer: membership.name,
-            }, { agent, settings: current.settings, store })
+            }, { agent, settings: current.settings, store, signal: exec?.signal })
           }
           const reviewedSha = await resolveWorktreeHead(item)
           outcome = W.applyReviewSubmit(current, {
@@ -700,6 +703,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
             toolName: 'team_flow_review_respond',
             allowDeviation: false,
             cacheFile: settings.writeArtifacts === false ? null : (store.verifyCachePath?.(agent) ?? null),
+            signal: exec?.signal ?? null,
           })
         }
         let outcome = null

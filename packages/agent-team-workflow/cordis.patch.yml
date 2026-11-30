@@ -13,6 +13,8 @@
         writeArtifacts: true
         # ETag/304, zero-copy body reuse and read-only devkit reads for board routes.
         routeCaching: true
+        # Host-local tool cards (presentCall/presentResult); opt-in until a live Desktop probe.
+        richToolPresentation: false
         # Inject the workflow protocol into every Team member system prompt.
         injectPolicy: true
         # Maximum review rounds per work item before mandatory Lead arbitration.

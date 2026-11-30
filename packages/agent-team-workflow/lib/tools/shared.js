@@ -4,6 +4,7 @@
 import { execFile } from 'node:child_process'
 
 import { fireHooks } from '../hooks.js'
+import { withPresentation } from '../presentation.js'
 import * as W from '../workflow.js'
 import { getWorktreeDiffSummary, readWorktreeHeadSha } from '../worktree-manager.js'
 
@@ -211,7 +212,7 @@ export function audienceFor(state, callerName) {
  * Fire one lifecycle hook set and throw a readable error when it vetoes.
  * Hooks receive the event payload as JSON on stdin; exit code 2 blocks.
  */
-export async function runHook(event, payload, { agent, settings, store }) {
+export async function runHook(event, payload, { agent, settings, store, signal = null }) {
   const handlers = settings.hooks?.[event] ?? []
   if (handlers.length === 0) return
   let cwd = process.cwd()
@@ -220,7 +221,12 @@ export async function runHook(event, payload, { agent, settings, store }) {
   } catch {
     /* fall back to the process cwd when the workspace cannot resolve */
   }
-  const outcome = await fireHooks({ handlers, event, payload, cwd, env: process.env })
+  const outcome = await fireHooks({ handlers, event, payload, cwd, env: process.env, signal })
+  if (outcome.aborted === true) {
+    const error = new Error(`${event} hook aborted`)
+    error.code = 'ABORT_ERR'
+    throw error
+  }
   if (!outcome.blocked) return
   const last = outcome.results.at(-1)
   throw new Error(`${event} hook blocked the action: ${last?.command ?? ''}${last?.output ? `: ${last.output}` : ''}`)
@@ -438,14 +444,16 @@ export function reportView(item) {
 /**
  * Build every tool definition for one plugin instance.
 /**
- * Wrap raw tool definitions with JSON compaction and consecutive-failure breaker guidance.
+ * Wrap raw tool definitions with JSON compaction, optional Host presentation,
+ * and consecutive-failure breaker guidance.
  * @param {Array<object>} definitions
+ * @param {{ richToolPresentation?: boolean }} [options]
  * @returns {Array<object>}
  */
-export function wrapToolDefinitions(definitions) {
+export function wrapToolDefinitions(definitions, { richToolPresentation = false } = {}) {
   const consecutiveFailures = new Map()
   return definitions.map((definition) => ({
-    ...definition,
+    ...withPresentation(definition, richToolPresentation),
     execute: async (args, exec) => {
       const callerId = exec?.agent?.id ?? exec?.agent?.session?.id ?? 'anonymous'
       const key = `${callerId}:${definition.name}`
@@ -454,6 +462,14 @@ export function wrapToolDefinitions(definitions) {
         consecutiveFailures.delete(key)
         return compactJson(result)
       } catch (err) {
+        // A cooperative cancel is not a failed attempt: never count it toward
+        // the repeated-failure breaker (the turn is being torn down).
+        const aborted =
+          exec?.signal?.aborted === true ||
+          err?.name === 'AbortError' ||
+          err?.code === 'ABORT_ERR' ||
+          err?.code === 'ABORTED'
+        if (aborted) throw err
         const count = (consecutiveFailures.get(key) ?? 0) + 1
         if (!consecutiveFailures.has(key) && consecutiveFailures.size >= FAILURE_TRACKER_MAX) {
           const oldest = consecutiveFailures.keys().next().value

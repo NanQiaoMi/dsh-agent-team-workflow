@@ -20,21 +20,16 @@
  * commands through `/bin/sh -c` exactly as docs/16 §2.1 specifies.
  */
 
-import { execFile } from 'node:child_process'
-
+import { runCommand } from './exec.js'
 import { normalizeVerifyCommands } from './verify-command.js'
 
 /** Timeout for one git/gh command. */
 const GIT_TIMEOUT_MS = 60_000
 /** Timeout for one verify command (tests can be slow). */
 const VERIFY_TIMEOUT_MS = 10 * 60_000
-/** Upper bound for one child process output. */
-const MAX_BUFFER = 16 * 1024 * 1024
 /** How much command output is kept in one verify result / error message. */
 const OUTPUT_TAIL = 2_000
 const ERROR_TAIL = 600
-/** Conventional exit code for a command killed by its timeout. */
-const TIMEOUT_EXIT = 124
 /** Shell used only for configured verify commands. */
 const SHELL = '/bin/sh'
 
@@ -90,78 +85,6 @@ function safeRefName(value) {
 }
 
 /**
- * Default process runner: `execFile(file, args, { cwd, timeout })`.
- * Resolves to `{ exitCode, stdout, stderr, timedOut }` and never rejects.
- * @param file - executable (`git`, `gh`, `/bin/sh`).
- * @param args - argv array.
- * @param options - `{ cwd, timeout, env }`.
- * @returns normalized process result.
- */
-function defaultExec(file, args, options = {}) {
-  return new Promise((resolvePromise) => {
-    let settled = false
-    const settle = (result) => {
-      if (settled) return
-      settled = true
-      resolvePromise(result)
-    }
-    const timeout = Number.isFinite(options.timeout) && options.timeout > 0 ? Math.trunc(options.timeout) : GIT_TIMEOUT_MS
-    try {
-      execFile(
-        file,
-        args,
-        { cwd: options.cwd, env: options.env, timeout, maxBuffer: MAX_BUFFER, encoding: 'utf8', windowsHide: true },
-        (error, stdout, stderr) => {
-          const timedOut =
-            error !== null &&
-            error !== undefined &&
-            (error.killed === true || error.signal === 'SIGTERM' || error.signal === 'SIGKILL' || error.code === 'ETIMEDOUT' || /timed?\s*out|timeout/i.test(messageOf(error)))
-          const exitCode =
-            error === null || error === undefined ? 0 : timedOut ? TIMEOUT_EXIT : Number.isInteger(error.code) ? error.code : 1
-          settle({ exitCode, stdout: textOf(stdout), stderr: textOf(stderr), timedOut })
-        },
-      )
-    } catch (error) {
-      settle({ exitCode: 127, stdout: '', stderr: messageOf(error), timedOut: false })
-    }
-  })
-}
-
-/**
- * Run one injected or default process runner and normalize its result.
- * @param exec - optional `(file, args, options) => Promise<{exitCode, stdout, stderr}>`.
- * @param file - executable.
- * @param args - argv array.
- * @param options - `{ cwd, timeout, env }`.
- * @returns `{ exitCode, stdout, stderr, timedOut }`.
- */
-async function invoke(exec, file, args, options = {}) {
-  const runner = typeof exec === 'function' ? exec : defaultExec
-  try {
-    const result = await runner(file, args, options)
-    if (!isRecord(result)) return { exitCode: 1, stdout: '', stderr: 'the exec runner returned no result', timedOut: false }
-    const timedOut = result.timedOut === true
-    const exitCode = timedOut
-      ? TIMEOUT_EXIT
-      : Number.isInteger(result.exitCode)
-        ? result.exitCode
-        : Number.isInteger(result.code)
-          ? result.code
-          : result.ok === true
-            ? 0
-            : 1
-    return { exitCode, stdout: textOf(result.stdout), stderr: textOf(result.stderr), timedOut }
-  } catch (error) {
-    return {
-      exitCode: Number.isInteger(error?.code) ? error.code : 1,
-      stdout: textOf(error?.stdout),
-      stderr: `${textOf(error?.stderr)}${textOf(error?.stderr).length > 0 ? '\n' : ''}${messageOf(error)}`,
-      timedOut: false,
-    }
-  }
-}
-
-/**
  * Run one git command.
  * @param exec - injected runner (optional).
  * @param cwd - working directory.
@@ -170,7 +93,7 @@ async function invoke(exec, file, args, options = {}) {
  * @returns normalized process result.
  */
 function git(exec, cwd, args, timeout = GIT_TIMEOUT_MS) {
-  return invoke(exec, 'git', args, { cwd, timeout })
+  return runCommand(exec, 'git', args, { cwd, timeout })
 }
 
 /** @returns the repository root, or null when `cwd` is not inside a repository. */
@@ -567,28 +490,33 @@ export async function gitCommit(input = {}) {
  * concurrency, and results preserve first-appearance order. `failFast` skips
  * commands that have not started yet after the first disallowed failure.
  *
- * @param input - `{ cwd, commands, timeoutMs, concurrency, failFast, exec }`.
- * @returns `{ ok, results: [{ command, exitCode, outputTail, durationMs, allowedFailure?, skipped? }] }`.
+ * @param input - `{ cwd, commands, timeoutMs, concurrency, failFast, exec, signal }`.
+ * @returns `{ ok, aborted?, results: [{ command, exitCode, outputTail, durationMs, allowedFailure?, skipped?, aborted? }] }`.
  */
 export async function gitVerify(input = {}) {
   try {
     const cwd = textOf(input.cwd).trim() || process.cwd()
     const commands = normalizeVerifyCommands(input.commands)
     if (commands.length === 0) return { ok: false, error: 'no verify commands are configured', results: [] }
+    const signal = input.signal ?? null
     const timeout = Number.isFinite(input.timeoutMs) && input.timeoutMs > 0 ? Math.trunc(input.timeoutMs) : VERIFY_TIMEOUT_MS
     const concurrency = Number.isFinite(input.concurrency) && input.concurrency > 0 ? Math.max(1, Math.trunc(input.concurrency)) : 1
     const failFast = input.failFast === true
 
     const runOne = async (entry) => {
+      if (signal?.aborted === true) {
+        return { command: entry.command, exitCode: null, outputTail: '', skipped: true, aborted: true }
+      }
       const startedAt = Date.now()
       const commandTimeout = Number.isFinite(entry.timeoutSeconds) && entry.timeoutSeconds > 0 ? Math.trunc(entry.timeoutSeconds * 1000) : timeout
-      const run = await invoke(input.exec, SHELL, ['-c', entry.command], { cwd, timeout: commandTimeout })
+      const run = await runCommand(input.exec, SHELL, ['-c', entry.command], { cwd, timeout: commandTimeout, signal })
       return {
         command: entry.command,
         exitCode: run.exitCode,
         outputTail: tailOf(`${run.stdout}${run.stderr}`),
         durationMs: Math.max(0, Date.now() - startedAt),
         ...(entry.allowedFailure === true ? { allowedFailure: true } : {}),
+        ...(run.aborted === true ? { aborted: true } : {}),
       }
     }
 
@@ -622,6 +550,9 @@ export async function gitVerify(input = {}) {
       }
     }
 
+    if (signal?.aborted === true || results.some((result) => result?.aborted === true)) {
+      return { ok: false, aborted: true, error: 'verify aborted', results }
+    }
     const failed = results.find((result) => result.exitCode !== 0 && result.allowedFailure !== true)
     if (failed === undefined) return { ok: true, results }
     return { ok: false, error: `verify command failed: ${failed.command}`, results }
@@ -782,11 +713,11 @@ export async function gitRemoteInfo(input = {}) {
 export async function ghAvailable(input = {}) {
   try {
     const options = ghOptions(input)
-    const version = await invoke(input.exec, 'gh', ['--version'], options)
+    const version = await runCommand(input.exec, 'gh', ['--version'], options)
     if (version.exitCode !== 0) return { installed: false, authenticated: false, version: null }
     const match = version.stdout.match(/gh version\s+(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)/)
     const parsedVersion = match !== null ? match[1] : null
-    const auth = await invoke(input.exec, 'gh', ['auth', 'status'], options)
+    const auth = await runCommand(input.exec, 'gh', ['auth', 'status'], options)
     return { installed: true, authenticated: auth.exitCode === 0, version: parsedVersion }
   } catch {
     return { installed: false, authenticated: false, version: null }
@@ -835,7 +766,7 @@ export async function gitPrCreateOrUpdate(input = {}) {
     }
 
     const options = ghOptions(input, root)
-    const existing = await invoke(input.exec, 'gh', ['pr', 'view', branch, '--json', 'number,url'], options)
+    const existing = await runCommand(input.exec, 'gh', ['pr', 'view', branch, '--json', 'number,url'], options)
     if (existing.exitCode === 0) {
       let parsed = null
       try {
@@ -846,12 +777,12 @@ export async function gitPrCreateOrUpdate(input = {}) {
       const number = prNumber(parsed?.number)
       const url = textOf(parsed?.url).trim() || null
       if (number === null) return fail('gh found a pull request but reported no usable number')
-      const edited = await invoke(input.exec, 'gh', ['pr', 'edit', String(number), '--title', title, '--body', body, '--base', base], options)
+      const edited = await runCommand(input.exec, 'gh', ['pr', 'edit', String(number), '--title', title, '--body', body, '--base', base], options)
       if (edited.exitCode !== 0) return fail(`gh pr edit failed: ${tailOf(edited.stderr || edited.stdout, ERROR_TAIL)}`)
       return ok({ mode: 'gh', url, number, updated: true })
     }
 
-    const created = await invoke(input.exec, 'gh', ['pr', 'create', '--head', branch, '--base', base, '--title', title, '--body', body], options)
+    const created = await runCommand(input.exec, 'gh', ['pr', 'create', '--head', branch, '--base', base, '--title', title, '--body', body], options)
     if (created.exitCode !== 0) return fail(`gh pr create failed: ${tailOf(created.stderr || created.stdout, ERROR_TAIL)}`)
     const url = created.stdout.trim().split('\n').map((line) => line.trim()).filter((line) => line.length > 0).pop() ?? null
     const numberMatch = typeof url === 'string' ? url.match(/\/pull\/(\d+)/) : null
@@ -879,7 +810,7 @@ export async function gitPrReview(input = {}) {
     const body = textOf(input.body).trim()
     const args = ['pr', 'review', String(number), `--${action}`]
     if (body.length > 0) args.push('--body', body)
-    const reviewed = await invoke(input.exec, 'gh', args, ghOptions(input, textOf(input.cwd).trim() || undefined))
+    const reviewed = await runCommand(input.exec, 'gh', args, ghOptions(input, textOf(input.cwd).trim() || undefined))
     if (reviewed.exitCode !== 0) return fail(`gh pr review failed: ${tailOf(reviewed.stderr || reviewed.stdout, ERROR_TAIL)}`)
     return ok({ mode: 'gh', action, number })
   } catch (error) {
@@ -903,9 +834,9 @@ export async function gitPrMerge(input = {}) {
       return ok({ mode: 'manual', number, method, sha: null, reason: gh.installed ? 'gh is not authenticated' : 'gh is not installed' })
     }
     const options = ghOptions(input, textOf(input.cwd).trim() || undefined)
-    const merged = await invoke(input.exec, 'gh', ['pr', 'merge', String(number), `--${method}`], options)
+    const merged = await runCommand(input.exec, 'gh', ['pr', 'merge', String(number), `--${method}`], options)
     if (merged.exitCode !== 0) return fail(`gh pr merge failed: ${tailOf(merged.stderr || merged.stdout, ERROR_TAIL)}`)
-    const view = await invoke(input.exec, 'gh', ['pr', 'view', String(number), '--json', 'mergeCommit,headRefOid'], options)
+    const view = await runCommand(input.exec, 'gh', ['pr', 'view', String(number), '--json', 'mergeCommit,headRefOid'], options)
     let sha = null
     if (view.exitCode === 0) {
       try {
@@ -972,7 +903,7 @@ export async function gitPrInspect(input = {}) {
 
     const options = ghOptions(input, root)
     const fields = 'number,title,body,url,state,isDraft,baseRefName,headRefName,headRefOid,additions,deletions,changedFiles,files,reviews,statusCheckRollup,author,labels'
-    const viewed = await invoke(input.exec, 'gh', ['pr', 'view', target, '--json', fields], options)
+    const viewed = await runCommand(input.exec, 'gh', ['pr', 'view', target, '--json', fields], options)
     if (viewed.exitCode !== 0) return fail(`gh pr view failed: ${tailOf(viewed.stderr || viewed.stdout, ERROR_TAIL)}`)
 
     let parsed = null
@@ -1005,7 +936,7 @@ export async function gitPrInspect(input = {}) {
     let diff = null
     let diffTruncated = false
     if (input.includeDiff !== false) {
-      const diffRes = await invoke(input.exec, 'gh', ['pr', 'diff', target], options)
+      const diffRes = await runCommand(input.exec, 'gh', ['pr', 'diff', target], options)
       if (diffRes.exitCode === 0) {
         const rawDiff = textOf(diffRes.stdout)
         const rawMax = Number.isInteger(input.maxDiffBytes) ? input.maxDiffBytes : 24576
