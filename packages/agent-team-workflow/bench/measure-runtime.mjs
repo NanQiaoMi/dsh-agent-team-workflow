@@ -306,6 +306,11 @@ async function scenarioProvisionAndMerge(repo) {
     lazyWorktreeProvision: true,
     autoStaff: false,
     artifactsDir: '.agentteam',
+    // This scenario gates exact subprocess counts, not throughput. Provision
+    // serially: concurrent `git worktree add` can race on repository metadata
+    // and retry once (production handles it), which would add two calls on
+    // slow runners and make the budget depend on CI timing.
+    worktreeProvisionConcurrency: 1,
   })
   const base = createStore({ ctx: harness.ctx, settings })
   const items = Array.from({ length: 4 }, (_, index) => makeItem(`P${index + 1}`, `worker-${index + 1}`))
@@ -636,7 +641,7 @@ function addRow(name, value, unit, budget, target = null) {
 console.log(`runtime bench · node ${process.version} · ${process.platform}`)
 
 const reconcile = await scenarioReconcile()
-addRow('reconcile.state-reads.5-passes.8-items', reconcile.reads5, 'calls', 10)
+addRow('reconcile.state-reads.5-passes.8-items', reconcile.reads5, 'calls', 5)
 addRow('reconcile.stall-writes.8-items', reconcile.writesStall, 'writes', 12)
 addRow('reconcile.first-pass-ms.8-items', Math.round(reconcile.firstPassMs * 10) / 10, 'ms', null)
 
@@ -645,11 +650,11 @@ addRow('stall.first-nudge', stall.firstNudgeSeconds, 's', 60, 60)
 
 const worktrees = await withRepo(async ({ repo }) => scenarioProvisionAndMerge(repo))
 addRow('provision.worktree-adds.4-items', worktrees.provision.worktreeAdds, 'calls', 4)
-addRow('provision.state-writes.4-items', worktrees.provision.stateWrites, 'writes', 2, 1)
-addRow('provision.git-calls.4-items', worktrees.provision.gitCalls, 'calls', 20, 12)
+addRow('provision.state-writes.4-items', worktrees.provision.stateWrites, 'writes', 1, 1)
+addRow('provision.git-calls.4-items', worktrees.provision.gitCalls, 'calls', 12, 12)
 addRow('provision.duration.4-items', Math.round(worktrees.provision.durationMs), 'ms', null)
-addRow('approval.state-reads.2-items', worktrees.merge.stateReads, 'calls', 2, 1)
-addRow('approval.git-calls.2-items', worktrees.merge.gitCalls, 'calls', 12, 12)
+addRow('approval.state-reads.2-items', worktrees.merge.stateReads, 'calls', 1, 1)
+addRow('approval.git-calls.2-items', worktrees.merge.gitCalls, 'calls', 11, 12)
 addRow('approval.duration.2-items', Math.round(worktrees.merge.durationMs), 'ms', null)
 
 const verify = await withRepo(async ({ repo }) => scenarioVerifyChain(repo))
@@ -712,7 +717,7 @@ if (WRITE) {
   lines.push('- Timings are single-run observations and are informational, not gated; structural counts are gated.')
   lines.push('- `verify.executions` is 3 stages × 2 identical commands; after PR-2 dedupe + content-addressed cache, only the first stage really runs (1 execution, 2 cache hits).')
   lines.push('- `state.*` goes through the production `appendEvent` path (200 events, 800-char details) and a compact JSON write, so the byte count reflects shipped state rather than a hand-built fixture. States written before PR-3 can still carry 4000-char events until they age out.')
-  lines.push('- `provision.*` and `approval.*` targets come from PR-3 (batch provisioning, deferred worktree creation, presync short-circuit). The plan\'s "≤6 git subprocesses per approval" is per worktree; this scenario approves 2 items, so its target is 12. The approval loop now reuses one repository context and one run-branch HEAD read for the whole batch, so only per-item dirty checks, merges, and the second item\'s required presync remain.')
+  lines.push('- `provision.*` and `approval.*` targets come from PR-3 (batch provisioning, deferred worktree creation, presync short-circuit). The plan\'s "≤6 git subprocesses per approval" is per worktree; this scenario approves 2 items, so its v2.5 target is 12. The approval loop reuses one combined root/branch probe and one run-branch HEAD read for the whole batch, so only per-item dirty checks, merges, and the second item\'s required presync remain (11 calls). The provision scenario provisions serially (`worktreeProvisionConcurrency: 1`) because a concurrent `git worktree add` retry, which production handles, would move this subprocess-count gate with runner timing instead of code.')
   lines.push('- `store.peek-vs-clone` and `guard.hotpath` patch `JSON.parse` / `JSON.stringify` / `structuredClone` and count calls: 1,000 peeks and 1,000 static guard checks must do zero deep-clone work, and every peek must return the same in-memory reference.')
   lines.push('- `dashboard.route.*` warms one board GET, then sends `If-None-Match`: the 304 path must perform 0 `readState` calls and 0 clone/serialize work, and a GET must never create `.agentteam/devkit` (read-only devkit).')
   lines.push('- `transcript.tail-scan` counts numeric index reads through a Proxy: a 5,000-event transcript with `limit: 40` reads only the tail, so the count stays near 40 instead of 5,000.')

@@ -13,6 +13,7 @@ import {
   autoCommitWorktreeIfSafe,
   autoMergeApprovedWorktree,
   autoProvisionWorktrees,
+  createApprovalMergeContext,
   worktreeHeadReader,
 } from '../worktree-manager.js'
 import {
@@ -88,7 +89,9 @@ export async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, no
 }
 
 async function mergeAndProvisionAfterApproval({ cwd, state, itemId, agent, store, orchestrator }) {
-  await autoMergeApprovedWorktree({ cwd, state, itemId, agent, store }).catch(() => {})
+  const mergeEnabled = Boolean(state?.settings?.gitEnabled) && state?.settings?.worktreeIsolation !== 'off' && state?.settings?.autoMergeWorktree !== false
+  const repo = mergeEnabled ? await createApprovalMergeContext({ cwd, state }) : null
+  await autoMergeApprovedWorktree({ cwd, state, itemId, agent, store, repo }).catch(() => {})
   let nextState = (await store.readState(agent)) ?? state
   const runSettings = nextState?.settings ?? {}
   // Provision synchronously only when the orchestrator will not do it on dispatch.

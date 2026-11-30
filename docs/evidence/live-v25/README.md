@@ -11,6 +11,7 @@
 |---|---|---|
 | 结构性 payload bench（真实命令输出） | ✅ 已采集 | [`bench-payloads.txt`](bench-payloads.txt) |
 | 结构性 runtime bench（真实命令输出） | ✅ 已采集 | [`bench-runtime.txt`](bench-runtime.txt) |
+| provision 计数确定性复核（真实命令输出） | ✅ 已采集 | [`bench-runtime-provision-determinism.txt`](bench-runtime-provision-determinism.txt) |
 | 三包测试与架构门禁 | ✅ 已采集 | [`gates.txt`](gates.txt) |
 | 真实 live run 的 token / 墙钟 A/B | ⏳ 待采集 | [`live-run-capture.md`](live-run-capture.md) |
 
@@ -115,3 +116,17 @@ runtime bench 的 git 计数器通过临时目录里的 `git` shim 记录每次�
 | `approval.duration.2-items` | 5,397–7,850 ms | **467–864 ms** |
 
 原始输出见 [`bench-runtime-warmed.txt`](bench-runtime-warmed.txt)。原 `bench-runtime.txt` 保留为 v2.5 历史采集；`docs/43` §2.1.7 的 940→825ms 是同一噪声下的单次观测，不再作为收益结论。
+
+## 8. 批准上下文探针合并（2026-11-30）
+
+`gitRepoContext` 改为一次 `git rev-parse --show-toplevel --abbrev-ref HEAD` 同时读取 repo root 与当前分支；审批工具路径也复用 `createApprovalMergeContext`，替代完整 `gitStatus` 的三次探测。runtime bench 的 `approval.git-calls.2-items` 从 12 降到 **11**，`approval.state-reads` 保持 **1**。
+
+同时按实测收紧 runtime 预算：reconcile 状态读 10→5、provision 状态写 2→1、provision git 20→12、approval 状态读 2→1、approval git 12→11。
+
+原始输出见 [`bench-runtime-approval-context.txt`](bench-runtime-approval-context.txt)。
+
+## 9. Bench 计数确定性（2026-11-30）
+
+同一提交的 PR #38 CI 上，node 24 报 **4 adds / 12 git calls**，node 22 报 **5 adds / 14 calls**。差额正好是一次 `git worktree add` 重试（`repoRoot` + `add` 共两次子进程）：并发 2 时慢机上发生 worktree 元数据竞态，生产 `provisionWorktrees` 按设计重试一次，node 24 未触发。
+
+该场景 gate 的是每个 item 的子进程数，不是吞吐，因此把计数场景改为 `worktreeProvisionConcurrency: 1`：每 item 调用数不变，计数不再随 runner 时序漂移。本地连续 5 次均为 **4 adds / 12 calls**。原始输出见 [`bench-runtime-provision-determinism.txt`](bench-runtime-provision-determinism.txt)。
