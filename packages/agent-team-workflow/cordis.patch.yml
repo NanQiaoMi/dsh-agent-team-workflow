@@ -11,6 +11,8 @@
         artifactsDir: .agentteam
         # Persist state.json + report.md; false keeps the run in memory only.
         writeArtifacts: true
+        # Reuse the in-memory state while the state file's mtime and size are unchanged.
+        stateReadCache: true
         # ETag/304, zero-copy body reuse and read-only devkit reads for board routes.
         routeCaching: true
         # Host-local tool cards (presentCall/presentResult); opt-in until a live Desktop probe.
@@ -41,6 +43,8 @@
         workerContext: fresh
         # Treat reported files outside declared write scopes as a gate failure.
         strictScopes: false
+        # Treat contract mismatches in handoff packets as a gate failure.
+        strictContracts: false
         # Also deny native write/edit calls outside the caller's write scopes at runtime.
         enforceWriteScopes: false
         # Allow overlapping write scopes inside one wave (recorded as a warning).
@@ -66,6 +70,18 @@
         gitRequireVerify: false
         # Run gitVerifyCommands on the host during team_flow_report to attach a tamper-proof snapshot.
         hostVerifyOnReport: true
+        # Reuse a verification result for the same (tree SHA, command, cwd).
+        verifyCache: true
+        # How long a successful / failed verification result stays reusable (seconds).
+        verifyCacheTtlSeconds: 1800
+        verifyFailureTtlSeconds: 60
+        # Maximum cached verification results per run.
+        verifyCacheMaxEntries: 200
+        # Timeout per host verification / post-merge integration command (seconds).
+        hostVerifyTimeoutSeconds: 600
+        integrationVerifyTimeoutSeconds: 900
+        # How many verification commands may run at once (1 keeps the old behavior).
+        verifyCommandConcurrency: 1
         # DSH providers used for auto-spawned teammates (native defaults).
         freshProvider: spawn
         forkProvider: fork
@@ -99,12 +115,22 @@
         # Per-item git worktree isolation: off | serial (one active worktree) | parallel (one per item).
         # Parallel mode isolates overlapping write scopes and lets items commit/verify in their own checkout.
         worktreeIsolation: off
+        # Provision worktrees for planned/created items when isolation is active.
+        autoWorktree: true
+        # Let the orchestrator provision newly unblocked worktrees on dispatch instead of during approval.
+        deferWorktreeProvision: true
         # Defer Wave 1+ worktree creation until upstream dependencies merge into runBranch.
         lazyWorktreeProvision: true
+        # How many worktrees may be created at once during a batch provision.
+        worktreeProvisionConcurrency: 2
         # Automatically commit dirty changes inside writeScopes on team_flow_report.
         autoCommitOnReport: true
         # Automatically pre-sync approved worktrees against latest runBranch before squash-merging.
         autoPresyncWorktree: true
+        # Automatically squash-merge an approved item's worktree into the run branch.
+        autoMergeWorktree: true
+        # Remove temporary worktrees when the run is finalized.
+        autoCleanupWorktrees: true
         # Autonomous state machine: auto-wake unblocked workers, auto-wake reviewers, and watchdog.
         autoOrchestrate: true
         autoWakeUnblocked: true
@@ -113,10 +139,16 @@
         autoFinalize: true
         eventDrivenOrchestrator: true
         lazyStaffing: true
+        # Maximum workers awake on unfinished items at once (0 = no governor); over-cap items stay READY.
+        maxActiveWorkers: 0
         statusView: brief
         archiveApprovedItems: true
         reviewDiffLines: 120
         reviewDiffBytes: 12288
+        # Maximum characters kept in one audit event detail.
+        eventDetailMaxChars: 800
+        # Base board poll interval (ms); clients back off when nothing changes.
+        boardPollMs: 1200
         watchdogIntervalSeconds: 30
         watchdogMaxIntervalSeconds: 180
         # Graduated stall recovery: nudge inactive members without progress up to N times before escalating to Lead.
@@ -124,6 +156,18 @@
         stallNudgeDelaySeconds: 45
         # Prune redundant collaboration/devkit tools in lightweight presets (e.g. fast-fix) when inactive.
         presetToolPruning: true
+        # Legacy mode: register every tool to every member regardless of role.
+        legacyAllTools: false
+        # Filter registered tools by role to reduce schema overhead.
+        roleToolScoping: true
+        # Prune Lead tools it cannot use in the current run state.
+        leadStageToolPruning: true
+        # Pre-flight check in team_flow_report: fail fast on non-zero exit codes.
+        preReportCheck: true
+        # Require at least one minor/major finding for request_changes (pure nit requests are rejected).
+        nitTolerance: true
+        # Let standard-depth reviewers reuse a matching host-verified snapshot after sampling one check.
+        reviewReuseHostVerify: false
         thinkingRouting: auto
         thinkingDefaultBias: low
         # Parallel multi-reviewer dispatch & rubric-based review depth (auto | light | standard | deep).

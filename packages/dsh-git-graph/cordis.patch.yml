@@ -2,8 +2,19 @@
     - id: dsh-git-graph
       name: '@local/dsh-git-graph'
       config:
+        # Number of commits returned by the default snapshot.
         maxCommits: 50
+        # Base client poll interval in milliseconds.
         pollMs: 2000
+        # Inject a short "Git Graph Visualizer active" system-prompt section.
         injectPrompt: true
+        # .git stat fingerprint cache + single-flight + HTTP ETag/304.
         enableCache: true
+        # Minimum interval before a fingerprint/TTL hit can reuse a cached snapshot (ms).
+        cacheTtlMs: 1500
+        # Client backoff 2s → 4s → 8s while idle and pause polling when hidden.
         adaptivePoll: true
+        # Host-local tool cards (presentCall/presentResult); opt-in until a live Desktop probe.
+        richToolPresentation: false
+        # Stat <commonDir>/worktrees and list/enrich agent worktrees in snapshots.
+        worktreeAwareness: true

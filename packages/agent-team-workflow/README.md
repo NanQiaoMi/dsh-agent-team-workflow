@@ -75,7 +75,11 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `workerContext` | `fresh` | 成员上下文模式 |
 | `injectPolicy` | `true` | 注入协议段 |
 | `writeArtifacts` | `true` | 是否落盘 |
+| `stateReadCache` | `true` | `state.json` 的 mtime/size 未变时复用内存态，避免重复解析 |
+| `routeCaching` | `true` | 看板/成员路由 ETag/304、零拷贝响应复用与只读 devkit 读取 |
+| `richToolPresentation` | `false` | DSH 原生 `presentCall`/`presentResult` 单行卡片（opt-in，待真机桌面探针） |
 | `strictScopes` | `false` | 越界写是否判门禁失败 |
+| `strictContracts` | `false` | handoff 契约不匹配是否判门禁失败 |
 | `allowScopeOverlap` | `false` | 允许同波次写范围重叠（warning） |
 | `autoNotify` | `true` | 自动通知评审/作者 |
 | `requireReviewEvidence` | `true` | 批准型评审必须声明 `evidence_checked`，否则拒绝/门禁失败 |
@@ -89,13 +93,30 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `defaultReviewDepth` | `auto` | 默认审阅深度：`auto \| light \| standard \| deep` |
 | `strictReviewRubric` | `false` | 开启后 `deep` 深度批准必须携带显式 `dod_checks` |
 | `reviewReuseHostVerify` | `false` | `standard` 评审在快照 SHA 与当前 HEAD 一致且覆盖全部验证命令时提示可复用主机快照（仍须抽样检查） |
+| `autoWorktree` | `true` | 隔离开启时为已规划/新建工作项自动创建 Worktree |
 | `lazyWorktreeProvision` | `true` | 仅预建已解锁波次 Worktree，Wave 1+ 等上游合入后按最新 `runBranch` 懒创建 |
+| `deferWorktreeProvision` | `true` | 新解锁的 Worktree 交由编排器在派发时批量创建，而非审批时同步创建 |
+| `worktreeProvisionConcurrency` | `2` | 批量创建 Worktree 的并发上限 |
 | `autoCommitOnReport` | `true` | 汇报时检测范围内未提交改动并安全自动提交（越界改动拦截报错） |
 | `autoPresyncWorktree` | `true` | 已批准 Worktree 合并前自动无冲突预同步最新 `runBranch` |
+| `autoMergeWorktree` | `true` | 批准后将工作项 Worktree 分支 squash 合入 `runBranch` |
+| `autoCleanupWorktrees` | `true` | 收尾时自动清理临时 Worktree |
 | `maxStallNudges` | `2` | 同一 `rev` 沉默无进展成员的最大自动轻推次数（`0` 关闭），超限升级 Lead |
 | `stallNudgeDelaySeconds` | `45` | 唤醒或上次轻推后判定成员停滞的最小等待秒数 |
 | `integrationVerifyCommands` | `[]` | 全量合入 `runBranch` 后、Finalize 前必须通过的集成验证命令列表 |
 | `hostVerifyOnReport` | `true` | 汇报时由主机实测 `gitVerifyCommands` 并生成绑定 SHA 的 `hostVerified` 快照 |
+| `gitEnabled` | `false` | 是否启用 branch/commit/verify/push/PR/merge 工作流工具 |
+| `gitBaseBranch` | `main` | 分支与 PR 的基线分支 |
+| `gitRemote` | `origin` | 推送远端 |
+| `gitBranchPrefix` | `agentteam/` | 工作项分支前缀 |
+| `gitRequireVerify` | `false` | 门禁是否要求工作项先通过 git verify |
+| `verifyCache` | `true` | 以 (tree SHA, command, cwd) 为键复用验证结果 |
+| `verifyCacheTtlSeconds` | `1800` | 成功验证结果的可复用时长 |
+| `verifyFailureTtlSeconds` | `60` | 失败验证结果的可复用时长（短缓存，避免掩盖修复） |
+| `verifyCacheMaxEntries` | `200` | 单次运行验证缓存条目上限 |
+| `hostVerifyTimeoutSeconds` | `600` | 单条 host verify 命令超时 |
+| `integrationVerifyTimeoutSeconds` | `900` | 单条合入后集成验证命令超时 |
+| `verifyCommandConcurrency` | `1` | 并行验证命令数（`1` 保持旧行为） |
 | `presetToolPruning` | `true` | 在 `fast-fix` 等轻量预设下按协作活跃度裁剪冗余工具 Schema |
 | `toolSurfaceStrategy` | `stable` | 工具面策略：`stable` 一次注册角色全量矩阵（运行中零变更，提示前缀稳定）；`dynamic` 保留阶段裁剪；`defer` 把暂不需要的工具标记 `deferLoading`（实验性，待实测） |
 | `compactToolHistory` | `true` | 只读工具结果超过 8000 字符或同 `rev` 重复调用时，在生成时替换为紧凑摘要（不改写历史前缀） |
@@ -104,6 +125,12 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `briefContextDigest` | `true` | 派发 worker 时在简报中附上只读工作区速查图（≤12 个范围内文件、测试命令、devkit 模块，≤700 字符） |
 | `structuredFailureDiagnostics` | `true` | 验证/合并失败时在相同字符预算内保留关键报错行（断言、堆栈、冲突标记），而不是只留尾部 |
 | `orphanWorktreeGc` | `true` | 规划替换或收尾时清理目录已消失的 worktree 注册与超过 1 小时的 `.agentteam` 临时文件 |
+| `eventDetailMaxChars` | `800` | 单条审计事件 detail 的最大字符数 |
+| `boardPollMs` | `1200` | 看板基础轮询间隔（无变化时客户端退避） |
+| `legacyAllTools` | `false` | 兼容模式：向所有成员注册全部工具，忽略角色裁剪 |
+| `roleToolScoping` | `true` | 按角色过滤注册工具，降低 Schema 体积 |
+| `leadStageToolPruning` | `true` | 按当前 run 状态裁剪 Lead 暂时用不到的工具 |
+| `preReportCheck` | `true` | 汇报前预检：命令非零退出码快速失败 |
 
 无 `Config` 导出（避免 schemastery 依赖）；配置在 `resolveSettings` 中收敛并夹紧范围，生效值回显在 `team_flow_status.settings`。
 
@@ -138,6 +165,19 @@ NODE=~/.dsh/dsh-runtimes/dsh-plugin-desktop-primary-runtime/dependencies/node/bi
 ```
 
 213 个用例：计划校验与波次、批准绑定报告版本、累计返修预算与 nits 早停、多 reviewer、门禁六类、override/waived 与 finalize 参数回显、卡点修复、双重角色只 spawn 一次、Team 隔离、内存模式、工具权限、提示注入与拆除、真实 JSON Schema 校验；对等协作（认领/释放、评审邀请与接受、交接、提案投票与平票仲裁、阻断提案、频道与摘要、v1 板升级）；看板快照 v2（协作块/截断/防御降级）、路由状态码与降级、客户端模块契约与 v1/v2 快照渲染。
+
+## 真机 A/B 验收
+
+结构 bench（`bench/measure-*.mjs`）只证明代码路径的结构开销，不代表真机收益（ADR-008）。真实 DSH 运行的前后对比：
+
+```bash
+node bench/summarize-ab-runs.mjs \
+  --before ../../docs/evidence/live-v26/before \
+  --after ../../docs/evidence/live-v26/after \
+  --out ../../docs/evidence/live-v26/ab-summary.md
+```
+
+脚本递归读取两侧 `state.json`，按中位数 / min–max 输出总 Token、KV-Cache 命中率、墙钟耗时、首轮通过率、卡死轻推次数、返修轮次与验证缓存命中率；未记录的指标显示 `n/a`，绝不补零。采集与目录约定见 `docs/evidence/live-v26/README.md`。
 
 ## 真实运行记录
 
