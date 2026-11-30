@@ -5,7 +5,13 @@
  * recent events, related channel messages, pending plan/stop) because the Host
  * does not expose another session's transcript. POST delivers a message from
  * the user to that teammate through the native Team transport.
+ *
+ * With `routeCaching` on, GET answers `If-None-Match` with a bodyless 304 when
+ * the board revision, member status and transcript tail are unchanged, and a
+ * serialized-body cache makes repeated polls allocation-free.
  */
+
+import { createHash } from 'node:crypto'
 
 import { SNAPSHOT_VERSION } from './dashboard.js'
 
@@ -18,8 +24,48 @@ const MAX_CHANNEL = 12
 /** Max events returned in one member view. */
 const MAX_EVENTS = 12
 
-function jsonResponse(status, payload) {
-  return Response.json(payload, { status, headers: { 'cache-control': 'no-store' } })
+function jsonResponse(status, payload, etag = null) {
+  const headers = { 'cache-control': 'no-store' }
+  if (typeof etag === 'string') headers.etag = etag
+  return Response.json(payload, { status, headers })
+}
+
+function bodyResponse(body, etag) {
+  return new Response(body, {
+    status: 200,
+    headers: { 'cache-control': 'no-store', 'content-type': 'application/json', etag },
+  })
+}
+
+/** @returns whether an `If-None-Match` header matches the current strong ETag. */
+function etagMatches(header, etag) {
+  if (typeof header !== 'string' || header.length === 0) return false
+  return header
+    .split(',')
+    .map((entry) => entry.trim().replace(/^W\//, ''))
+    .some((entry) => entry === etag)
+}
+
+/** @returns the ETag for one member view. */
+function etagFor(sessionId, name, signature) {
+  return `"atwm-${sessionId}-${name}-${signature}"`
+}
+
+/** @returns a digest of the board revision, roster record and transcript tail. */
+function signatureFor(rev, member, transcript) {
+  return createHash('sha1')
+    .update(
+      [
+        String(rev),
+        member.role ?? '',
+        member.status ?? '',
+        member.context ?? '',
+        String(transcript.totalEvents ?? 0),
+        String(transcript.lastSeq ?? ''),
+      ].join('\u0003'),
+    )
+    .digest('hex')
+    .slice(0, 12)
 }
 
 function textOf(value, limit = 4000) {
@@ -29,11 +75,12 @@ function textOf(value, limit = 4000) {
 
 /** Register the member route on one Connection service. */
 export function registerMemberRoute({ connection, ctx, store, settings, transcript }) {
+  const cache = new Map()
   return connection.fetch.register({
     path: MEMBER_PATH,
     methods: ['GET', 'POST'],
     requestBody: 'buffered',
-    fetch: (request) => handleMemberRequest({ request, ctx, store, settings, transcript }),
+    fetch: (request) => handleMemberRequest({ request, ctx, store, settings, transcript, cache }),
   })
 }
 
@@ -46,7 +93,7 @@ function parseTarget(url, body) {
   return { sessionId, name }
 }
 
-async function handleMemberRequest({ request, ctx, store, settings, transcript }) {
+async function handleMemberRequest({ request, ctx, store, settings, transcript, cache }) {
   try {
     const url = new URL(request.url, 'http://dashboard.invalid')
     let body = null
@@ -94,9 +141,12 @@ async function handleMemberRequest({ request, ctx, store, settings, transcript }
       return jsonResponse(200, { ok: true, delivered: true, member: target.name })
     }
 
+    // Zero-copy read when this process already cached the board; the view is
+    // read-only, so the returned reference is safe to inspect.
     let state = null
     try {
-      state = await store.readState(agent)
+      state = typeof store.peekCachedState === 'function' ? store.peekCachedState(agent) : null
+      if (state === null) state = await store.readState(agent)
     } catch {
       state = null
     }
@@ -123,17 +173,30 @@ async function handleMemberRequest({ request, ctx, store, settings, transcript }
     const roleDefinition = roleName !== undefined && settings.roles?.[roleName] !== undefined ? { role: roleName, ...settings.roles[roleName] } : null
     // The transcript is best-effort: a Host without the session-query service
     // (or a session that cannot be read) shows the workflow view only.
-    let transcriptView = { available: false, messages: [], truncated: false, totalEvents: 0, error: null }
+    let transcriptView = { available: false, messages: [], truncated: false, totalEvents: 0, lastSeq: null, error: null }
     if (typeof transcript === 'function') {
       try {
         const result = await transcript(member.id ?? member.sessionId ?? null, { limit: 40 })
         if (result !== null && result !== undefined) transcriptView = { available: true, ...result }
       } catch (error) {
-        transcriptView = { available: false, messages: [], truncated: false, totalEvents: 0, error: error instanceof Error ? error.message : String(error) }
+        transcriptView = { available: false, messages: [], truncated: false, totalEvents: 0, lastSeq: null, error: error instanceof Error ? error.message : String(error) }
       }
     }
+
+    const routeCaching = settings.routeCaching !== false
+    const rev = Number.isInteger(state?.rev) ? state.rev : 0
+    const signature = signatureFor(rev, member, transcriptView)
+    const etag = routeCaching ? etagFor(target.sessionId, target.name, signature) : null
+    const cacheKey = `${target.sessionId}:${target.name}`
+    if (routeCaching) {
+      const ifNoneMatch = request.headers?.get?.('if-none-match') ?? null
+      if (etagMatches(ifNoneMatch, etag)) return new Response(null, { status: 304, headers: { etag, 'cache-control': 'no-store' } })
+      const cached = cache.get(cacheKey)
+      if (cached !== undefined && cached.signature === signature) return bodyResponse(cached.body, etag)
+    }
+
     void SNAPSHOT_VERSION
-    return jsonResponse(200, {
+    const payload = {
       ok: true,
       sessionId: target.sessionId,
       member: {
@@ -149,7 +212,15 @@ async function handleMemberRequest({ request, ctx, store, settings, transcript }
         roleDefinition,
         transcript: transcriptView,
       },
-    })
+    }
+    if (!routeCaching) return jsonResponse(200, payload)
+    const serialized = JSON.stringify(payload)
+    cache.set(cacheKey, { signature, body: serialized })
+    if (cache.size > 32) {
+      const first = cache.keys().next().value
+      if (first !== undefined) cache.delete(first)
+    }
+    return bodyResponse(serialized, etag)
   } catch (error) {
     ctx.logger?.warn?.(`agent-team-workflow: member view failed: ${error instanceof Error ? error.message : String(error)}`)
     return jsonResponse(500, { ok: false, error: 'the member view failed; retry after the next change' })

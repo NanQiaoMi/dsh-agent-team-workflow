@@ -400,6 +400,69 @@ export async function listContracts(cwd) {
   return results
 }
 
+const readOnlySummaryCache = new Map()
+const READ_ONLY_SUMMARY_TTL_MS = 5000
+
+/** @returns a stat fingerprint for one path, or 'missing'. */
+async function statStamp(path) {
+  try {
+    const info = await stat(path)
+    return `${Math.round(info.mtimeMs)}:${info.size}`
+  } catch {
+    return 'missing'
+  }
+}
+
+/**
+ * Read the devkit manifest and contracts without creating or rewriting anything.
+ *
+ * The dashboard snapshot is a read-only GET, so it must never trigger
+ * `ensureDevkit` (mkdir + template writes + a full codebase scan). Results are
+ * memoized for 5 s keyed by the manifest/contracts stat fingerprint.
+ * @param {string} cwd - project root.
+ * @returns {Promise<{found: boolean, project: object|null, runtime: object|null, modules: object, contracts: Array<object>}>}
+ */
+export async function readDevkitSummaryReadOnly(cwd) {
+  const dir = devkitDir(cwd)
+  const manifestPath = join(dir, 'manifest.json')
+  const [manifestStamp, contractsStamp] = await Promise.all([
+    statStamp(manifestPath),
+    statStamp(join(dir, 'contracts')),
+  ])
+  const cached = readOnlySummaryCache.get(cwd)
+  const now = Date.now()
+  if (cached && cached.manifestStamp === manifestStamp && cached.contractsStamp === contractsStamp && now - cached.at < READ_ONLY_SUMMARY_TTL_MS) {
+    return cached.summary
+  }
+  let manifest = null
+  try {
+    manifest = JSON.parse(String(await readFile(manifestPath, 'utf8')))
+  } catch {
+    manifest = null
+  }
+  const contracts = await listContracts(cwd)
+  const modules = {}
+  for (const [name, mod] of Object.entries(manifest?.modules ?? {})) {
+    if (mod === null || typeof mod !== 'object') continue
+    modules[name] = {
+      path: mod.path,
+      entry: mod.entry,
+      exportsCount: Array.isArray(mod.exports) ? mod.exports.length : 0,
+      testsCount: Array.isArray(mod.tests) ? mod.tests.length : 0,
+    }
+  }
+  const summary = {
+    found: manifest !== null || contracts.length > 0,
+    project: manifest?.project ?? null,
+    runtime: manifest?.runtime ?? null,
+    modules,
+    contracts,
+  }
+  if (readOnlySummaryCache.size >= 32) readOnlySummaryCache.delete(readOnlySummaryCache.keys().next().value)
+  readOnlySummaryCache.set(cwd, { manifestStamp, contractsStamp, at: now, summary })
+  return summary
+}
+
 /**
  * Read a contract by ID from devkit.
  * @param {string} cwd

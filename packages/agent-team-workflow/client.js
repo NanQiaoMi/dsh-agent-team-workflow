@@ -5114,6 +5114,8 @@ window.__ModuleLoader__.load({
       const copyTimerRef = React.useRef(null)
       /** Guards against a second POST while the first message is in flight. */
       const memberSendRef = React.useRef(null)
+      /** ETag of the open member view, for If-None-Match/304 polling. */
+      const memberEtagRef = React.useRef('')
       /** Board root, used to reach the conversation scrollport on mount. */
       const rootRef = React.useRef(null)
       /** Flow map scroll viewport + canvas, for fit-to-width and drag-pan. */
@@ -5298,20 +5300,33 @@ window.__ModuleLoader__.load({
 
       // The member view is not part of the snapshot, so it is fetched from the
       // member route and refreshed on every poll tick while the drawer is open.
+      // It revalidates with If-None-Match; a 304 skips parsing and state writes,
+      // and a hidden page or closed drawer makes no request at all.
       React.useEffect(() => {
         if (memberName === null || sessionId === '') return undefined
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return undefined
         let disposed = false
         setMemberLoading(true)
         const url = MEMBER_PATH + '?session=' + encodeURIComponent(sessionId) + '&name=' + encodeURIComponent(memberName)
-        fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' } })
+        const headers = { accept: 'application/json' }
+        if (memberEtagRef.current !== '') headers['if-none-match'] = memberEtagRef.current
+        fetch(url, { credentials: 'same-origin', headers })
           .then((response) => {
-            if (!response || response.ok !== true) {
-              throw new Error('HTTP ' + String(response && response.status !== undefined ? response.status : '?'))
+            if (!response) throw new Error('member view unavailable')
+            const status = response.status !== undefined ? response.status : 200
+            if (status === 304) {
+              if (!disposed) setMemberLoading(false)
+              return null
             }
+            if (response.ok !== true) {
+              throw new Error('HTTP ' + String(status))
+            }
+            const etag = response.headers && typeof response.headers.get === 'function' ? response.headers.get('etag') : null
+            if (typeof etag === 'string' && etag.length > 0) memberEtagRef.current = etag
             return response.json()
           })
           .then((data) => {
-            if (disposed) return
+            if (disposed || data === null) return
             if (!data || typeof data !== 'object' || data.ok !== true || !isRecord(data.member)) {
               throw new Error(str(data && data.error, 'member view unavailable'))
             }
@@ -5389,6 +5404,7 @@ window.__ModuleLoader__.load({
         openMember: (name) => {
           const value = str(name)
           if (value === '') return
+          memberEtagRef.current = ''
           setSelectedItemId(null)
           setMemberName(value)
           setMemberView(null)
@@ -5400,6 +5416,7 @@ window.__ModuleLoader__.load({
           setDevkitOpen(false)
         },
         closeMember: () => {
+          memberEtagRef.current = ''
           setMemberName(null)
           setMemberView(null)
           setMemberError(null)
