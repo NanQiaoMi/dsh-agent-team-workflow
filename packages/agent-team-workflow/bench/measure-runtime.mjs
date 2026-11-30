@@ -187,6 +187,17 @@ async function createGitCounter() {
   await chmod(shim, 0o755)
   const previousPath = process.env.PATH ?? ''
   process.env.PATH = `${dir}:${previousPath}`
+  // A freshly written script pays the OS executable-scan cost on its first
+  // run (2.8-3.1s observed on macOS). Warm the shim up before callers start
+  // their timers, otherwise the first git call inside a measured block
+  // absorbs that cost and the reported duration is off by seconds.
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore' })
+  } catch {
+    // Warmup is best-effort; the shim still forwards every real call.
+  }
+  // Keep the warmup call out of the log even if a caller forgets to reset.
+  await writeFile(logPath, '')
   const lines = async () => (await readFile(logPath, 'utf8')).split('\n').filter(Boolean)
   return {
     enabled: true,

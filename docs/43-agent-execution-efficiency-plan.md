@@ -180,6 +180,19 @@
 - 不传 `repo` 的旧调用方仍走完整 `gitStatus` 路径；`autoMergeApprovedWorktree` 新增 `headSha` 返回值，供批处理更新 run HEAD。
 - 新增 2 条测试（`test/git.test.mjs` 的 `gitRepoContext`、`test/pr3-performance.test.mjs` 的上下文复用），全量 **370/370** 通过；runtime bench 的 `approval.git-calls` 预算由 28 收紧到 **12**，10 项结构性门禁全绿。
 
+> 注：本节 duration 是单次观测。后续发现 bench 的 git shim 首次执行会额外付出 2.8–3.1s 的系统扫描成本；已修复计时方式并重采，见 §2.1.8。940→825ms 不再作为收益结论。
+
+#### 2.1.8 Bench 计时完整性修复（2026-11-30，Node 22.14 / macOS）
+
+| 指标 | 修复前（受污染单次） | 预热后重采 | 说明 |
+|---|---:|---:|---|
+| `approval.duration.2-items` | 5,397–7,850 ms | **467–864 ms** | 首次 shim 执行多出约 2.8–3.1s |
+| `provision.duration.4-items` | 4,872–9,381 ms | **352–656 ms** | 同上 |
+
+- `bench/measure-runtime.mjs` 的 `createGitCounter` 在写入 shim 后先执行一次 `git --version` 预热，随后清空计数日志；调用方的计时块不再包含系统对新脚本的一次性扫描成本。
+- 结构性计数与预算不变（17 项指标、10 项 gate 全绿）；耗时仍只记录、不 gate。
+- 新采集原始输出：`docs/evidence/live-v25/bench-runtime-warmed.txt`；原 `bench-runtime.txt` 保留为 v2.5 历史采集。
+
 ### 2.2 明确不做（Non-Goals）
 
 - **不降低验证强度**：缓存只在 `(tree SHA, command, cwd)` 完全一致且缓存未过期时复用；失败结果只做 60s 短缓存，且不会污染成功结果；脏工作区不落缓存；`deep` 评审仍可要求抽检。
@@ -487,6 +500,7 @@
 | **PR-6** | `perf/state-hygiene-and-dispatch-governor` | Track C3 + F + G：冷数据默认策略评估、并发阀门、标准评审复用（默认关） | `lib/config.js`、`lib/dispatch-governor.js`、`lib/orchestrator.js`、`lib/protocol.js`、`lib/worktree-manager.js`、`lib/tools/execution-and-review.js`、`lib/tools/plan-and-gate.js`、测试 | C3 评估：20-item 314,880B（≤400,000）；F：6 item + cap2 首轮 2 条、释放后补发 1 条；G1：flag 关闭/standard 匹配时提示，HEAD 探测按需；全量 368/368 绿 |
 | **PR-7** | `docs/v25-efficiency-evidence` | 证据归档与收尾：结构性 bench 原始输出、live run 采集协议、`docs/42` 路线图标记、AGENTS/DECISIONS 同步 | `docs/evidence/live-v25/*`、`docs/42-*.md`、`AGENTS.md`、`docs/DECISIONS.md` | `docs/evidence/live-v25/` 归档真实 bench 与门禁输出；live run A/B 按 `live-run-capture.md` 待采集（不伪造）；全套 6 道门禁绿 |
 | **后续** | `perf/approval-git-probe-reuse` | 补齐 PR-3 未达的批准路径目标：批内复用 repo/branch/run-head 探针 | `lib/git.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`bench/measure-runtime.mjs`、`test/git.test.mjs`、`test/pr3-performance.test.mjs` | `approval.git-calls.2-items` 17→12（预算收紧到 12）；全量 370/370；6 道门禁绿 |
+| **后续** | `perf/bench-timing-warmup` | 修复 runtime bench 计时污染：预热 git shim 后重采墙钟 | `bench/measure-runtime.mjs`、`docs/evidence/live-v25/bench-runtime-warmed.txt`、`docs/43-*.md`、`docs/DECISIONS.md`、`AGENTS.md` | shim 预热后 approval/provision duration 回落到亚秒级；17 项指标 / 10 项 gate 不变且全绿；原始输出入库 |
 
 依赖关系：PR-1 先行为其它 PR 提供基线；PR-2 与 PR-3 可并行开发（文件重叠少，但都在 `execution-and-review.js`/`worktree-manager.js`，建议串行合并）；PR-4/PR-5 独立；PR-6 之后由 PR-7 堆叠做证据与文档收尾。
 

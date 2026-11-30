@@ -48,7 +48,7 @@
 | 20-item 热态状态体积 | **314,880 B** | ≤400,000 / 700,000 |
 | 20-item 状态读取 / 写入 | **1.4 ms / 4.4 ms** | 仅记录 |
 
-耗时类指标是单次观测，只作信息参考；CI 只对结构性计数与字节数设硬门槛。
+耗时类指标是单次观测，只作信息参考；CI 只对结构性计数与字节数设硬门槛。runtime bench 中由 git shim 计数的耗时另有首次执行扫描成本，已预热后重采，见 §7；本表保留 v2.5 原始采集。
 
 ## 3. 与 v2.1 基线的方向性对比
 
@@ -102,3 +102,16 @@ v2.5 合并后，批准路径改为批内复用 repo root / current branch / run
 `approval.git-calls.2-items` 从 **17** 降到 **12**，runtime bench 预算同步收紧到 12；
 其余结构指标不变。详见 `docs/43` §2.1.7 与 ADR-009。本节不覆盖上文的 v2.5 原始采集：
 `bench-runtime.txt` 仍保留当时 17 次调用的历史输出。
+
+## 7. Bench 计时修复（2026-11-30）
+
+runtime bench 的 git 计数器通过临时目录里的 `git` shim 记录每次子进程。macOS 对新建可执行脚本的首次执行会做一次系统扫描，实测额外耗时 **2.8–3.1s**；这段成本被计入了 `provision.duration` 与 `approval.duration`，使后续复跑的墙钟数据不可比。
+
+修复：`createGitCounter` 在返回前用一次 `git --version` 预热 shim，随后清空计数日志；调用方的计时块不再包含扫描成本。结构性计数不变，耗时仍只记录、不 gate。
+
+| 指标 | 修复前（受污染单次） | 预热后重采 |
+|---|---:|---:|
+| `provision.duration.4-items` | 4,872–9,381 ms | **352–656 ms** |
+| `approval.duration.2-items` | 5,397–7,850 ms | **467–864 ms** |
+
+原始输出见 [`bench-runtime-warmed.txt`](bench-runtime-warmed.txt)。原 `bench-runtime.txt` 保留为 v2.5 历史采集；`docs/43` §2.1.7 的 940→825ms 是同一噪声下的单次观测，不再作为收益结论。

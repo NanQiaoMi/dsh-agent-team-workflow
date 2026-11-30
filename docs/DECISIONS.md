@@ -65,6 +65,7 @@ This file records key architectural choices and trade-offs across the repository
   2. **Live run A/B**: real DSH/model runs comparing token usage and wall-clock under the same fixture, provider, model, task, and member configuration, with at least 3 runs per side, reporting median and min–max.
 - **Rationale**: Structural counters are reproducible and gate-able but do not prove model-level token or wall-clock savings; live runs are noisy and environment-dependent but are the only valid evidence for end-to-end efficiency. Conflating them invites fabricated or misleading conclusions.
 - **Rule**: A live-run conclusion may only be written after following `docs/evidence/live-v25/live-run-capture.md`; until then the item stays explicitly pending. If `state.usage` is unavailable for a run, its token metrics are "not available", never zero.
+- **Rule (bench timing)**: A bench that shims or wraps an executable must warm the wrapper up before any timer starts. A freshly written script can pay a multi-second OS scan cost on first execution (2.8–3.1s observed on macOS); that cost is harness overhead, never product duration.
 
 ## ADR-009: Approval Merge Probe Reuse (v2.5 follow-up)
 
