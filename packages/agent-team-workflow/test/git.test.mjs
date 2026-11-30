@@ -772,9 +772,11 @@ test('gitPrInspect retrieves PR metadata, files, reviews, checks, truncates long
 })
 
 test('the module never forces, amends or rewrites history', async () => {
-  const source = await readFile(SOURCE_URL, 'utf8')
+  // PR-9A split lib/git.js into lib/git/*.js; the invariants apply to all of it.
+  const sourceFiles = [SOURCE_URL, ...['core.js', 'repo.js', 'pr.js', 'worktree.js'].map((name) => new URL(`../lib/git/${name}`, import.meta.url))]
+  const sources = await Promise.all(sourceFiles.map((url) => readFile(url, 'utf8')))
   // Look at code only, not at the comments that document the safety rules.
-  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+  const code = sources.join('\n').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
   const execSource = await readFile(EXEC_SOURCE_URL, 'utf8')
   const execCode = execSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
   // No history-rewriting or history-skipping flags anywhere in the argv.
@@ -790,7 +792,7 @@ test('the module never forces, amends or rewrites history', async () => {
   assert.equal(code.includes("'-c'"), true)
   // git itself is always spawned as an argv array (the runner lives in
   // lib/exec.js since PR-4), and push has no force form.
-  assert.equal(code.includes("from './exec.js'"), true)
+  assert.equal(/from '\.\.?\/exec\.js'/.test(code), true)
   assert.equal(execCode.includes('execFile('), true)
   assert.equal(code.includes("['push', '-u', remote, branch]"), true)
 })
