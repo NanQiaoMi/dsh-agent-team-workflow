@@ -190,7 +190,8 @@ function worktreeLine(item) {
 Its branch is "${branch}" (already checked out there). Paths in your write scope and in the report are relative to that worktree directory, not the Lead's checkout. Never edit the Lead's checkout; commit with team_flow_git {action:"commit", item_id:"${item.id}"} and let the Lead merge the branch.`
 }
 
-export function renderWorkerBrief(state, item, reviewing = [], contextMode = 'fresh') {
+export function renderWorkerBrief(state, item, reviewing = [], contextMode = 'fresh', options = {}) {
+  const workspaceMap = typeof options?.workspaceMap === 'string' ? options.workspaceMap.trim() : ''
   const lead = 'lead'
   const blockers = item.blockedBy.length === 0 ? '(none)' : item.blockedBy.join(', ')
   const failureMode = item.evidenceOptional === true ? 'This item is marked evidence-optional: state what you verified and what you could not verify.' : 'At least one real command with an integer exit code is mandatory for this item.'
@@ -214,7 +215,10 @@ ${bullets(item.definitionOfDone)}
 Write scope — you may create or modify ONLY these workspace-relative paths:
 ${bullets(item.writeScopes, 'no explicit scope (stay minimal and say what you touched)')}
 Do not modify anything outside this scope. Other members are editing their own scopes concurrently; overlapping edits corrupt the run.
-${worktreeLine(item)}
+${worktreeLine(item)}${workspaceMap.length === 0 ? '' : `
+
+# Workspace quick map (read-only, generated at dispatch)
+${workspaceMap}`}
 
 Dependencies: ${blockers}. Do not start until dependencies are approved (Orchestrator dispatches when unblocked).
 Backing shared task: ${item.taskId ?? '(none)'} — automatically claimed upon dispatch (inspect details via team_task_get if needed). You may begin implementation immediately.
