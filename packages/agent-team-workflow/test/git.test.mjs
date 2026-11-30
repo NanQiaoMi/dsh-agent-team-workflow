@@ -196,6 +196,18 @@ test('gitRepoContext returns only the root and current branch', async () => {
   })
 })
 
+test('gitRepoContext reads root and branch in one git call', async () => {
+  const calls = []
+  const exec = async (file, args) => {
+    calls.push({ file, args: [...args] })
+    return { exitCode: 0, stdout: '/tmp/repo\nagentteam/test\n', stderr: '' }
+  }
+  const context = await Git.gitRepoContext({ cwd: '/tmp/repo', exec })
+  assert.deepEqual(context, { ok: true, root: '/tmp/repo', branch: 'agentteam/test' })
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].args, ['rev-parse', '--show-toplevel', '--abbrev-ref', 'HEAD'])
+})
+
 test('gitStatus separates staged, unstaged and untracked changes', async () => {
   await withRepo(async ({ repo }) => {
     await writeFile(join(repo, 'README.md'), '# changed\n')

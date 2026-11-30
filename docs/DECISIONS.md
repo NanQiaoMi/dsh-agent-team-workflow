@@ -69,6 +69,6 @@ This file records key architectural choices and trade-offs across the repository
 
 ## ADR-009: Approval Merge Probe Reuse (v2.5 follow-up)
 
-- **Decision**: Resolve the repository root, current branch, and run-branch HEAD once per approval-merge batch (`gitRepoContext` + `createApprovalMergeContext`) and pass that mutable context through `autoMergeApprovedWorktree`. Per-item worktree dirty checks, presync, and the merge itself are unchanged; callers that do not pass a context keep the full `gitStatus` path.
+- **Decision**: Resolve the repository root, current branch, and run-branch HEAD once per approval-merge batch (`gitRepoContext` + `createApprovalMergeContext`) and pass that mutable context through `autoMergeApprovedWorktree`. `gitRepoContext` reads root and branch in one `git rev-parse` process, and the approval tool path reuses the same context instead of a full `gitStatus`. Per-item worktree dirty checks, presync, and the merge itself are unchanged; callers that do not pass a context keep the full `gitStatus` path.
 - **Rationale**: The runtime bench measured 17 git subprocesses for two approvals; six were repeated `gitStatus` probes (root, porcelain summary, remote) and two were repeated run-head reads. Reusing batch context reaches the documented ≤12 target without weakening safety.
 - **Trade-off**: The context is mutated after each successful merge (`branch`, `runHeadSha`); it must not be shared across runs, and a failed merge leaves it unadvanced so the next item pays one extra branch probe instead of risking a wrong-branch merge.

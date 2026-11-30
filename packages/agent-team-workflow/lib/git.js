@@ -457,6 +457,16 @@ export async function gitRepoContext(input = {}) {
   try {
     const cwd = textOf(input.cwd).trim()
     if (cwd.length === 0) return fail('gitRepoContext needs a cwd (repository path)')
+    // One process returns both values: toplevel first, then the branch name.
+    // `--abbrev-ref` applies to the revisions that follow it, so HEAD is last.
+    const combined = await git(input.exec, cwd, ['rev-parse', '--show-toplevel', '--abbrev-ref', 'HEAD'])
+    if (combined.exitCode === 0) {
+      const lines = combined.stdout.split('\n').map((line) => line.trim()).filter((line) => line.length > 0)
+      const root = lines[0] ?? ''
+      if (root.length > 0) return ok({ root, branch: lines[1] ?? '' })
+    }
+    // An unborn HEAD (fresh `git init`) fails the combined probe; keep the
+    // two-step path so the root is still reported with an empty branch.
     const root = await repoRoot(input.exec, cwd)
     if (root === null) return fail(`"${cwd}" is not a git repository`)
     const branch = await currentBranch(input.exec, root)

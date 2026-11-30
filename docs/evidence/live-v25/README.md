@@ -115,3 +115,11 @@ runtime bench 的 git 计数器通过临时目录里的 `git` shim 记录每次�
 | `approval.duration.2-items` | 5,397–7,850 ms | **467–864 ms** |
 
 原始输出见 [`bench-runtime-warmed.txt`](bench-runtime-warmed.txt)。原 `bench-runtime.txt` 保留为 v2.5 历史采集；`docs/43` §2.1.7 的 940→825ms 是同一噪声下的单次观测，不再作为收益结论。
+
+## 8. 批准上下文探针合并（2026-11-30）
+
+`gitRepoContext` 改为一次 `git rev-parse --show-toplevel --abbrev-ref HEAD` 同时读取 repo root 与当前分支；审批工具路径也复用 `createApprovalMergeContext`，替代完整 `gitStatus` 的三次探测。runtime bench 的 `approval.git-calls.2-items` 从 12 降到 **11**，`approval.state-reads` 保持 **1**。
+
+同时按实测收紧 runtime 预算：reconcile 状态读 10→5、provision 状态写 2→1、provision git 20→12、approval 状态读 2→1、approval git 12→11。
+
+原始输出见 [`bench-runtime-approval-context.txt`](bench-runtime-approval-context.txt)。

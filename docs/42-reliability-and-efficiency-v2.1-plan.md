@@ -276,6 +276,7 @@ perf/runtime-bench-and-metrics
 | **PR-7** | 本 PR | `docs/v25-efficiency-evidence` | 证据归档、路线图与 AGENTS/DECISIONS 同步 | `docs/evidence/live-v25/`；368/368、三包与 bench 全绿 |
 | **后续** | 待开 | `perf/approval-git-probe-reuse` | 批准路径批内复用 repo/branch/run-head 探针 | approval git 17→12（预算收紧到 12）；370/370 |
 | **后续** | 待开 | `perf/bench-timing-warmup` | 修复 runtime bench 计时污染并重采墙钟 | shim 预热后 approval/provision duration 回落到亚秒级；结构性门禁不变 |
+| **后续** | 待开 | `perf/approval-context-compaction` | 合并批准上下文探针并收紧 runtime 预算 | approval git 12→11（预算 11）；reconcile/provision/approval 预算按实测收紧；371/371 |
 
 ### v2.5 终态验收进度
 
