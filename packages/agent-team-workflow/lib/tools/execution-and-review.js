@@ -2,13 +2,10 @@
  * Work reporting, review submission, finding responses, and escalation tools.
  */
 
+import { maybeConcludeTurn } from '../actionable.js'
 import { validateItemHandoff } from '../devkit.js'
-import {
-  approvedMessage,
-  changesRequestedMessage,
-  reReviewRequestMessage,
-  reviewRequestMessageWithHead,
-} from '../protocol.js'
+import { reReviewRequestMessage, reviewRequestMessageWithHead } from '../protocol.js'
+import { notifyOwnerAfterVerdict } from '../review-notify.js'
 import { classifyDiffRisk, normalizeDodChecks } from '../review-policy.js'
 import { secondsToMs, verifyWithCache } from '../verify-cache.js'
 import * as W from '../workflow.js'
@@ -385,6 +382,8 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           artifacts: {},
         })
         triggerOrchestrator(agent)
+        // Terminal turn (opt-in): failures above throw, so only success arrives.
+        maybeConcludeTurn({ exec, settings, state, name: membership.name, exceptItemId: item.id })
         const contractWarnings = contractValidation && !contractValidation.ok
           ? [contractValidation.error || `contract "${contractValidation.contractId}" missing methods: [${contractValidation.missing.join(', ')}]`]
           : []
@@ -453,6 +452,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           item_status: { type: 'string' },
           next_reviewer: {},
           notified: { type: 'array', items: { type: 'string' } },
+          wake_suppressed: { type: 'array', items: { type: 'string' } },
           sync_warnings: { type: 'array', items: { type: 'string' } },
           next_actions: { type: 'array', items: { type: 'string' } },
         },
@@ -568,17 +568,13 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           if (reopened !== null) syncWarnings.push(reopened)
         }
         const notified = []
+        const wakeSuppressed = []
         const teamKey = state.teamId ?? store.teamIdOf?.(agent) ?? agent.id
-        if (item.status === W.ITEM_STATUS.CHANGES_REQUESTED) {
-          const failure = settings.autoNotify ? await sendPeer(ctx, agent, item.owner, changesRequestedMessage(state, item, outcome.review), exec.signal) : null
-          if (failure === null && settings.autoNotify) {
-            notified.push(item.owner)
-            orchestrator?.markNotified?.(teamKey, 'wake-worker', item.owner, item.id, state.rev)
-          } else if (failure !== null) syncWarnings.push(failure)
-        } else if (item.status === W.ITEM_STATUS.APPROVED) {
-          const failure = settings.autoNotify ? await sendPeer(ctx, agent, item.owner, approvedMessage(state, item, outcome.review), exec.signal) : null
-          if (failure === null && settings.autoNotify) notified.push(item.owner)
-          else if (failure !== null) syncWarnings.push(failure)
+        await notifyOwnerAfterVerdict({
+          send: (target, text) => sendPeer(ctx, agent, target, text, exec.signal),
+          settings, state, item, review: outcome.review, teamKey, notified, wakeSuppressed, syncWarnings, orchestrator,
+        })
+        if (item.status === W.ITEM_STATUS.APPROVED) {
           state = await mergeAndProvisionAfterApproval({ cwd: store.workingDir(agent), state, itemId: item.id, agent, store, orchestrator })
         }
         if (outcome.nextReviewOpened === true && outcome.nextReviewer !== null && outcome.nextReviewer !== undefined) {
@@ -602,12 +598,15 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           artifacts: {},
         })
         triggerOrchestrator(agent)
+        // Terminal turn (opt-in): failures above throw, so only success arrives.
+        maybeConcludeTurn({ exec, settings, state, name: membership.name, exceptItemId: item.id })
         return {
           item_id: item.id,
           verdict: outcome.review.verdict,
           item_status: item.status,
           next_reviewer: outcome.nextReviewer ?? null,
           notified,
+          wake_suppressed: wakeSuppressed,
           sync_warnings: syncWarnings,
           next_actions: status.next_actions,
         }

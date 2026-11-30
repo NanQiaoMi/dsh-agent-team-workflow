@@ -99,6 +99,8 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `presetToolPruning` | `true` | 在 `fast-fix` 等轻量预设下按协作活跃度裁剪冗余工具 Schema |
 | `toolSurfaceStrategy` | `stable` | 工具面策略：`stable` 一次注册角色全量矩阵（运行中零变更，提示前缀稳定）；`dynamic` 保留阶段裁剪；`defer` 把暂不需要的工具标记 `deferLoading`（实验性，待实测） |
 | `compactToolHistory` | `true` | 只读工具结果超过 8000 字符或同 `rev` 重复调用时，在生成时替换为紧凑摘要（不改写历史前缀） |
+| `suppressNoOpWakeups` | `true` | 批准某成员的最后一项且其无其他待办/待审时，只写看板与事件流，不再发消息唤醒空转一轮 |
+| `autoConcludeTerminalTools` | `false` | 汇报/评审成功且无其他待办时调用 `exec.concludeTurn()` 结束本轮（Probe-5 仅 host 侧验证，保持 opt-in） |
 
 无 `Config` 导出（避免 schemastery 依赖）；配置在 `resolveSettings` 中收敛并夹紧范围，生效值回显在 `team_flow_status.settings`。
 
