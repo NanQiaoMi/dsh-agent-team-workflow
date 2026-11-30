@@ -98,6 +98,7 @@ export function registerGitGraphRoute({ connection, ctx, config = {} }) {
         const snapshot = await getGitSnapshot(cwd, limit, {
           enableCache: config.enableCache !== false,
           cacheTtlMs: config.cacheTtlMs,
+          probeWorktrees: config.worktreeAwareness !== false,
           signal: request.signal,
         })
         const etag = snapshotEtag(snapshot, limit)

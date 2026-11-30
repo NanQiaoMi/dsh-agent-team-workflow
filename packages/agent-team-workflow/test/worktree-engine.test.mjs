@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -24,6 +24,7 @@ import { createStore } from '../lib/store.js'
 import { buildTools } from '../lib/tools.js'
 import * as Git from '../lib/git.js'
 import { autoMergeApprovedWorktree, getWorktreeDiffSummary } from '../lib/worktree-manager.js'
+import { pruneOrphanWorktrees, worktreeConflictMessage } from '../lib/worktree-gc.js'
 
 function realExec(file, args, options = {}) {
   return new Promise((resolvePromise) => {
@@ -1708,4 +1709,52 @@ test('autoPresyncWorktree aborts cleanly on real conflict and respects autoPresy
     assert.equal(mergedT2.git?.worktreePresyncedAt, undefined)
     assert.equal(state.events.some((ev) => ev.type === 'git/worktree-presynced'), false)
   })
+})
+
+test('pruneOrphanWorktrees removes expired tmp files and vanished worktree registrations', async () => {
+  await withRepo(async ({ repo }) => {
+    const teamDir = join(repo, '.agentteam', 'teams', 't1')
+    await mkdir(teamDir, { recursive: true })
+    const stale = join(teamDir, 'state.json.tmp')
+    const fresh = join(teamDir, 'report.md.tmp')
+    await writeFile(stale, 'old')
+    await writeFile(fresh, 'new')
+    const old = new Date(Date.now() - 2 * 60 * 60_000)
+    await utimes(stale, old, old)
+
+    const gonePath = join(repo, 'gone')
+    await gitRun(repo, ['worktree', 'add', '-q', '-b', 'gone-branch', gonePath])
+    await rm(gonePath, { recursive: true, force: true })
+    assert.match(await gitRun(repo, ['worktree', 'list']), /gone/)
+
+    const result = await pruneOrphanWorktrees({ cwd: repo, state: { settings: {} } })
+    assert.equal(result.ok, true)
+    assert.deepEqual(result.removed, [join('teams', 't1', 'state.json.tmp')])
+    await assert.rejects(readFile(stale))
+    assert.equal(await readFile(fresh, 'utf8'), 'new')
+    assert.doesNotMatch(await gitRun(repo, ['worktree', 'list']), /gone/)
+  })
+})
+
+test('pruneOrphanWorktrees is a no-op when orphanWorktreeGc is false', async () => {
+  await withRepo(async ({ repo }) => {
+    const teamDir = join(repo, '.agentteam', 'teams', 't1')
+    await mkdir(teamDir, { recursive: true })
+    const stale = join(teamDir, 'state.json.tmp')
+    await writeFile(stale, 'old')
+    const old = new Date(Date.now() - 2 * 60 * 60_000)
+    await utimes(stale, old, old)
+    const result = await pruneOrphanWorktrees({ cwd: repo, state: { settings: { orphanWorktreeGc: false } } })
+    assert.equal(result.skipped, true)
+    assert.equal(await readFile(stale, 'utf8'), 'old')
+  })
+})
+
+test('worktreeConflictMessage names the conflicted files, bounded to eight', () => {
+  const files = Array.from({ length: 10 }, (_, index) => `src/file-${index}.js`)
+  const msg = worktreeConflictMessage({ id: 'W1', subject: 'demo', git: { worktreeMergeError: 'merge failed', worktreeConflictedFiles: files } }, 'main')
+  assert.match(msg, /into branch "main"/)
+  assert.match(msg, /Conflicted files: src\/file-0\.js, .*src\/file-7\.js \(\+2 more\)/)
+  assert.doesNotMatch(msg, /file-8\.js/)
+  assert.match(msg, /Error: merge failed/)
 })

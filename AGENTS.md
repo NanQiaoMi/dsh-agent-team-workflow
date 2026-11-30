@@ -33,7 +33,11 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── exec.js             # Shared child-process runner: timeout + cooperative AbortSignal + SIGTERM/SIGKILL
     │   │   ├── verify-cache.js     # Content-addressed verify cache (tree SHA + command + cwd)
     │   │   ├── verify-command.js   # Verify command normalization shared by git verify, cache & integration gate
+    │   │   ├── verify-diagnostics.js # Failure signal lines (assertions, stacks, conflict markers) under a fixed budget
+    │   │   ├── host-verify.js      # Host-side verify snapshot on report + failing-command diagnostics
     │   │   ├── worktree-manager.js # Lazy Wave 1+ worktrees, auto-commit, auto-presync, integration verify
+    │   │   ├── worktree-gc.js      # Orphan worktree registration prune, stale .tmp sweep, conflict wake message
+    │   │   ├── workspace-map.js    # Read-only worker brief digest: scope files, test command, devkit modules
     │   │   ├── protocol.js         # Role policies, briefs, stall nudges, report rendering
     │   │   ├── presentation.js     # Host-local presentCall/presentResult cards (richToolPresentation, opt-in)
     │   │   ├── actionable.js       # "member still has work?" query for wake suppression & terminal turns
@@ -53,11 +57,11 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── tool-guard.js       # Team role subject resolver for tool-guard-kit
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 32 Node test suites (*.test.mjs)
+    │   └── test/                   # 34 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
-    │   ├── lib/git-engine.js       # Porcelain v2 parser, DAG layout, snapshot/commit inspection
+    │   ├── lib/git-engine.js       # Porcelain v2 parser, DAG layout, snapshot/commit inspection, multi-worktree list
     │   └── test/                   # 4 Node test suites (*.test.mjs)
     └── tool-guard-kit/             # Reusable per-agent tool sandbox (@local/dsh-tool-guard-kit)
         ├── index.js                # Policy-driven ctx.tools.guard wrapper + audit ring buffer

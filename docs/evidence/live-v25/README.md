@@ -136,4 +136,4 @@ runtime bench 的 git 计数器通过临时目录里的 `git` shim 记录每次�
 
 `provisionWorktrees` 只需要仓库 root，却先跑了一次完整 `gitStatus`（root、porcelain 摘要、remote 三次探测），随后每个 `git worktree add` 内部又各自探测一次 root。改为一次 `gitRepoContext` 拿 root，并通过 `gitWorktreeAdd` 新增的可选 `root` 入参传给每次 add。
 
-4 个 worktree 的 git 子进程从 **12** 降到 **6**（`1 + 4×1 + 1`），worktree 数量（4）与状态写次数（1）不变。原始输出见 [`bench-runtime-provision-probe-reuse.txt`](bench-runtime-provision-probe-reuse.txt)，决策记录见 ADR-017。
+4 个 worktree 的 git 子进程从 **12** 降到 **6**（`1 + 4×1 + 1`），worktree 数量（4）与状态写次数（1）不变。原始输出见 [`bench-runtime-provision-probe-reuse.txt`](bench-runtime-provision-probe-reuse.txt)，决策记录见 ADR-019。

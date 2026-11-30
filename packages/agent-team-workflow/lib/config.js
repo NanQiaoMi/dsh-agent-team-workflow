@@ -135,6 +135,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   toolSurfaceStrategy: 'stable',
   /** Replace over-threshold read-only tool results with a compact stub at creation time. */
   compactToolHistory: true,
+  /** Append a read-only workspace quick map (test command, devkit modules, scope files) to worker briefs. */
+  briefContextDigest: true,
+  /** Keep failure signal lines (not just the tail) of verify/merge output, within the same budget. */
+  structuredFailureDiagnostics: true,
+  /** Prune orphaned worktree registrations and stale `.agentteam` temp files before planning. */
+  orphanWorktreeGc: true,
   /** Treat reported files outside declared write scopes as a hard gate failure. */
   strictScopes: false,
   /** Treat contract mismatches in handoff packets as a hard gate failure. */
@@ -446,6 +452,9 @@ export function resolveSettings(raw = {}) {
       ? readString(config.toolSurfaceStrategy, '', 16)
       : DEFAULT_SETTINGS.toolSurfaceStrategy,
     compactToolHistory: readBool(config.compactToolHistory, DEFAULT_SETTINGS.compactToolHistory),
+    briefContextDigest: readBool(config.briefContextDigest, DEFAULT_SETTINGS.briefContextDigest),
+    structuredFailureDiagnostics: readBool(config.structuredFailureDiagnostics, DEFAULT_SETTINGS.structuredFailureDiagnostics),
+    orphanWorktreeGc: readBool(config.orphanWorktreeGc, DEFAULT_SETTINGS.orphanWorktreeGc),
     strictScopes: readBool(config.strictScopes, DEFAULT_SETTINGS.strictScopes),
     strictContracts: readBool(config.strictContracts, DEFAULT_SETTINGS.strictContracts),
     enforceWriteScopes: readBool(config.enforceWriteScopes, DEFAULT_SETTINGS.enforceWriteScopes),
@@ -539,6 +548,9 @@ export function runSettings(settings) {
     maxReviewRounds: settings.maxReviewRounds,
     maxParallelItems: settings.maxParallelItems,
     workerContext: settings.workerContext,
+    briefContextDigest: settings.briefContextDigest,
+    structuredFailureDiagnostics: settings.structuredFailureDiagnostics,
+    orphanWorktreeGc: settings.orphanWorktreeGc,
     strictScopes: settings.strictScopes,
     strictContracts: settings.strictContracts,
     enforceWriteScopes: settings.enforceWriteScopes,

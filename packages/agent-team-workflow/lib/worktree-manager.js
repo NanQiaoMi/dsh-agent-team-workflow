@@ -13,6 +13,7 @@ import { execFile } from 'node:child_process'
 import path from 'node:path'
 import * as G from './git.js'
 import { normalizeVerifyCommands } from './verify-command.js'
+import { diagnoseFailureOutput } from './verify-diagnostics.js'
 import { resolveTreeSha, secondsToMs, verifyWithCache } from './verify-cache.js'
 import * as W from './workflow.js'
 
@@ -430,6 +431,7 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
         fromBranch: state.git.branch,
         abortOnConflict: true,
         trustBranches: true,
+        diagnostics: state.settings?.structuredFailureDiagnostics !== false,
       })
       if (syncRes.ok === true && syncRes.merged === true) {
         presynced = true
@@ -451,6 +453,7 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
     into: state.git.branch,
     method: 'squash',
     message: `agentteam(${item.id}): auto-merge worktree ${item.git.worktreeBranch}`,
+    diagnostics: state.settings?.structuredFailureDiagnostics !== false,
   })
   if (merged.ok !== true) {
     if (typeof merged.error === 'string' && /nothing to commit/i.test(merged.error)) {
@@ -771,6 +774,7 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cache
       treeSha,
       keyCwd: cwd,
       allowDirty,
+      diagnostics: settings.structuredFailureDiagnostics !== false,
       signal,
     })
     const durationMs = Date.now() - startedAt
@@ -785,8 +789,11 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cache
     const summary = failing.length > 0
       ? failing
           .map((r) => {
-            const tail = String(r.outputTail ?? '').slice(-250).trim()
-            return tail.length > 0 ? `${r.command} (exit ${r.exitCode}): ${tail}` : `${r.command} (exit ${r.exitCode})`
+            const raw = String(r.outputTail ?? '')
+            const excerpt = (settings.structuredFailureDiagnostics !== false
+              ? diagnoseFailureOutput(raw, { max: 500 })
+              : raw.slice(-500)).trim()
+            return excerpt.length > 0 ? `${r.command} (exit ${r.exitCode}): ${excerpt}` : `${r.command} (exit ${r.exitCode})`
           })
           .join('; ')
       : (verified.error ?? 'integration verification failed')

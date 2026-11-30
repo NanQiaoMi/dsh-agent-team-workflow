@@ -22,6 +22,7 @@
 
 import { runCommand } from './exec.js'
 import { normalizeVerifyCommands } from './verify-command.js'
+import { diagnoseFailureOutput } from './verify-diagnostics.js'
 
 /** Timeout for one git/gh command. */
 const GIT_TIMEOUT_MS = 60_000
@@ -56,6 +57,17 @@ function tailOf(value, max = OUTPUT_TAIL) {
   const text = textOf(value).replace(/\r\n/g, '\n').trim()
   if (text.length <= max) return text
   return `…${text.slice(-max)}`
+}
+
+/**
+ * Failure excerpt under the same budget as `tailOf`, but keeping the lines
+ * that name the failure (assertions, stack frames, conflict markers) instead
+ * of only the last `max` characters. `diagnostics === false` restores the
+ * blind tail (`structuredFailureDiagnostics: false`).
+ */
+function failureTail(value, max = OUTPUT_TAIL, diagnostics = true) {
+  if (diagnostics === false) return tailOf(value, max)
+  return diagnoseFailureOutput(textOf(value), { max })
 }
 
 /** Build a success result. */
@@ -512,6 +524,7 @@ export async function gitVerify(input = {}) {
     const timeout = Number.isFinite(input.timeoutMs) && input.timeoutMs > 0 ? Math.trunc(input.timeoutMs) : VERIFY_TIMEOUT_MS
     const concurrency = Number.isFinite(input.concurrency) && input.concurrency > 0 ? Math.max(1, Math.trunc(input.concurrency)) : 1
     const failFast = input.failFast === true
+    const diagnostics = input.diagnostics !== false
 
     const runOne = async (entry) => {
       if (signal?.aborted === true) {
@@ -523,7 +536,9 @@ export async function gitVerify(input = {}) {
       return {
         command: entry.command,
         exitCode: run.exitCode,
-        outputTail: tailOf(`${run.stdout}${run.stderr}`),
+        outputTail: run.exitCode === 0
+          ? tailOf(`${run.stdout}${run.stderr}`)
+          : failureTail(`${run.stdout}${run.stderr}`, OUTPUT_TAIL, diagnostics),
         durationMs: Math.max(0, Date.now() - startedAt),
         ...(entry.allowedFailure === true ? { allowedFailure: true } : {}),
         ...(run.aborted === true ? { aborted: true } : {}),
@@ -679,7 +694,7 @@ export async function gitMerge(input = {}) {
         }
         return fail(`merge of "${branch}" into "${into}" has conflicts; resolve them manually (the merge was aborted)`)
       }
-      return fail(`git merge failed: ${tailOf(result.stderr || result.stdout, ERROR_TAIL)}`)
+      return fail(`git merge failed: ${failureTail(result.stderr || result.stdout, ERROR_TAIL, input.diagnostics !== false)}`)
     }
     const revision = squashSha === null ? await git(input.exec, root, ['rev-parse', 'HEAD']) : null
     return ok({ sha: squashSha ?? (revision.exitCode === 0 ? revision.stdout.trim() : null), branch, into, method })
@@ -1131,7 +1146,7 @@ export async function gitWorktreeSync(input = {}) {
       )
     }
 
-    return fail(`git merge --no-edit "${fromBranch}" failed: ${tailOf(merged.stderr || merged.stdout, ERROR_TAIL)}`, {
+    return fail(`git merge --no-edit "${fromBranch}" failed: ${failureTail(merged.stderr || merged.stdout, ERROR_TAIL, input.diagnostics !== false)}`, {
       conflict: false,
       conflictedFiles: [],
       fromBranch,

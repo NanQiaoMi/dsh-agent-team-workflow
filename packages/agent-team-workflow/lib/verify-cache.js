@@ -181,6 +181,7 @@ export async function verifyWithCache({
   treeSha = null,
   keyCwd = cwd,
   allowDirty = false,
+  diagnostics = true,
   signal = null,
 } = {}) {
   const entries = normalizeVerifyCommands(commands)
@@ -229,7 +230,7 @@ export async function verifyWithCache({
   let executionError = null
   let aborted = false
   if (misses.length > 0) {
-    const run = await gitVerify({ cwd, commands: misses.map((miss) => miss.entry), timeoutMs, concurrency, failFast, signal })
+    const run = await gitVerify({ cwd, commands: misses.map((miss) => miss.entry), timeoutMs, concurrency, failFast, diagnostics, signal })
     aborted = run.aborted === true || signal?.aborted === true
     if (typeof run.error === 'string' && run.error.length > 0) executionError = run.error
     const runResults = Array.isArray(run.results) ? run.results : []
