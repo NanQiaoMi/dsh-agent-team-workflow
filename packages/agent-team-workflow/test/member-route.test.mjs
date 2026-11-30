@@ -199,3 +199,69 @@ test('GET keeps the workflow view when the transcript cannot be read', () => {
     assert.match(payload.member.transcript.error, /session log unavailable/)
   })
 })
+
+test('GET answers an unchanged member view with a bodyless 304', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createHarness(cwd)
+    const store = createStore({ ctx: harness.ctx, settings: SETTINGS })
+    await seedRun(harness, store)
+    const connection = createConnectionDouble()
+    registerMemberRoute({ connection, ctx: harness.ctx, store, settings: SETTINGS })
+    const fetchRoute = connection.registered[0].fetch
+    const url = `http://x${MEMBER_PATH}?session=session-lead&name=impl`
+
+    const first = await fetchRoute(new Request(url))
+    assert.equal(first.status, 200)
+    const etag = first.headers.get('etag')
+    assert.match(etag, /^"atwm-session-lead-impl-[0-9a-f]{12}"$/)
+    assert.equal((await first.json()).member.name, 'impl')
+
+    const second = await fetchRoute(new Request(url, { headers: { 'if-none-match': etag } }))
+    assert.equal(second.status, 304)
+    assert.equal(second.headers.get('etag'), etag)
+    assert.equal(await second.text(), '', 'a 304 must carry no body')
+  })
+})
+
+test('a changed board revision invalidates the member ETag', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createHarness(cwd)
+    const store = createStore({ ctx: harness.ctx, settings: SETTINGS })
+    await seedRun(harness, store)
+    const connection = createConnectionDouble()
+    registerMemberRoute({ connection, ctx: harness.ctx, store, settings: SETTINGS })
+    const fetchRoute = connection.registered[0].fetch
+    const url = `http://x${MEMBER_PATH}?session=session-lead&name=impl`
+
+    const first = await fetchRoute(new Request(url))
+    const etag = first.headers.get('etag')
+    const before = await first.json()
+
+    const state = await store.readState(harness.lead)
+    state.rev += 1
+    state.events.push({ at: NOW, type: 'plan/submitted', actor: 'impl', detail: 'W1' })
+    await store.writeState(harness.lead, state)
+
+    const changed = await fetchRoute(new Request(url, { headers: { 'if-none-match': etag } }))
+    assert.equal(changed.status, 200)
+    assert.notEqual(changed.headers.get('etag'), etag)
+    const after = await changed.json()
+    assert.ok(after.member.recentActivity.length >= before.member.recentActivity.length)
+    assert.equal(after.member.recentActivity.at(-1).type, 'plan/submitted')
+  })
+})
+
+test('routeCaching:false keeps the member route on the plain JSON response', () => {
+  return withWorkspace(async (cwd) => {
+    const settings = resolveSettings({ routeCaching: false })
+    const harness = createHarness(cwd)
+    const store = createStore({ ctx: harness.ctx, settings })
+    await seedRun(harness, store)
+    const connection = createConnectionDouble()
+    registerMemberRoute({ connection, ctx: harness.ctx, store, settings })
+    const response = await connection.registered[0].fetch(new Request(`http://x${MEMBER_PATH}?session=session-lead&name=impl`))
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('etag'), null, 'caching off must not emit an ETag')
+    assert.equal((await response.json()).member.name, 'impl')
+  })
+})

@@ -20,7 +20,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   ├── bench/
     │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check)
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
-    │   │   └── measure-runtime.mjs    # State I/O, git calls, stall deadline & verify cache bench (--check)
+    │   │   └── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, transcript tail-scan & git-graph subprocess bench (--check)
     │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, scan-devkit.mjs)
     │   ├── lib/
     │   │   ├── config.js           # Settings resolution, presets, reversible feature switches
@@ -30,16 +30,19 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── orchestrator.js     # Event-driven dispatcher, stall watchdog, auto-finalize
     │   │   ├── dispatch-governor.js # Worker dispatch concurrency cap (maxActiveWorkers)
     │   │   ├── watchdog-scheduler.js # Earliest-deadline scheduling for pending stall nudges
+    │   │   ├── exec.js             # Shared child-process runner: timeout + cooperative AbortSignal + SIGTERM/SIGKILL
     │   │   ├── verify-cache.js     # Content-addressed verify cache (tree SHA + command + cwd)
     │   │   ├── verify-command.js   # Verify command normalization shared by git verify, cache & integration gate
     │   │   ├── worktree-manager.js # Lazy Wave 1+ worktrees, auto-commit, auto-presync, integration verify
     │   │   ├── protocol.js         # Role policies, briefs, stall nudges, report rendering
-    │   │   ├── tool-matrix.js      # Role/preset-scoped dynamic tool pruning
+    │   │   ├── presentation.js     # Host-local presentCall/presentResult cards (richToolPresentation, opt-in)
+    │   │   ├── actionable.js       # "member still has work?" query for wake suppression & terminal turns
+    │   │   ├── tool-matrix.js      # Role/preset scoping + full role surface for stable/defer strategies
     │   │   ├── tools.js            # Thin barrel facade aggregating lib/tools/*.js
     │   │   ├── tools/              # Domain tool submodules (shared, plan-and-gate, execution-and-review, git-tools, collab-tools, devkit-tools)
     │   │   ├── thinking-router.js  # Adaptive reasoning effort & 80% token-budget downgrade
     │   │   ├── review-policy.js    # Risk classification & review depth/rubric routing
-    │   │   ├── telemetry.js        # Token usage & reliability attribution metrics
+    │   │   ├── telemetry.js        # Token usage, cache-hit ratio, routing switches & reliability metrics
     │   │   ├── dashboard.js        # Thin barrel facade aggregating lib/dashboard/*.js
     │   │   ├── dashboard/          # Domain dashboard submodules (shared, items-and-git, collaboration, snapshot)
     │   │   ├── dashboard-route.js  # Authenticated Connection route for dashboard state
@@ -50,12 +53,12 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── tool-guard.js       # Team role subject resolver for tool-guard-kit
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 31 Node test suites (*.test.mjs)
+    │   └── test/                   # 32 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
     │   ├── lib/git-engine.js       # Porcelain v2 parser, DAG layout, snapshot/commit inspection
-    │   └── test/                   # 3 Node test suites (*.test.mjs)
+    │   └── test/                   # 4 Node test suites (*.test.mjs)
     └── tool-guard-kit/             # Reusable per-agent tool sandbox (@local/dsh-tool-guard-kit)
         ├── index.js                # Policy-driven ctx.tools.guard wrapper + audit ring buffer
         └── test/                   # 1 Node test suite (kit.test.mjs)

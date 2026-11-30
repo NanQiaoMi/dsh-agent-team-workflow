@@ -35,6 +35,29 @@ export function isMutatingTool(toolName, options = {}) {
   return prefixes.some((prefix) => toolName === prefix || toolName.startsWith(`${prefix}_`))
 }
 
+/** @returns a precompiled mutating-tool classifier with zero per-call allocation. */
+function createMutatingClassifier(options = {}) {
+  const tools = Array.isArray(options.tools) ? options.tools : DEFAULT_MUTATING_TOOLS
+  const prefixes = Array.isArray(options.prefixes) ? options.prefixes : DEFAULT_MUTATING_PREFIXES
+  const toolSet = new Set()
+  for (const entry of tools) {
+    if (typeof entry === 'string' && entry.length > 0) toolSet.add(entry)
+  }
+  const prefixList = []
+  for (const entry of prefixes) {
+    if (typeof entry === 'string' && entry.length > 0) prefixList.push(entry)
+  }
+  return (toolName) => {
+    if (toolSet.has(toolName)) return true
+    for (const prefix of prefixList) {
+      if (toolName.startsWith(prefix) && (toolName.length === prefix.length || toolName.charCodeAt(prefix.length) === 95)) {
+        return true
+      }
+    }
+    return false
+  }
+}
+
 /** @returns a normalized string list (trimmed, de-duplicated, bounded). */
 function stringList(value, limit = 256) {
   if (!Array.isArray(value)) return []
@@ -53,9 +76,30 @@ function stringList(value, limit = 256) {
 }
 
 /**
- * Normalize a raw policy table into `Map<role, {readOnly, allow, deny}>` with
- * Sets. Unknown fields are ignored, so a plugin's own settings object can be
- * passed directly.
+ * Compile one raw policy once so the hot path never rebuilds arrays or Sets.
+ * @param rawPolicy - `{ readOnly?, allow?, deny? }`.
+ * @param role - role label used in denial messages (null for dynamic policies).
+ * @returns `{ role, readOnly, allow, deny, allowSet, denySet, allowText }`.
+ */
+function compilePolicy(rawPolicy, role = null) {
+  const allow = stringList(rawPolicy.allow)
+  const deny = stringList(rawPolicy.deny)
+  return {
+    role,
+    readOnly: rawPolicy.readOnly === true,
+    allow,
+    deny,
+    allowSet: new Set(allow),
+    denySet: new Set(deny),
+    allowText: allow.join(', '),
+  }
+}
+
+/**
+ * Normalize a raw policy table into `Map<role, compiled policy>`. Each entry
+ * precomputes `allowSet`, `denySet` and the joined `allowText` so repeated
+ * `check()` calls on the static table allocate nothing. Unknown fields are
+ * ignored, so a plugin's own settings object can be passed directly.
  * @param raw - object map or Map of role → `{ readOnly?, allow?, deny? }`.
  * @returns normalized Map (never null).
  */
@@ -67,12 +111,7 @@ export function normalizePolicies(raw) {
     const key = String(rawKey).trim()
     if (key.length === 0) continue
     if (rawPolicy === null || typeof rawPolicy !== 'object') continue
-    const policy = {
-      readOnly: rawPolicy.readOnly === true,
-      allow: stringList(rawPolicy.allow),
-      deny: stringList(rawPolicy.deny),
-    }
-    table.set(key, policy)
+    table.set(key, compilePolicy(rawPolicy, key))
   }
   return table
 }
@@ -119,7 +158,8 @@ export function createToolSandbox(options = {}) {
   const resolveSubject = typeof options.resolveSubject === 'function' ? options.resolveSubject : () => null
   const resolvePolicy = typeof options.resolvePolicy === 'function' ? options.resolvePolicy : null
   const failOpen = options.failOpen !== false
-  const classification = { tools: options.tools, prefixes: options.prefixes }
+  // Precompile tool classification so `check()` reuses one Set + prefix list.
+  const isMutating = createMutatingClassifier(options)
   const onDeny = typeof options.onDeny === 'function' ? options.onDeny : null
   const auditLimit = Number.isInteger(options.auditLimit) && options.auditLimit > 0 ? Math.min(options.auditLimit, 512) : 64
   const now = typeof options.now === 'function' ? options.now : () => new Date().toISOString()
@@ -142,14 +182,15 @@ export function createToolSandbox(options = {}) {
   }
 
   const deny = (toolName, subject, policy) => {
-    if (policy.readOnly === true && isMutatingTool(toolName, classification)) {
-      return record(toolName, subject, `tool "${toolName}" is blocked: role "${policy.role ?? subject?.role}" is read-only`)
+    const role = policy.role ?? subject?.role
+    if (policy.readOnly === true && isMutating(toolName)) {
+      return record(toolName, subject, `tool "${toolName}" is blocked: role "${role}" is read-only`)
     }
-    if (policy.deny.includes(toolName)) {
-      return record(toolName, subject, `tool "${toolName}" is blocked: role "${policy.role ?? subject?.role}" denies it`)
+    if (policy.denySet.has(toolName)) {
+      return record(toolName, subject, `tool "${toolName}" is blocked: role "${role}" denies it`)
     }
-    if (policy.allow.length > 0 && !policy.allow.includes(toolName)) {
-      return record(toolName, subject, `tool "${toolName}" is blocked: role "${policy.role ?? subject?.role}" may only use ${policy.allow.join(', ')}`)
+    if (policy.allowSet.size > 0 && !policy.allowSet.has(toolName)) {
+      return record(toolName, subject, `tool "${toolName}" is blocked: role "${role}" may only use ${policy.allowText}`)
     }
     return undefined
   }
@@ -177,19 +218,19 @@ export function createToolSandbox(options = {}) {
       if (subject === null) return undefined
       let policy
       try {
-        policy = resolvePolicy !== null ? resolvePolicy(subject, exec) : policyOf(subject, policies)
+        if (resolvePolicy !== null) {
+          const raw = resolvePolicy(subject, exec)
+          policy = raw === null || raw === undefined ? null : compilePolicy(raw, subject.role ?? null)
+        } else {
+          // Static table entries are already compiled: hot path allocates nothing.
+          policy = policyOf(subject, policies)
+        }
       } catch {
         stats.failed += 1
         return failOpen ? undefined : record(toolName, subject, `tool "${toolName}" is blocked: the sandbox could not resolve a policy for this caller`)
       }
       if (policy === null || policy === undefined) return undefined
-      const normalized = {
-        role: subject.role ?? null,
-        readOnly: policy.readOnly === true,
-        allow: stringList(policy.allow),
-        deny: stringList(policy.deny),
-      }
-      return deny(toolName, subject, normalized)
+      return deny(toolName, subject, policy)
     } catch {
       stats.failed += 1
       return undefined

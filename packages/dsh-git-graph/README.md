@@ -50,7 +50,21 @@
 
 ---
 
-## 二、 架构与模块清单
+## 二、 性能缓存与可逆开关（v2.6）
+
+| 配置项 | 默认值 | 作用 | 回退方式 |
+|---|---:|---|---|
+| `enableCache` | `true` | `.git` 元数据指纹缓存 + 并发单飞合并 + HTTP `ETag`/`304` | `false` 每次重跑 git |
+| `adaptivePoll` | `true` | 客户端空闲退避 2s → 4s → 8s，页面隐藏时停止轮询 | `false` 固定 `pollMs` |
+| `pollMs` | `2000` | 基准轮询间隔（`<= 0` 关闭自动轮询） | — |
+| `cacheTtlMs` | `1500` | 指纹未变时的直接复用窗口；超出后仅轻量复核 `git status` | `0` 立即复核 |
+
+- 单次快照最多 4 个子进程：`rev-parse`（一次拿仓库根与 git 目录）+ 并行的 `status` / `log` / `branch`。
+- 未变化的请求直接返回 `304 Not Modified`，客户端跳过 `res.json()` 与整树重渲染。
+
+---
+
+## 三、 架构与模块清单
 
 ```
 packages/dsh-git-graph/
@@ -74,7 +88,7 @@ packages/dsh-git-graph/
 
 ---
 
-## 三、 安装与使用
+## 四、 安装与使用
 
 ### 1. 安装到当前 DSH Profile
 

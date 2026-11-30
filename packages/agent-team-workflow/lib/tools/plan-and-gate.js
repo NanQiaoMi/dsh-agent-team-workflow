@@ -40,7 +40,7 @@ import {
   taskDescription,
 } from './shared.js'
 
-export function buildDomainTools({ ctx, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, triggerOrchestrator }) {
+export function buildDomainTools({ ctx, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, triggerOrchestrator }) {
   return [
     {
       name: 'team_flow_plan',
@@ -144,7 +144,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
             item: { id: item.id, subject: item.subject, role: item.role, owner: item.owner ?? null, assignment: item.assignment, writeScopes: item.writeScopes },
             objective: String(args.objective ?? ''),
             actor: membership.name,
-          }, { agent, settings: effective, store })
+          }, { agent, settings: effective, store, signal: exec?.signal })
         }
         const plan = {
           objective: String(args.objective ?? '').trim(),
@@ -416,6 +416,8 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
     },
     {
       name: 'team_flow_status',
+      // Pure read of the board: safe alongside other reads.
+      isConcurrencySafe: () => true,
       description:
         'Read board state, items, reviews, and next actions.',
       parameters: {
@@ -599,8 +601,8 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           // Capture token usage (when the Host exposes the token-meter projection)
           // so the gate can enforce budgets and the board can show real numbers.
           const readUsage = tokenUsage?.()
-          const usage = computeUsage({ members, read: readUsage, state: current, now })
           const routingSnapshot = thinkingRouter?.snapshot?.(current.teamId ?? store.teamIdOf?.(agent)) ?? null
+          const usage = computeUsage({ members, read: readUsage, state: current, now, routing: routingSnapshot, metrics: surfaceMetrics })
           if (routingSnapshot !== null) usage.routing = routingSnapshot
           current.usage = usage
           gate = W.evaluateGates(current, { settings: current.settings, members, nativeTasks, overrides, now })
@@ -662,6 +664,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
             cwd: store.workingDir(agent),
             state,
             cacheFile: settings.writeArtifacts === false ? null : (store.verifyCachePath?.(agent) ?? null),
+            signal: exec?.signal ?? null,
           })
           state = await store.mutateState(agent, async (current) => {
             if (current === null) throw new Error('no workflow run exists yet')
@@ -1057,7 +1060,7 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
                 member: membership.name,
                 stopId: W.pendingStopFor(current, membership.name)?.id ?? null,
                 reason: typeof args.reason === 'string' ? args.reason : null,
-              }, { agent, settings: current.settings, store })
+              }, { agent, settings: current.settings, store, signal: exec?.signal })
             }
             record = W.respondStop(current, { by: membership.name, accept: action === 'accept', reason: args.reason, now })
             return current

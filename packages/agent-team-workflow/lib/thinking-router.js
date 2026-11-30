@@ -562,23 +562,32 @@ export function createThinkingRouter({ ctx, store, settings, resolveModelInfo = 
       itemId: meta.itemId ?? null,
       calls: 0,
       byEffort: {},
+      switches: 0,
       updatedAt: null,
     }
     const effortBucket = meta.resolvedEffort ?? 'default'
     const byEffort = { ...prev.byEffort, [effortBucket]: (prev.byEffort[effortBucket] ?? 0) + 1 }
+    // Each provider/model/effort change reprices the cached prompt prefix.
+    const nextProvider = meta.provider ?? prev.provider
+    const nextModel = meta.model ?? prev.model
+    const nextEffort = meta.resolvedEffort ?? null
+    const switched =
+      prev.calls > 0 &&
+      (nextProvider !== prev.provider || nextModel !== prev.model || nextEffort !== prev.resolvedEffort)
     teamMap.set(memberName, {
       member: memberName,
       role: meta.role ?? prev.role,
-      provider: meta.provider ?? prev.provider,
-      model: meta.model ?? prev.model,
+      provider: nextProvider,
+      model: nextModel,
       requestedTier: meta.requestedTier ?? prev.requestedTier,
-      resolvedEffort: meta.resolvedEffort ?? null,
+      resolvedEffort: nextEffort,
       stage: meta.stage ?? prev.stage,
       reason: meta.reason ?? prev.reason,
       budgetDowngraded: meta.budgetDowngraded === true,
       itemId: meta.itemId ?? null,
       calls: prev.calls + 1,
       byEffort,
+      switches: (Number.isInteger(prev.switches) ? prev.switches : 0) + (switched ? 1 : 0),
       updatedAt: new Date().toISOString(),
     })
   }
@@ -647,7 +656,9 @@ export function createThinkingRouter({ ctx, store, settings, resolveModelInfo = 
 
         let state = null
         try {
-          state = store?.cachedState?.(targetAgent) ?? null
+          state = (typeof store?.peekCachedState === 'function'
+            ? store.peekCachedState(targetAgent)
+            : store?.cachedState?.(targetAgent)) ?? null
           if (state === null && typeof store?.readState === 'function') {
             state = await store.readState(targetAgent)
           }

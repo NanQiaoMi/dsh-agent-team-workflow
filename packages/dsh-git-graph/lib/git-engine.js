@@ -6,9 +6,17 @@
  */
 
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFile, stat } from 'node:fs/promises'
+import { isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
+
+/** Default reuse window for an unchanged `.git` fingerprint (ms). */
+const DEFAULT_CACHE_TTL_MS = 1500
+/** Upper bound on cached snapshot variants (cwd × limit). */
+const MAX_CACHE_ENTRIES = 64
 
 /** Palette for distinct branch swimlanes in the graph */
 export const LANE_PALETTE = [
@@ -32,14 +40,16 @@ const LEFT_OFFSET = 18
  * @param {string[]} args
  * @param {string} cwd
  * @param {number} [timeoutMs=5000]
+ * @param {{ signal?: AbortSignal }} [options] - optional cooperative cancellation.
  * @returns {Promise<{ stdout: string, stderr: string }>}
  */
-export async function runGit(args, cwd, timeoutMs = 5000) {
+export async function runGit(args, cwd, timeoutMs = 5000, options = {}) {
   try {
     return await execFileAsync('git', args, {
       cwd,
       timeout: timeoutMs,
       maxBuffer: 4 * 1024 * 1024,
+      signal: options?.signal,
       env: {
         ...process.env,
         LC_ALL: 'C',
@@ -52,10 +62,35 @@ export async function runGit(args, cwd, timeoutMs = 5000) {
       err.code = error.code
       err.stdout = error.stdout || ''
       err.stderr = error.stderr || ''
+      err.aborted = error.name === 'AbortError' || error.code === 'ABORT_ERR'
       throw err
     }
     throw error
   }
+}
+
+/**
+ * Resolve the repository top-level and git directory in one subprocess.
+ *
+ * `git rev-parse --show-toplevel --git-dir` prints both values on separate
+ * lines, replacing two serial probes with one.
+ * @param {string} cwd
+ * @param {{ runGit?: Function, signal?: AbortSignal }} [options]
+ * @returns {Promise<{ repoRoot: string, gitDir: string }>}
+ */
+export async function resolveRepoContext(cwd, options = {}) {
+  const git = typeof options.runGit === 'function' ? options.runGit : runGit
+  const { stdout } = await git(
+    ['rev-parse', '--show-toplevel', '--git-dir'],
+    cwd,
+    2000,
+    options.signal ? { signal: options.signal } : undefined,
+  )
+  const lines = String(stdout).trim().split('\n')
+  const repoRoot = lines[0]?.trim() || cwd
+  const rawGitDir = lines[1]?.trim() || '.git'
+  const gitDir = isAbsolute(rawGitDir) ? rawGitDir : resolve(repoRoot, rawGitDir)
+  return { repoRoot, gitDir }
 }
 
 /**
@@ -65,10 +100,143 @@ export async function runGit(args, cwd, timeoutMs = 5000) {
  */
 export async function isGitRepository(cwd) {
   try {
-    const { stdout } = await runGit(['rev-parse', '--is-inside-work-tree'], cwd, 2000)
-    return stdout.trim() === 'true'
+    await resolveRepoContext(cwd)
+    return true
   } catch {
     return false
+  }
+}
+
+/**
+ * Build a zero-subprocess fingerprint of the `.git` metadata.
+ *
+ * Stats HEAD, the index, packed refs, ref/remote directories and the current
+ * branch ref. Any change to HEAD, staged content, branch tips or refs changes
+ * the fingerprint, so an unchanged fingerprint means log/branch are reusable.
+ * @param {string} repoRoot
+ * @param {string} gitDir
+ * @param {{ stat?: Function, readFile?: Function }} [options]
+ * @returns {Promise<string>}
+ */
+export async function computeRepoFingerprint(repoRoot, gitDir, options = {}) {
+  const statFn = typeof options.stat === 'function' ? options.stat : stat
+  const readFn = typeof options.readFile === 'function' ? options.readFile : readFile
+  const targets = []
+  const seenPaths = new Set()
+  const addTarget = (label, path) => {
+    if (seenPaths.has(path)) return
+    seenPaths.add(path)
+    targets.push([label, path])
+  }
+  addTarget('HEAD', join(gitDir, 'HEAD'))
+  addTarget('index', join(gitDir, 'index'))
+
+  // Linked worktrees keep refs in the common git dir; read `commondir` so a
+  // commit made inside a worktree still moves the fingerprint.
+  let commonDir = gitDir
+  try {
+    const relative = String(await readFn(join(gitDir, 'commondir'), 'utf8')).trim()
+    if (relative.length > 0) commonDir = isAbsolute(relative) ? relative : resolve(gitDir, relative)
+  } catch {
+    /* normal (non-worktree) repository */
+  }
+  addTarget('packed-refs', join(commonDir, 'packed-refs'))
+  addTarget('refs/heads', join(commonDir, 'refs', 'heads'))
+  addTarget('refs/remotes', join(commonDir, 'refs', 'remotes'))
+
+  let headRef = ''
+  try {
+    headRef = String(await readFn(join(gitDir, 'HEAD'), 'utf8')).trim()
+  } catch {
+    /* detached/unreadable HEAD is still covered by the HEAD stat */
+  }
+  if (headRef.startsWith('ref: ')) {
+    const refName = headRef.slice(5).trim()
+    if (refName.length > 0) addTarget(refName, join(commonDir, refName))
+  }
+
+  const stamps = await Promise.all(
+    targets.map(async ([label, path]) => {
+      try {
+        const info = await statFn(path)
+        return `${label}:${Math.round(info.mtimeMs)}:${info.size}`
+      } catch {
+        return `${label}:-`
+      }
+    }),
+  )
+  return `${repoRoot}\u0000${stamps.join('|')}`
+}
+
+/** @returns a stable digest of the working-tree status shown in the graph. */
+function statusDigest(status) {
+  if (!status) return ''
+  const files = Array.isArray(status.files) ? status.files : []
+  return createHash('sha1')
+    .update(
+      JSON.stringify({
+        headOid: status.headOid,
+        headBranch: status.headBranch,
+        upstream: status.upstream,
+        ahead: status.ahead,
+        behind: status.behind,
+        staged: status.staged,
+        unstaged: status.unstaged,
+        untracked: status.untracked,
+        files: files.map((file) => [file.path, file.xy]),
+      }),
+    )
+    .digest('hex')
+}
+
+const snapshotCache = new Map()
+const inFlightSnapshots = new Map()
+
+/** Drop the in-process snapshot cache (tests / plugin reload). */
+export function clearGitSnapshotCache() {
+  snapshotCache.clear()
+  inFlightSnapshots.clear()
+}
+
+/**
+ * Build the strong ETag for one snapshot payload.
+ * @param {object} snapshot
+ * @param {number} limit
+ * @returns {string} quoted HTTP entity tag
+ */
+export function snapshotEtag(snapshot, limit) {
+  const status = snapshot?.status ?? {}
+  const branches = Array.isArray(snapshot?.branches) ? snapshot.branches : []
+  const files = Array.isArray(status.files) ? status.files : []
+  const material = [
+    `limit=${limit}`,
+    `repo=${snapshot?.isGitRepo === false ? 'no' : 'yes'}`,
+    `head=${status.headOid ?? ''}`,
+    `branch=${status.headBranch ?? ''}`,
+    `upstream=${status.upstream ?? ''}`,
+    `ab=${status.ahead ?? 0}/${status.behind ?? 0}`,
+    `sut=${status.staged ?? 0}/${status.unstaged ?? 0}/${status.untracked ?? 0}`,
+    `files=${files.map((file) => `${file.path}\u0000${file.xy}`).join('\u0001')}`,
+    `branches=${branches.join('\u0001')}`,
+  ].join('\u0002')
+  return `"${createHash('sha1').update(material).digest('hex').slice(0, 32)}"`
+}
+
+/** @returns an empty status object used when `git status` fails. */
+function emptyStatus() {
+  return {
+    headOid: '',
+    headBranch: 'unknown',
+    isDetached: false,
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+    staged: 0,
+    unstaged: 0,
+    untracked: 0,
+    totalChanged: 0,
+    isDirty: false,
+    files: [],
   }
 }
 
@@ -408,96 +576,158 @@ export function layoutGitGraph(rawCommits, status) {
 /**
  * Retrieve a complete Git snapshot of current repository.
  *
+ * Concurrent calls for the same `(cwd, limit)` share one in-flight build, and
+ * an unchanged `.git` fingerprint reuses the previous log/branch queries.
+ *
  * @param {string} cwd - Directory to inspect
  * @param {number} [limit=60] - Max commits to load
+ * @param {object} [options] - `{ enableCache?, cacheTtlMs?, signal?, runGit?, now?, stat?, readFile? }`
  * @returns {Promise<object>} Complete Git snapshot
  */
-export async function getGitSnapshot(cwd, limit = 60) {
-  const isRepo = await isGitRepository(cwd)
-  if (!isRepo) {
-    return {
-      ok: true,
-      isGitRepo: false,
-      cwd,
-      error: 'Not a git repository (or git is not installed)',
-      generatedAt: new Date().toISOString(),
+export async function getGitSnapshot(cwd, limit = 60, options = {}) {
+  const key = `${cwd}\u0000${limit}`
+  const inFlight = inFlightSnapshots.get(key)
+  if (inFlight !== undefined) return inFlight
+  const task = buildGitSnapshot(cwd, limit, options).finally(() => {
+    inFlightSnapshots.delete(key)
+  })
+  inFlightSnapshots.set(key, task)
+  return task
+}
+
+async function buildGitSnapshot(cwd, limit, options) {
+  const git = typeof options.runGit === 'function' ? options.runGit : runGit
+  const now = typeof options.now === 'function' ? options.now : Date.now
+  const enableCache = options.enableCache !== false
+  const cacheTtlMs = Number.isFinite(options.cacheTtlMs) ? Math.max(0, options.cacheTtlMs) : DEFAULT_CACHE_TTL_MS
+  const runOptions = options.signal ? { signal: options.signal } : undefined
+  const notRepo = () => ({
+    ok: true,
+    isGitRepo: false,
+    cwd,
+    error: 'Not a git repository (or git is not installed)',
+    generatedAt: new Date(now()).toISOString(),
+  })
+
+  let repoRoot
+  let gitDir
+  try {
+    ;({ repoRoot, gitDir } = await resolveRepoContext(cwd, { runGit: git, signal: options.signal }))
+  } catch {
+    return notRepo()
+  }
+
+  const cacheKey = `${cwd}\u0000${limit}`
+  const fingerprint = enableCache
+    ? await computeRepoFingerprint(repoRoot, gitDir, options).catch(() => null)
+    : null
+  const cached = enableCache ? snapshotCache.get(cacheKey) : undefined
+  const sameFingerprint =
+    cached !== undefined && fingerprint !== null && cached.fingerprint === fingerprint && cached.repoRoot === repoRoot
+
+  // Within the reuse window an unchanged `.git` means no subprocess at all.
+  // A TTL of 0 disables this fast path so status is re-checked every time.
+  if (sameFingerprint && cacheTtlMs > 0 && now() - cached.at <= cacheTtlMs) {
+    return cached.snapshot
+  }
+
+  const fetchStatus = async () => {
+    try {
+      const { stdout } = await git(['status', '--porcelain=v2', '--branch'], repoRoot, 3000, runOptions)
+      return parseGitStatus(stdout)
+    } catch {
+      return emptyStatus()
     }
   }
-
-  // Get top level repo root
-  let repoRoot = cwd
-  try {
-    const { stdout } = await runGit(['rev-parse', '--show-toplevel'], cwd, 2000)
-    repoRoot = stdout.trim() || cwd
-  } catch {
-    /* fallback to cwd */
-  }
-
-  // Get status
-  let status = { isDirty: false, staged: 0, unstaged: 0, untracked: 0, headBranch: 'unknown', headOid: '' }
-  try {
-    const { stdout: statusRaw } = await runGit(['status', '--porcelain=v2', '--branch'], repoRoot, 3000)
-    status = parseGitStatus(statusRaw)
-  } catch {
-    /* status query best-effort */
-  }
-
-  // Get log commits
-  const format = `%H${RECORD_SEP}%h${RECORD_SEP}%P${RECORD_SEP}%an${RECORD_SEP}%ae${RECORD_SEP}%aI${RECORD_SEP}%s${RECORD_SEP}%D`
-  let rawCommits = []
-  try {
-    const { stdout: logRaw } = await runGit(
-      ['log', `-${limit}`, '--all', '--date=iso-strict', `--format=${format}`],
-      repoRoot,
-      4000
-    )
-
-    const rawLines = logRaw.trim().split('\n')
-    for (const line of rawLines) {
-      if (!line) continue
-      const fields = line.split(RECORD_SEP)
-      if (fields.length >= 7) {
-        rawCommits.push({
-          hash: fields[0],
-          shortHash: fields[1],
-          parents: fields[2] ? fields[2].split(' ').filter(Boolean) : [],
-          author: fields[3],
-          email: fields[4],
-          date: fields[5],
-          subject: fields[6],
-          rawRefs: fields[7] || '',
-        })
+  const fetchLog = async () => {
+    const format = `%H${RECORD_SEP}%h${RECORD_SEP}%P${RECORD_SEP}%an${RECORD_SEP}%ae${RECORD_SEP}%aI${RECORD_SEP}%s${RECORD_SEP}%D`
+    try {
+      const { stdout } = await git(
+        ['log', `-${limit}`, '--all', '--date=iso-strict', `--format=${format}`],
+        repoRoot,
+        4000,
+        runOptions,
+      )
+      const commits = []
+      for (const line of String(stdout).trim().split('\n')) {
+        if (!line) continue
+        const fields = line.split(RECORD_SEP)
+        if (fields.length >= 7) {
+          commits.push({
+            hash: fields[0],
+            shortHash: fields[1],
+            parents: fields[2] ? fields[2].split(' ').filter(Boolean) : [],
+            author: fields[3],
+            email: fields[4],
+            date: fields[5],
+            subject: fields[6],
+            rawRefs: fields[7] || '',
+          })
+        }
       }
+      return commits
+    } catch {
+      return []
     }
-  } catch {
-    /* log query might fail on fresh empty repo with no commits */
+  }
+  const fetchBranches = async () => {
+    try {
+      const { stdout } = await git(['branch', '--list', '--no-color'], repoRoot, 2000, runOptions)
+      return String(stdout)
+        .split('\n')
+        .map((b) => b.replace(/^\*?\s+/, '').trim())
+        .filter((b) => b && !b.startsWith('('))
+    } catch {
+      return []
+    }
   }
 
-  // Get branches list
-  let branches = []
-  try {
-    const { stdout: branchOut } = await runGit(['branch', '--list', '--no-color'], repoRoot, 2000)
-    branches = branchOut
-      .split('\n')
-      .map((b) => b.replace(/^\*?\s+/, '').trim())
-      .filter((b) => b && !b.startsWith('('))
-  } catch {
-    /* branches query best-effort */
+  let status
+  let rawCommits
+  let branches
+  if (sameFingerprint) {
+    // The refs did not move; only untracked/working-tree changes can differ.
+    // Re-check status alone and reuse log/branch unless it actually changed.
+    status = await fetchStatus()
+    if (statusDigest(status) === cached.statusDigest) {
+      cached.at = now()
+      return cached.snapshot
+    }
+    ;[rawCommits, branches] = await Promise.all([fetchLog(), fetchBranches()])
+  } else {
+    ;[status, rawCommits, branches] = await Promise.all([fetchStatus(), fetchLog(), fetchBranches()])
   }
 
-  // Build DAG layout
-  const graph = layoutGitGraph(rawCommits, status)
+  if (options.signal?.aborted) {
+    const error = new Error('git snapshot aborted')
+    error.name = 'AbortError'
+    throw error
+  }
 
-  return {
+  const snapshot = {
     ok: true,
     isGitRepo: true,
     cwd,
     repoRoot,
-    generatedAt: new Date().toISOString(),
+    generatedAt: new Date(now()).toISOString(),
     status,
     branches,
-    graph,
+    graph: layoutGitGraph(rawCommits, status),
   }
+
+  if (enableCache && fingerprint !== null) {
+    if (!snapshotCache.has(cacheKey) && snapshotCache.size >= MAX_CACHE_ENTRIES) {
+      snapshotCache.delete(snapshotCache.keys().next().value)
+    }
+    snapshotCache.set(cacheKey, {
+      repoRoot,
+      fingerprint,
+      at: now(),
+      statusDigest: statusDigest(status),
+      snapshot,
+    })
+  }
+  return snapshot
 }
 
 /**
@@ -505,27 +735,31 @@ export async function getGitSnapshot(cwd, limit = 60) {
  *
  * @param {string} cwd - Working directory
  * @param {string} hash - Commit hash
+ * @param {{ signal?: AbortSignal, runGit?: Function }} [options]
  * @returns {Promise<object>} Commit details
  */
-export async function getCommitDetails(cwd, hash) {
+export async function getCommitDetails(cwd, hash, options = {}) {
   if (!hash || typeof hash !== 'string' || !/^[0-9a-fA-F]{4,40}$/.test(hash)) {
     throw new Error('Invalid commit hash format')
   }
 
+  const git = typeof options.runGit === 'function' ? options.runGit : runGit
+  const runOptions = options.signal ? { signal: options.signal } : undefined
+
   let repoRoot = cwd
   try {
-    const { stdout } = await runGit(['rev-parse', '--show-toplevel'], cwd, 2000)
-    repoRoot = stdout.trim() || cwd
+    ;({ repoRoot } = await resolveRepoContext(cwd, { runGit: git, signal: options.signal }))
   } catch {
     /* fallback to cwd */
   }
 
   // 1. Commit metadata & body
   const format = `%H${RECORD_SEP}%h${RECORD_SEP}%an${RECORD_SEP}%ae${RECORD_SEP}%aI${RECORD_SEP}%s${RECORD_SEP}%b${RECORD_SEP}%P`
-  const { stdout: metaRaw } = await runGit(
+  const { stdout: metaRaw } = await git(
     ['log', '-1', '--date=iso-strict', `--format=${format}`, hash],
     repoRoot,
-    3000
+    3000,
+    runOptions,
   )
 
   const metaParts = metaRaw.trim().split(RECORD_SEP)
@@ -545,10 +779,11 @@ export async function getCommitDetails(cwd, hash) {
   // 2. Name-status of changed files
   const fileStatusMap = new Map()
   try {
-    const { stdout: nameStatusOut } = await runGit(
+    const { stdout: nameStatusOut } = await git(
       ['show', '-m', '--name-status', '--format=', hash],
       repoRoot,
-      3000
+      3000,
+      runOptions,
     )
     for (const line of nameStatusOut.split('\n')) {
       if (!line.trim()) continue
@@ -569,10 +804,11 @@ export async function getCommitDetails(cwd, hash) {
   let totalDeletions = 0
 
   try {
-    const { stdout: numstatOut } = await runGit(
+    const { stdout: numstatOut } = await git(
       ['show', '-m', '--numstat', '--format=', hash],
       repoRoot,
-      3000
+      3000,
+      runOptions,
     )
     for (const line of numstatOut.split('\n')) {
       if (!line.trim()) continue

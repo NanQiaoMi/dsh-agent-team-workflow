@@ -17,7 +17,11 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { resolveSettings } from '../lib/config.js'
+import { gitVerify } from '../lib/git.js'
+import { fireHooks } from '../lib/hooks.js'
 import { createStore } from '../lib/store.js'
+import { wrapToolDefinitions } from '../lib/tools/shared.js'
+import { verifyWithCache } from '../lib/verify-cache.js'
 import { buildTools } from '../lib/tools.js'
 
 const DSH_TOOLS =
@@ -381,7 +385,10 @@ test('full happy path: plan, report, review, gate, finalize', () => {
     )
     assertOutput(submit, approved)
     assert.equal(approved.item_status, 'approved')
-    assert.equal(harness.messages.at(-1).to, 'impl')
+    // The owner has no further work, so the approval wake is suppressed: the
+    // board and event log already carry it (PR-6 suppressNoOpWakeups).
+    assert.deepEqual(approved.wake_suppressed, ['impl'])
+    assert.equal(harness.messages.at(-1).to, 'rev', 'no new message is sent to the idle owner')
 
     const gateResult = await gate.execute({}, { agent: harness.lead, signal: EXEC_SIGNAL })
     assertOutput(gate, gateResult)
@@ -2012,4 +2019,112 @@ test('team_flow_plan presets apply settings & item defaults while preserving exp
     assert.equal(auditState.items[0].complexity, 'complex')
     assert.equal(auditState.items[0].reviewDepth, 'deep')
   })
+})
+
+
+test('read-only tools declare concurrency safety; mutating actions stay exclusive', () => {
+  return withWorkspace(async (cwd) => {
+    const { ctx } = createHarness(cwd)
+    const tools = buildTools({ ctx, settings, store: createStore({ ctx, settings }), version: 'test' })
+    assert.equal(byName(tools, 'team_flow_status').isConcurrencySafe({}), true)
+    assert.equal(byName(tools, 'team_flow_read').isConcurrencySafe({}), true)
+    assert.equal(byName(tools, 'team_dev_lookup').isConcurrencySafe({}), true)
+    assert.equal(byName(tools, 'team_flow_work').isConcurrencySafe({ action: 'list' }), true)
+    assert.equal(byName(tools, 'team_flow_work').isConcurrencySafe({ action: 'claim' }), false)
+    assert.equal(byName(tools, 'team_flow_decide').isConcurrencySafe({ action: 'list' }), true)
+    assert.equal(byName(tools, 'team_flow_decide').isConcurrencySafe({ action: 'vote' }), false)
+    assert.equal(byName(tools, 'team_flow_git').isConcurrencySafe({ action: 'status' }), true)
+    assert.equal(byName(tools, 'team_flow_git').isConcurrencySafe({ action: 'commit' }), false)
+    assert.equal(byName(tools, 'team_dev_contract').isConcurrencySafe({ action: 'read' }), true)
+    assert.equal(byName(tools, 'team_dev_contract').isConcurrencySafe({ action: 'publish' }), false)
+    // Unknown/absent arguments must fail closed, never widen concurrency.
+    assert.equal(byName(tools, 'team_flow_work').isConcurrencySafe(undefined), false)
+  })
+})
+
+test('presentCall/presentResult stay off by default and never throw when enabled', () => {
+  return withWorkspace(async (cwd) => {
+    const { ctx } = createHarness(cwd)
+    const plain = buildTools({ ctx, settings, store: createStore({ ctx, settings }), version: 'test' })
+    assert.equal(byName(plain, 'team_flow_report').presentCall, undefined)
+
+    const richSettings = resolveSettings({ richToolPresentation: true })
+    const tools = buildTools({ ctx, settings: richSettings, store: createStore({ ctx, settings: richSettings }), version: 'test' })
+    for (const name of ['team_flow_plan', 'team_flow_status', 'team_flow_report', 'team_flow_review_submit', 'team_flow_gate', 'team_flow_git']) {
+      const tool = byName(tools, name)
+      assert.equal(typeof tool.presentCall, 'function', `${name} must expose presentCall`)
+      assert.equal(typeof tool.presentResult, 'function', `${name} must expose presentResult`)
+      for (const args of [undefined, null, {}, { item_id: 'W1', files: ['a'], verdict: 'approve' }, { items: new Array(3).fill({}) }]) {
+        const call = tool.presentCall(args)
+        if (call !== undefined) assert.equal(call.card, 'generic')
+        const result = tool.presentResult(args, { content: [], isError: false })
+        if (result !== undefined) assert.equal(result.card, 'generic')
+      }
+    }
+  })
+})
+
+test('aborting a running verify kills the child and never writes the cache', async () => {
+  return withWorkspace(async (cwd) => {
+    const controller = new AbortController()
+    const cacheFile = join(cwd, '.agentteam', 'verify-cache.json')
+    const started = Date.now()
+    const pending = verifyWithCache({
+      cwd,
+      commands: ['sleep 5'],
+      cacheFile,
+      cacheEnabled: true,
+      treeSha: 'deadbeef',
+      allowDirty: true,
+      signal: controller.signal,
+      timeoutMs: 60_000,
+    })
+    setTimeout(() => controller.abort(), 80)
+    const result = await pending
+    const elapsed = Date.now() - started
+    assert.equal(result.aborted, true)
+    assert.equal(result.ok, false)
+    assert.ok(elapsed < 4_000, `abort should not wait for the full command (${elapsed}ms)`)
+    await assert.rejects(readFile(cacheFile, 'utf8'), /ENOENT/, 'an aborted run must not persist a cache entry')
+  })
+})
+
+test('a pre-aborted signal starts no process and aborts fireHooks', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  const verify = await gitVerify({ cwd: process.cwd(), commands: ['sleep 5'], signal: controller.signal })
+  assert.equal(verify.aborted, true)
+  assert.equal(verify.results[0].skipped, true)
+  assert.equal(verify.results[0].aborted, true)
+  const hooks = await fireHooks({
+    handlers: [{ command: 'sleep 5' }],
+    event: 'taskCompleted',
+    payload: {},
+    cwd: process.cwd(),
+    env: process.env,
+    signal: controller.signal,
+  })
+  assert.equal(hooks.aborted, true)
+  assert.equal(hooks.blocked, false)
+})
+
+test('a cancelled tool call never trips the repeated-failure breaker', async () => {
+  const [tool] = wrapToolDefinitions([
+    {
+      name: 'probe_abort',
+      async execute() {
+        const error = new Error('cancelled')
+        error.code = 'ABORT_ERR'
+        throw error
+      },
+    },
+  ])
+  const exec = { agent: { id: 'session-lead' }, signal: { aborted: true } }
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await assert.rejects(tool.execute({}, exec), (error) => {
+      assert.equal(error.code, 'ABORT_ERR')
+      assert.doesNotMatch(error.message, /REPEATED_FAILURE_GUIDANCE/)
+      return true
+    })
+  }
 })

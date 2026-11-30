@@ -30,6 +30,31 @@ export function resolveAttributionRole(member, state = null) {
 }
 
 /**
+ * Prefix-cache hit ratio on the input side: cached reads over every input
+ * token the provider billed (read + uncached + write). Output is excluded
+ * because it is never cacheable. Returns a 4-decimal fraction in [0, 1].
+ */
+export function cacheHitRatioOf({ cacheReadTokens = 0, uncachedInputTokens = 0, cacheWriteTokens = 0 } = {}) {
+  const denominator = cacheReadTokens + uncachedInputTokens + cacheWriteTokens
+  if (!Number.isFinite(denominator) || denominator <= 0) return 0
+  return Math.round((cacheReadTokens / denominator) * 10000) / 10000
+}
+
+/**
+ * Count model/thinking switches recorded by the thinking router. A switch is
+ * any turn whose resolved provider/model/effort differs from the member's
+ * previous turn — each one reprices the prompt prefix.
+ */
+export function countRoutingSwitches(routing = null) {
+  if (routing === null || typeof routing !== 'object') return 0
+  let total = 0
+  for (const entry of Object.values(routing)) {
+    if (Number.isInteger(entry?.switches) && entry.switches > 0) total += entry.switches
+  }
+  return total
+}
+
+/**
  * Calculate token usage attribution grouped by member and role.
  *
  * @param {object} options
@@ -37,15 +62,22 @@ export function resolveAttributionRole(member, state = null) {
  * @param {Function|null} options.read - function `read(agent)` returning raw token totals.
  * @param {object|null} [options.state] - current workflow run state.
  * @param {string} [options.now] - timestamp ISO string.
- * @returns {object} usage record with `{ capturedAt, members, totals, byRole, tokenShare }`.
+ * @param {object|null} [options.routing] - thinking-router snapshot for switch counting.
+ * @param {object|null} [options.metrics] - plugin metrics `{ toolSurfaceMutations }`.
+ * @returns {object} usage record with `{ capturedAt, members, totals, byRole, tokenShare, cacheHitRatio, metrics }`.
  */
-export function computeUsage({ members = [], read = null, state = null, now = new Date().toISOString() } = {}) {
+export function computeUsage({ members = [], read = null, state = null, now = new Date().toISOString(), routing = null, metrics = null } = {}) {
   const usage = {
     capturedAt: now,
     members: {},
-    totals: { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    totals: { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cacheHitRatio: 0 },
     byRole: {},
     tokenShare: {},
+    cacheHitRatio: 0,
+    metrics: {
+      toolSurfaceMutations: Number.isInteger(metrics?.toolSurfaceMutations) ? metrics.toolSurfaceMutations : 0,
+      thinkingModelSwitches: countRoutingSwitches(routing),
+    },
   }
   if (typeof read !== 'function') return usage
 
@@ -69,6 +101,7 @@ export function computeUsage({ members = [], read = null, state = null, now = ne
       outputTokens,
       cacheReadTokens,
       cacheWriteTokens,
+      cacheHitRatio: cacheHitRatioOf({ cacheReadTokens, uncachedInputTokens, cacheWriteTokens }),
     }
 
     usage.totals.uncachedInputTokens += uncachedInputTokens
@@ -101,7 +134,10 @@ export function computeUsage({ members = [], read = null, state = null, now = ne
 
   for (const [role, data] of Object.entries(usage.byRole)) {
     usage.tokenShare[role] = grandTotal > 0 ? Math.round((data.totalTokens / grandTotal) * 10000) / 10000 : 0
+    data.cacheHitRatio = cacheHitRatioOf(data)
   }
+  usage.totals.cacheHitRatio = cacheHitRatioOf(usage.totals)
+  usage.cacheHitRatio = usage.totals.cacheHitRatio
 
   return usage
 }

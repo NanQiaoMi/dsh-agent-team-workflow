@@ -121,6 +121,20 @@ export const DEFAULT_SETTINGS = Object.freeze({
   writeArtifacts: true,
   /** Reuse the in-memory state when the state file's mtime and size are unchanged. */
   stateReadCache: true,
+  /** ETag/304, zero-copy body reuse and read-only devkit reads for the board/member routes. */
+  routeCaching: true,
+  /** Host-local tool cards via presentCall/presentResult; opt-in until Probe-2 passes live. */
+  richToolPresentation: false,
+  /**
+   * Tool surface: `stable` registers each role's full matrix once (zero
+   * run-time mutations, prompt prefix stays valid); `dynamic` keeps the
+   * stage-pruned surface; `defer` marks currently-unneeded tools with
+   * `deferLoading` — experimental until a live DSH run confirms the Host
+   * loads them on demand (Probe-3 is host-side only).
+   */
+  toolSurfaceStrategy: 'stable',
+  /** Replace over-threshold read-only tool results with a compact stub at creation time. */
+  compactToolHistory: true,
   /** Treat reported files outside declared write scopes as a hard gate failure. */
   strictScopes: false,
   /** Treat contract mismatches in handoff packets as a hard gate failure. */
@@ -131,6 +145,18 @@ export const DEFAULT_SETTINGS = Object.freeze({
   allowScopeOverlap: false,
   /** Notify the assigned reviewer automatically when a report is submitted. */
   autoNotify: true,
+  /**
+   * Do not wake an idle member just to tell them an item was approved when
+   * they own no further actionable work: the board and event log already say
+   * so, and every wake costs a full reply turn.
+   */
+  suppressNoOpWakeups: true,
+  /**
+   * Let terminal tools (`team_flow_report`, `team_flow_review_submit`) end the
+   * caller's turn when nothing else needs them. Host-side `concludeTurn()` is
+   * confirmed; live round savings are unmeasured, so this stays opt-in.
+   */
+  autoConcludeTerminalTools: false,
   /** Reject an approving review that declares no inspection evidence at all. */
   requireReviewEvidence: true,
   /** Minutes an open proposal waits for votes before lazy settlement; 0 disables it. */
@@ -414,11 +440,19 @@ export function resolveSettings(raw = {}) {
     injectPolicy: readBool(config.injectPolicy, DEFAULT_SETTINGS.injectPolicy),
     writeArtifacts: readBool(config.writeArtifacts, DEFAULT_SETTINGS.writeArtifacts),
     stateReadCache: readBool(config.stateReadCache, DEFAULT_SETTINGS.stateReadCache),
+    routeCaching: readBool(config.routeCaching, DEFAULT_SETTINGS.routeCaching),
+    richToolPresentation: readBool(config.richToolPresentation, DEFAULT_SETTINGS.richToolPresentation),
+    toolSurfaceStrategy: ['defer', 'stable', 'dynamic'].includes(readString(config.toolSurfaceStrategy, '', 16))
+      ? readString(config.toolSurfaceStrategy, '', 16)
+      : DEFAULT_SETTINGS.toolSurfaceStrategy,
+    compactToolHistory: readBool(config.compactToolHistory, DEFAULT_SETTINGS.compactToolHistory),
     strictScopes: readBool(config.strictScopes, DEFAULT_SETTINGS.strictScopes),
     strictContracts: readBool(config.strictContracts, DEFAULT_SETTINGS.strictContracts),
     enforceWriteScopes: readBool(config.enforceWriteScopes, DEFAULT_SETTINGS.enforceWriteScopes),
     allowScopeOverlap: readBool(config.allowScopeOverlap, DEFAULT_SETTINGS.allowScopeOverlap),
     autoNotify: readBool(config.autoNotify, DEFAULT_SETTINGS.autoNotify),
+    suppressNoOpWakeups: readBool(config.suppressNoOpWakeups, DEFAULT_SETTINGS.suppressNoOpWakeups),
+    autoConcludeTerminalTools: readBool(config.autoConcludeTerminalTools, DEFAULT_SETTINGS.autoConcludeTerminalTools),
     requireReviewEvidence: readBool(config.requireReviewEvidence, DEFAULT_SETTINGS.requireReviewEvidence),
     proposalTimeoutMinutes: clampInt(config.proposalTimeoutMinutes, DEFAULT_SETTINGS.proposalTimeoutMinutes, 0, 1440),
     autoStaff: readBool(config.autoStaff, DEFAULT_SETTINGS.autoStaff),

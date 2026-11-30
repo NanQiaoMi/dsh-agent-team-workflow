@@ -33,7 +33,7 @@ import { autoCleanupRunWorktrees, autoMergeApprovedWorktree, createApprovalMerge
  * @param options - `{ ctx, store, settings, tokenUsage }`
  * @returns orchestrator interface.
  */
-export function createOrchestrator({ ctx, store, settings, tokenUsage = () => null, thinkingRouter = null, now = () => Date.now() }) {
+export function createOrchestrator({ ctx, store, settings, tokenUsage = () => null, thinkingRouter = null, surfaceMetrics = null, now = () => Date.now() }) {
   if (!settings?.autoOrchestrate) {
     return {
       reconcile: async () => ({ actionsTaken: [], converged: false }),
@@ -161,10 +161,10 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
    * autonomous finalize path and the live budget breaker; a missing projection
    * yields null and never blocks the run.
    */
-  function readUsage(members, state = null) {
+  function readUsage(members, state = null, extras = {}) {
     const read = typeof tokenUsage === 'function' ? tokenUsage() : null
     if (typeof read !== 'function') return null
-    return computeUsage({ members, read, state })
+    return computeUsage({ members, read, state, metrics: surfaceMetrics, ...extras })
   }
 
   async function sendNotice(root, target, message) {
@@ -781,8 +781,8 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
           nativeTasks = []
         }
         const now = new Date().toISOString()
-        const usage = readUsage(members, state)
         const routingSnapshot = thinkingRouter?.snapshot?.(teamId) ?? null
+        const usage = readUsage(members, state, { routing: routingSnapshot })
         if (usage !== null && routingSnapshot !== null) usage.routing = routingSnapshot
         const gate = evaluateGates(state, { settings: state.settings, members, nativeTasks, overrides: [], now })
         // The autonomous path must capture usage exactly like team_flow_gate
@@ -1054,7 +1054,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
             const membership = ctx.agentTeams?.tryMembership?.(agent)
             if (membership?.role !== 'lead') continue
             const teamKey = store.teamIdOf?.(agent) ?? agent.id
-            const cached = store.cachedState?.(agent)
+            const cached = (typeof store.peekCachedState === 'function' ? store.peekCachedState : store.cachedState)?.(agent)
             if (cached && (cached.phase === RUN_PHASE.FINALIZED || cached.phase === RUN_PHASE.ABORTED)) {
               continue
             }

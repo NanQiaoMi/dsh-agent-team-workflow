@@ -2,13 +2,10 @@
  * Work reporting, review submission, finding responses, and escalation tools.
  */
 
+import { maybeConcludeTurn } from '../actionable.js'
 import { validateItemHandoff } from '../devkit.js'
-import {
-  approvedMessage,
-  changesRequestedMessage,
-  reReviewRequestMessage,
-  reviewRequestMessageWithHead,
-} from '../protocol.js'
+import { reReviewRequestMessage, reviewRequestMessageWithHead } from '../protocol.js'
+import { notifyOwnerAfterVerdict } from '../review-notify.js'
 import { classifyDiffRisk, normalizeDodChecks } from '../review-policy.js'
 import { secondsToMs, verifyWithCache } from '../verify-cache.js'
 import * as W from '../workflow.js'
@@ -38,7 +35,7 @@ import {
   syncTaskReopen,
 } from './shared.js'
 
-export async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, now, toolName, allowDeviation = false, cacheFile = null }) {
+export async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, now, toolName, allowDeviation = false, cacheFile = null, signal = null }) {
   const effective = snapshot?.settings ?? settings ?? {}
   const pick = (key, fallback) => (effective?.[key] !== undefined ? effective[key] : settings?.[key] !== undefined ? settings[key] : fallback)
   const hostVerifyEnabled = pick('hostVerifyOnReport', true)
@@ -56,7 +53,9 @@ export async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, no
     successTtlMs: secondsToMs(pick('verifyCacheTtlSeconds', 1800), 1_800_000),
     failureTtlMs: secondsToMs(pick('verifyFailureTtlSeconds', 60), 60_000),
     maxEntries: pick('verifyCacheMaxEntries', 200),
+    signal,
   })
+  if (verified.aborted === true) throw Object.assign(new Error('host verification aborted'), { code: 'ABORT_ERR' })
   const hostVerified = {
     ok: verified.ok === true,
     sha,
@@ -90,10 +89,7 @@ export async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, no
 }
 
 async function mergeAndProvisionAfterApproval({ cwd, state, itemId, agent, store, orchestrator }) {
-  const mergeEnabled = Boolean(state?.settings?.gitEnabled) &&
-    state?.settings?.worktreeIsolation !== 'off' &&
-    state?.settings?.autoMergeWorktree !== false
-  // Reuse the compact probe: two git calls instead of `gitStatus`'s three.
+  const mergeEnabled = Boolean(state?.settings?.gitEnabled) && state?.settings?.worktreeIsolation !== 'off' && state?.settings?.autoMergeWorktree !== false
   const repo = mergeEnabled ? await createApprovalMergeContext({ cwd, state }) : null
   await autoMergeApprovedWorktree({ cwd, state, itemId, agent, store, repo }).catch(() => {})
   let nextState = (await store.readState(agent)) ?? state
@@ -213,6 +209,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
             toolName: 'team_flow_report',
             allowDeviation: Boolean(args.deviation),
             cacheFile: settings.writeArtifacts === false ? null : (store.verifyCachePath?.(agent) ?? null),
+            signal: exec?.signal ?? null,
           })
         }
         const handoffPacket = args.handoff_packet && typeof args.handoff_packet === 'object'
@@ -388,6 +385,8 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           artifacts: {},
         })
         triggerOrchestrator(agent)
+        // Terminal turn (opt-in): failures above throw, so only success arrives.
+        maybeConcludeTurn({ exec, settings, state, name: membership.name, exceptItemId: item.id })
         const contractWarnings = contractValidation && !contractValidation.ok
           ? [contractValidation.error || `contract "${contractValidation.contractId}" missing methods: [${contractValidation.missing.join(', ')}]`]
           : []
@@ -456,6 +455,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           item_status: { type: 'string' },
           next_reviewer: {},
           notified: { type: 'array', items: { type: 'string' } },
+          wake_suppressed: { type: 'array', items: { type: 'string' } },
           sync_warnings: { type: 'array', items: { type: 'string' } },
           next_actions: { type: 'array', items: { type: 'string' } },
         },
@@ -523,7 +523,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
               item: { id: item.id, subject: item.subject, owner: item.owner, writeScopes: item.writeScopes, status: item.status },
               verdict: args.verdict,
               reviewer: membership.name,
-            }, { agent, settings: current.settings, store })
+            }, { agent, settings: current.settings, store, signal: exec?.signal })
           }
           const reviewedSha = await resolveWorktreeHead(item)
           outcome = W.applyReviewSubmit(current, {
@@ -571,17 +571,13 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           if (reopened !== null) syncWarnings.push(reopened)
         }
         const notified = []
+        const wakeSuppressed = []
         const teamKey = state.teamId ?? store.teamIdOf?.(agent) ?? agent.id
-        if (item.status === W.ITEM_STATUS.CHANGES_REQUESTED) {
-          const failure = settings.autoNotify ? await sendPeer(ctx, agent, item.owner, changesRequestedMessage(state, item, outcome.review), exec.signal) : null
-          if (failure === null && settings.autoNotify) {
-            notified.push(item.owner)
-            orchestrator?.markNotified?.(teamKey, 'wake-worker', item.owner, item.id, state.rev)
-          } else if (failure !== null) syncWarnings.push(failure)
-        } else if (item.status === W.ITEM_STATUS.APPROVED) {
-          const failure = settings.autoNotify ? await sendPeer(ctx, agent, item.owner, approvedMessage(state, item, outcome.review), exec.signal) : null
-          if (failure === null && settings.autoNotify) notified.push(item.owner)
-          else if (failure !== null) syncWarnings.push(failure)
+        await notifyOwnerAfterVerdict({
+          send: (target, text) => sendPeer(ctx, agent, target, text, exec.signal),
+          settings, state, item, review: outcome.review, teamKey, notified, wakeSuppressed, syncWarnings, orchestrator,
+        })
+        if (item.status === W.ITEM_STATUS.APPROVED) {
           state = await mergeAndProvisionAfterApproval({ cwd: store.workingDir(agent), state, itemId: item.id, agent, store, orchestrator })
         }
         if (outcome.nextReviewOpened === true && outcome.nextReviewer !== null && outcome.nextReviewer !== undefined) {
@@ -605,12 +601,15 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
           artifacts: {},
         })
         triggerOrchestrator(agent)
+        // Terminal turn (opt-in): failures above throw, so only success arrives.
+        maybeConcludeTurn({ exec, settings, state, name: membership.name, exceptItemId: item.id })
         return {
           item_id: item.id,
           verdict: outcome.review.verdict,
           item_status: item.status,
           next_reviewer: outcome.nextReviewer ?? null,
           notified,
+          wake_suppressed: wakeSuppressed,
           sync_warnings: syncWarnings,
           next_actions: status.next_actions,
         }
@@ -706,6 +705,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
             toolName: 'team_flow_review_respond',
             allowDeviation: false,
             cacheFile: settings.writeArtifacts === false ? null : (store.verifyCachePath?.(agent) ?? null),
+            signal: exec?.signal ?? null,
           })
         }
         let outcome = null

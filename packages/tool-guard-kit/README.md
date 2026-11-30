@@ -71,7 +71,7 @@ installToolSandbox(ctx, {
 | --- | --- |
 | `createToolSandbox(options)` | pure instance: `check(exec)`, `setPolicies`, `audit(limit)`, `stats`, `policies` |
 | `installToolSandbox(ctx, options)` | registers the guard under `ctx.effect`, returns sandbox + `dispose()` |
-| `normalizePolicies(raw)` | `Map<role, {readOnly, allow, deny}>` from objects/Maps; unknown fields ignored |
+| `normalizePolicies(raw)` | `Map<role, {role, readOnly, allow, deny, allowSet, denySet, allowText}>` compiled from objects/Maps; unknown fields ignored |
 | `isMutatingTool(name, options?)` | write/edit/bash/terminal + `terminal_*` / `str_replace_*` families |
 | `createTeamSubjectResolver({ctx, stateFor, roleFromState?})` | Agent Teams adapter; Lead/outsiders resolve to null |
 | `roleFromTeamState(state, name)` | reference role resolution (roleAssignments → unique owned item role) |

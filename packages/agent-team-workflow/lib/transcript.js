@@ -47,16 +47,21 @@ function messageText(message, textLimit) {
 
 /**
  * Project session events into a bounded transcript.
+ *
+ * Scans from the tail and stops as soon as `limit` messages are collected, so a
+ * 10,000-event session costs O(limit) rather than O(N).
  * @param events - raw session events (unknown shapes are skipped).
  * @param options - `{ limit?, textLimit? }`.
- * @returns `{ messages, truncated, totalEvents }`.
+ * @returns `{ messages, truncated, totalEvents, lastSeq }`.
  */
 export function summarizeTranscript(events, options = {}) {
   const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : 40
   const textLimit = Number.isInteger(options.textLimit) && options.textLimit > 0 ? Math.min(options.textLimit, 8000) : DEFAULT_TEXT_LIMIT
   const list = Array.isArray(events) ? events : []
   const messages = []
-  for (const event of list) {
+  let truncated = false
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const event = list[index]
     if (event === null || typeof event !== 'object') continue
     const type = typeof event.type === 'string' ? event.type : ''
     let role = null
@@ -78,7 +83,13 @@ export function summarizeTranscript(events, options = {}) {
     const text = messageText(message, textLimit)
     if (text === null) continue
     messages.push({ seq: Number.isInteger(event.seq) ? event.seq : null, role, text })
+    if (messages.length >= limit) {
+      truncated = index > 0
+      break
+    }
   }
-  const truncated = messages.length > limit
-  return { messages: truncated ? messages.slice(-limit) : messages, truncated, totalEvents: list.length }
+  messages.reverse()
+  const lastEvent = list.length > 0 ? list[list.length - 1] : null
+  const lastSeq = lastEvent !== null && typeof lastEvent === 'object' && Number.isInteger(lastEvent.seq) ? lastEvent.seq : null
+  return { messages, truncated, totalEvents: list.length, lastSeq }
 }

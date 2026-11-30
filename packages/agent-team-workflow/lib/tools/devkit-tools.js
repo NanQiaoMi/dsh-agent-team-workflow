@@ -18,6 +18,8 @@ export function buildDomainTools({ ctx, store, version }) {
   return [
     {
       name: 'team_dev_lookup',
+      // Pure read-only structural lookup: safe to run alongside other reads.
+      isConcurrencySafe: () => true,
       description:
         'Structural query against codebase manifest, modules, contracts, or templates.',
       parameters: {
@@ -59,6 +61,8 @@ export function buildDomainTools({ ctx, store, version }) {
     },
     {
       name: 'team_dev_contract',
+      // Read actions are pure; publish/stub/scaffold write files.
+      isConcurrencySafe: (args) => ['list', 'read', 'validate'].includes(args?.action),
       description:
         'Manage interface contracts: list, read, publish, validate, stub, or scaffold.',
       parameters: {

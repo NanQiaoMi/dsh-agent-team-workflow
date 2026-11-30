@@ -157,3 +157,139 @@ test('getCommitDetails retrieves metadata and changed files for a real commit', 
   assert.ok(typeof details.stats.filesChanged === 'number')
 })
 
+
+// ---------------------------------------------------------------------------
+// v2.6 PR-1: subprocess budget, fingerprint cache, single-flight and ETag
+// ---------------------------------------------------------------------------
+import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  clearGitSnapshotCache,
+  computeRepoFingerprint,
+  resolveRepoContext,
+  runGit,
+  snapshotEtag,
+} from '../lib/git-engine.js'
+
+async function createRepo() {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-gg-cache-'))
+  await runGit(['init', '-q'], dir)
+  await runGit(['config', 'user.email', 'test@example.com'], dir)
+  await runGit(['config', 'user.name', 'Test'], dir)
+  await writeFile(join(dir, 'file.txt'), 'one\n')
+  await runGit(['add', 'file.txt'], dir)
+  await runGit(['commit', '-q', '-m', 'initial'], dir)
+  return dir
+}
+
+function countingRunner() {
+  const calls = []
+  return {
+    calls,
+    runGit: async (args, cwd, timeoutMs, options) => {
+      calls.push(Array.isArray(args) ? args.join(' ') : String(args))
+      return runGit(args, cwd, timeoutMs, options)
+    },
+  }
+}
+
+test('getGitSnapshot uses at most 4 subprocesses and a stable ETag', async () => {
+  clearGitSnapshotCache()
+  const repo = await createRepo()
+  try {
+    const counter = countingRunner()
+    const snapshot = await getGitSnapshot(repo, 10, { runGit: counter.runGit, enableCache: false })
+    assert.equal(snapshot.isGitRepo, true)
+    assert.ok(counter.calls.length <= 4, `expected <= 4 git calls, got ${counter.calls.length}: ${counter.calls.join(' | ')}`)
+    assert.ok(counter.calls.some((call) => call.startsWith('rev-parse --show-toplevel --git-dir')))
+
+    const etag = snapshotEtag(snapshot, 10)
+    assert.match(etag, /^"[0-9a-f]{32}"$/)
+    assert.equal(snapshotEtag(snapshot, 10), etag, 'identical payloads yield the same ETag')
+    assert.notEqual(snapshotEtag(snapshot, 11), etag, 'limit is part of the ETag')
+  } finally {
+    clearGitSnapshotCache()
+    await rm(repo, { recursive: true, force: true })
+  }
+})
+
+test('an unchanged fingerprint skips git log/branch and 304s', async () => {
+  clearGitSnapshotCache()
+  const repo = await createRepo()
+  try {
+    const first = await getGitSnapshot(repo, 10, { enableCache: true, cacheTtlMs: 0, now: () => 1000 })
+    const counter = countingRunner()
+    const second = await getGitSnapshot(repo, 10, {
+      runGit: counter.runGit,
+      enableCache: true,
+      cacheTtlMs: 0,
+      now: () => 2000,
+    })
+
+    assert.equal(snapshotEtag(second, 10), snapshotEtag(first, 10), 'unchanged repo keeps the ETag')
+    assert.ok(!counter.calls.some((call) => call.startsWith('log ')), `unexpected git log: ${counter.calls.join(' | ')}`)
+    assert.ok(!counter.calls.some((call) => call.startsWith('branch ')), `unexpected git branch: ${counter.calls.join(' | ')}`)
+    assert.ok(counter.calls.some((call) => call.startsWith('status ')), 'status is re-checked after the TTL')
+    assert.ok(counter.calls.length <= 3, `expected <= 3 calls, got ${counter.calls.join(' | ')}`)
+  } finally {
+    clearGitSnapshotCache()
+    await rm(repo, { recursive: true, force: true })
+  }
+})
+
+test('working-tree changes refresh status and the ETag without a new fingerprint', async () => {
+  clearGitSnapshotCache()
+  const repo = await createRepo()
+  try {
+    const before = await getGitSnapshot(repo, 10, { enableCache: true, cacheTtlMs: 0, now: () => 1000 })
+    assert.equal(before.status.isDirty, false)
+
+    await writeFile(join(repo, 'untracked.txt'), 'new\n')
+    const context = await resolveRepoContext(repo)
+    const fingerprint = await computeRepoFingerprint(context.repoRoot, context.gitDir)
+
+    const after = await getGitSnapshot(repo, 10, { enableCache: true, cacheTtlMs: 0, now: () => 2000 })
+    assert.equal(after.status.isDirty, true)
+    assert.equal(after.status.untracked, 1)
+    assert.notEqual(snapshotEtag(after, 10), snapshotEtag(before, 10))
+    assert.equal(fingerprint, await computeRepoFingerprint(context.repoRoot, context.gitDir), 'untracked files do not touch .git')
+  } finally {
+    clearGitSnapshotCache()
+    await rm(repo, { recursive: true, force: true })
+  }
+})
+
+test('concurrent snapshot requests for one cwd/limit share a single build', async () => {
+  clearGitSnapshotCache()
+  const repo = await createRepo()
+  try {
+    const counter = countingRunner()
+    const [a, b] = await Promise.all([
+      getGitSnapshot(repo, 5, { runGit: counter.runGit, enableCache: false }),
+      getGitSnapshot(repo, 5, { runGit: counter.runGit, enableCache: false }),
+    ])
+    assert.equal(a, b, 'concurrent callers receive the same snapshot object')
+    assert.ok(counter.calls.length <= 4, `expected one build, got ${counter.calls.join(' | ')}`)
+  } finally {
+    clearGitSnapshotCache()
+    await rm(repo, { recursive: true, force: true })
+  }
+})
+
+test('computeRepoFingerprint changes when the current branch ref moves', async () => {
+  clearGitSnapshotCache()
+  const repo = await createRepo()
+  try {
+    const context = await resolveRepoContext(repo)
+    const before = await computeRepoFingerprint(context.repoRoot, context.gitDir)
+    await writeFile(join(repo, 'file.txt'), 'two\n')
+    await runGit(['add', 'file.txt'], repo)
+    await runGit(['commit', '-q', '-m', 'second'], repo)
+    const after = await computeRepoFingerprint(context.repoRoot, context.gitDir)
+    assert.notEqual(after, before)
+  } finally {
+    clearGitSnapshotCache()
+    await rm(repo, { recursive: true, force: true })
+  }
+})

@@ -28,6 +28,10 @@ export const Config = {
           maxCommits: Number.isSafeInteger(config.maxCommits) ? config.maxCommits : 50,
           pollMs: Number.isSafeInteger(config.pollMs) ? config.pollMs : 2000,
           injectPrompt: config.injectPrompt !== false,
+          enableCache: config.enableCache !== false,
+          adaptivePoll: config.adaptivePoll !== false,
+          cacheTtlMs: Number.isSafeInteger(config.cacheTtlMs) && config.cacheTtlMs >= 0 ? config.cacheTtlMs : 1500,
+          richToolPresentation: config.richToolPresentation === true,
         },
       }
     },
@@ -37,7 +41,8 @@ export const Config = {
 function jsonOutput(schema) {
   return {
     schema,
-    render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+    // Compact JSON saves ~30–40% of tool-result tokens versus pretty printing.
+    render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
   }
 }
 
@@ -91,6 +96,10 @@ export function apply(ctx, config = {}) {
     maxCommits: config.maxCommits ?? 50,
     pollMs: config.pollMs ?? 2000,
     injectPrompt: config.injectPrompt ?? true,
+    enableCache: config.enableCache !== false,
+    adaptivePoll: config.adaptivePoll !== false,
+    cacheTtlMs: Number.isSafeInteger(config.cacheTtlMs) && config.cacheTtlMs >= 0 ? config.cacheTtlMs : 1500,
+    richToolPresentation: config.richToolPresentation === true,
   }
 
   // 1. Register HTTP snapshot route via Connection service
@@ -100,7 +109,7 @@ export function apply(ctx, config = {}) {
     ctx.inject(['connection'], (scope) => {
       scope.effect(() => {
         if (scope.connection?.fetch?.register) {
-          return registerGitGraphRoute({ connection: scope.connection, ctx })
+          return registerGitGraphRoute({ connection: scope.connection, ctx, config: resolved })
         }
         return () => {}
       }, 'git-graph: snapshot route')
@@ -108,7 +117,7 @@ export function apply(ctx, config = {}) {
   } else if (ctx.connection?.fetch?.register) {
     // Fallback for non-Cordis simple mock contexts in tests
     ctx.effect(() => {
-      return registerGitGraphRoute({ connection: ctx.connection, ctx })
+      return registerGitGraphRoute({ connection: ctx.connection, ctx, config: resolved })
     }, 'git-graph: snapshot route mock')
   }
 
@@ -127,6 +136,14 @@ export function apply(ctx, config = {}) {
           properties: {},
         },
         output: jsonOutput(GIT_STATUS_SCHEMA),
+        // Pure read-only inspection: safe to run alongside other read tools.
+        isConcurrencySafe: () => true,
+        ...(resolved.richToolPresentation
+          ? {
+              presentCall: () => ({ card: 'generic', title: 'Git status', kind: 'read' }),
+              presentResult: () => ({ card: 'generic', title: 'Git status' }),
+            }
+          : {}),
         async execute(_args, exec) {
           let cwd = process.cwd()
           if (exec.agent && ctx.workingDirectory?.ensure) {
@@ -170,6 +187,14 @@ export function apply(ctx, config = {}) {
           },
         },
         output: jsonOutput(GIT_INSPECT_SCHEMA),
+        // Pure read-only inspection: safe to run alongside other read tools.
+        isConcurrencySafe: () => true,
+        ...(resolved.richToolPresentation
+          ? {
+              presentCall: (args) => ({ card: 'generic', title: `Git graph · last ${typeof args?.limit === 'number' ? args.limit : 20} commits`, kind: 'read' }),
+              presentResult: () => ({ card: 'generic', title: 'Git graph' }),
+            }
+          : {}),
         async execute(args, exec) {
           const limit = typeof args?.limit === 'number' ? Math.min(Math.max(1, args.limit), 50) : 20
           let cwd = process.cwd()

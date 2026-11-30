@@ -689,7 +689,7 @@ export function toIntegrationGateRecord(integration) {
  * @param options - `{ cwd, state, timeoutMs?, cacheFile? }`
  * @returns `{ ok, skipped, branch, runSha?, treeSha?, cacheHits, ranAt?, durationMs?, results, error?, summary? }`
  */
-export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cacheFile = null } = {}) {
+export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cacheFile = null, signal = null } = {}) {
   const settings = state?.settings ?? {}
   const commands = normalizeVerifyCommands(settings.integrationVerifyCommands)
   const runBranch = typeof state?.git?.branch === 'string' && state.git.branch.length > 0 ? state.git.branch : null
@@ -769,6 +769,7 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cache
       treeSha,
       keyCwd: cwd,
       allowDirty,
+      signal,
     })
     const durationMs = Date.now() - startedAt
     const ranAt = new Date().toISOString()

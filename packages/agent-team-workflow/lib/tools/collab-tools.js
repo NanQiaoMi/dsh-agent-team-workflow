@@ -103,7 +103,7 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
             item: { id: item.id, subject: item.subject, role: item.role, owner: item.owner === '' ? null : item.owner, assignment: item.assignment, writeScopes: item.writeScopes },
             objective: current.objective,
             actor: membership.name,
-          }, { agent, settings: current.settings, store })
+          }, { agent, settings: current.settings, store, signal: exec?.signal })
           try {
             const task = await ctx.agentTeams.createTask(agent, {
               subject: item.subject.slice(0, 200),
@@ -232,6 +232,8 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
     },
     {
       name: 'team_flow_work',
+      // Only `list` is read-only; claim/release/review/handoff mutate the board.
+      isConcurrencySafe: (args) => args?.action === 'list',
       description:
         'Peer work: claim/release, review, or hand off items.',
       parameters: {
@@ -381,6 +383,8 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
     },
     {
       name: 'team_flow_decide',
+      // Only `list` is read-only; propose/vote/withdraw mutate the board.
+      isConcurrencySafe: (args) => args?.action === 'list',
       description:
         'Peer decision: propose/vote/withdraw; Lead resolves.',
       parameters: {
@@ -497,6 +501,8 @@ export function buildDomainTools({ ctx, settings, store, refreshMemberTools, tri
     },
     {
       name: 'team_flow_read',
+      // Pure read of the collaboration log: safe alongside other reads.
+      isConcurrencySafe: () => true,
       description:
         'Read inbox: channel, proposals, queue, reviews, handoffs.',
       parameters: {

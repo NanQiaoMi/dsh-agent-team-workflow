@@ -22,6 +22,7 @@ import * as Git from '../lib/git.js'
 
 /** The module source, used by the no-history-rewriting safety test. */
 const SOURCE_URL = new URL('../lib/git.js', import.meta.url)
+const EXEC_SOURCE_URL = new URL('../lib/exec.js', import.meta.url)
 
 /** The contracts this module must export (docs/16 §2.1). */
 const CONTRACT_FUNCTIONS = [
@@ -774,6 +775,8 @@ test('the module never forces, amends or rewrites history', async () => {
   const source = await readFile(SOURCE_URL, 'utf8')
   // Look at code only, not at the comments that document the safety rules.
   const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+  const execSource = await readFile(EXEC_SOURCE_URL, 'utf8')
+  const execCode = execSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
   // No history-rewriting or history-skipping flags anywhere in the argv.
   assert.equal(code.includes('--force'), false)
   assert.equal(code.includes('--amend'), false)
@@ -785,8 +788,10 @@ test('the module never forces, amends or rewrites history', async () => {
   // The only shell usage is the configured verify path, not a git invocation.
   assert.equal(code.split("'/bin/sh'").length - 1, 1)
   assert.equal(code.includes("'-c'"), true)
-  // git itself is always spawned as an argv array, and push has no force form.
-  assert.equal(code.includes('execFile('), true)
+  // git itself is always spawned as an argv array (the runner lives in
+  // lib/exec.js since PR-4), and push has no force form.
+  assert.equal(code.includes("from './exec.js'"), true)
+  assert.equal(execCode.includes('execFile('), true)
   assert.equal(code.includes("['push', '-u', remote, branch]"), true)
 })
 

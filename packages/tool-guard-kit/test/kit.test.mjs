@@ -37,11 +37,85 @@ test('policies normalize from objects and Maps without leaking unknown fields', 
     broken: null,
   })
   assert.equal(table.size, 2)
-  assert.deepEqual(table.get('worker'), { readOnly: true, allow: [], deny: [] })
-  assert.deepEqual(table.get('docs'), { readOnly: false, allow: ['read', 'write'], deny: [] })
+  const worker = table.get('worker')
+  assert.equal(worker.role, 'worker')
+  assert.equal(worker.readOnly, true)
+  assert.deepEqual(worker.allow, [])
+  assert.deepEqual(worker.deny, [])
+  assert.equal(worker.allowSet.size, 0)
+  assert.equal(worker.denySet.size, 0)
+  assert.equal(worker.allowText, '')
+  const docs = table.get('docs')
+  assert.equal(docs.readOnly, false)
+  assert.deepEqual(docs.allow, ['read', 'write'])
+  assert.deepEqual(docs.deny, [])
+  assert.deepEqual([...docs.allowSet], ['read', 'write'])
+  assert.equal(docs.allowText, 'read, write')
   const fromMap = normalizePolicies(new Map([['x', { deny: ['bash'] }]]))
-  assert.deepEqual(fromMap.get('x'), { readOnly: false, allow: [], deny: ['bash'] })
+  assert.deepEqual(fromMap.get('x').deny, ['bash'])
+  assert.equal(fromMap.get('x').denySet.has('bash'), true)
   assert.equal(normalizePolicies(null).size, 0)
+})
+
+test('static policies are compiled once and check() never re-normalizes them', () => {
+  let allowReads = 0
+  let denyReads = 0
+  const rawPolicy = {
+    get allow() {
+      allowReads += 1
+      return ['read', 'grep']
+    },
+    get deny() {
+      denyReads += 1
+      return ['bash']
+    },
+  }
+  const sandbox = createToolSandbox({ policies: { docs: rawPolicy }, resolveSubject: () => ({ key: 'd', role: 'docs' }) })
+  assert.equal(allowReads, 1, 'createToolSandbox compiles the allow list once')
+  assert.equal(denyReads, 1, 'createToolSandbox compiles the deny list once')
+  const compiled = sandbox.policies.get('docs')
+  assert.equal(compiled.allowSet.has('grep'), true)
+  for (let i = 0; i < 1000; i += 1) {
+    assert.equal(sandbox.check({ name: 'read' }), undefined)
+  }
+  assert.equal(allowReads, 1, 'the static hot path must not re-read policy.allow')
+  assert.equal(denyReads, 1, 'the static hot path must not re-read policy.deny')
+  assert.equal(sandbox.policies.get('docs'), compiled, 'the compiled entry is reused, not rebuilt per check')
+  assert.equal(compiled.allowText, 'read, grep')
+  assert.match(sandbox.check({ name: 'bash' }), /denies it/)
+  assert.match(sandbox.check({ name: 'write' }), /may only use read, grep/)
+  sandbox.setPolicies({ docs: { allow: ['read'] } })
+  assert.match(sandbox.check({ name: 'grep' }), /may only use read/)
+})
+
+test('dynamic resolvePolicy compiles per call and stays correct', () => {
+  let calls = 0
+  const sandbox = createToolSandbox({
+    policies: { ignored: { deny: ['read'] } },
+    resolveSubject: (exec) => ({ key: exec.who, role: exec.role }),
+    resolvePolicy: (subject) => {
+      calls += 1
+      return subject.role === 'rw' ? { allow: ['read', 'write'] } : null
+    },
+  })
+  assert.equal(sandbox.check({ name: 'read', who: 'a', role: 'rw' }), undefined)
+  assert.match(sandbox.check({ name: 'bash', who: 'a', role: 'rw' }), /may only use read, write/)
+  assert.equal(sandbox.check({ name: 'bash', who: 'b', role: 'none' }), undefined, 'null dynamic policy allows')
+  assert.equal(calls, 3)
+})
+
+test('mutating classification is precompiled from tool/prefix overrides', () => {
+  const sandbox = createToolSandbox({
+    policies: { ro: { readOnly: true } },
+    resolveSubject: () => ({ key: 'x', role: 'ro' }),
+    tools: ['write'],
+    prefixes: ['terminal'],
+  })
+  assert.match(sandbox.check({ name: 'write' }), /read-only/)
+  assert.match(sandbox.check({ name: 'terminal' }), /read-only/)
+  assert.match(sandbox.check({ name: 'terminal_open' }), /read-only/)
+  assert.equal(sandbox.check({ name: 'bash' }), undefined, 'bash is not in the override list')
+  assert.equal(sandbox.check({ name: 'terminalish' }), undefined, 'prefix must end at a family boundary')
 })
 
 test('check allows unknown subjects and applies readOnly, deny and allow', () => {

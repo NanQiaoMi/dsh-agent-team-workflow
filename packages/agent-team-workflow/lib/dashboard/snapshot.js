@@ -39,11 +39,15 @@ function buildUsage(raw) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
   const bucket = (value) => {
     if (value === null || typeof value !== 'object') return null
+    const ratio = typeof value.cacheHitRatio === 'number' && Number.isFinite(value.cacheHitRatio)
+      ? Math.min(1, Math.max(0, Math.round(value.cacheHitRatio * 10000) / 10000))
+      : null
     return {
       uncachedInputTokens: integerOf(value.uncachedInputTokens),
       outputTokens: integerOf(value.outputTokens),
       cacheReadTokens: integerOf(value.cacheReadTokens),
       cacheWriteTokens: integerOf(value.cacheWriteTokens),
+      ...(ratio === null ? {} : { cacheHitRatio: ratio }),
     }
   }
   const members = {}
@@ -75,12 +79,28 @@ function buildUsage(raw) {
     }
   }
 
+  const metrics = {}
+  if (isRecord(raw.metrics)) {
+    if (Number.isInteger(raw.metrics.toolSurfaceMutations) && raw.metrics.toolSurfaceMutations >= 0) {
+      metrics.toolSurfaceMutations = raw.metrics.toolSurfaceMutations
+    }
+    if (Number.isInteger(raw.metrics.thinkingModelSwitches) && raw.metrics.thinkingModelSwitches >= 0) {
+      metrics.thinkingModelSwitches = raw.metrics.thinkingModelSwitches
+    }
+  }
+
   return {
     capturedAt: isoOf(raw.capturedAt),
     members,
     totals,
     byRole: Object.keys(byRole).length > 0 ? byRole : undefined,
     tokenShare: Object.keys(tokenShare).length > 0 ? tokenShare : undefined,
+    ...(typeof raw.cacheHitRatio === 'number' && Number.isFinite(raw.cacheHitRatio)
+      ? { cacheHitRatio: Math.min(1, Math.max(0, Math.round(raw.cacheHitRatio * 10000) / 10000)) }
+      : totals !== null && totals.cacheHitRatio !== undefined
+        ? { cacheHitRatio: totals.cacheHitRatio }
+        : {}),
+    ...(Object.keys(metrics).length > 0 ? { metrics } : {}),
   }
 }
 
@@ -153,6 +173,7 @@ function buildRouting(rawRouting) {
       budgetDowngraded: rawEntry.budgetDowngraded === true,
       itemId: isoOf(rawEntry.itemId),
       calls: integerOf(rawEntry.calls, 0),
+      switches: integerOf(rawEntry.switches, 0),
       byEffort,
     })
   }
