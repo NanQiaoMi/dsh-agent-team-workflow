@@ -5,3 +5,5 @@
         maxCommits: 50
         pollMs: 2000
         injectPrompt: true
+        enableCache: true
+        adaptivePoll: true

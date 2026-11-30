@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'dsh-git-graph'
     const SNAPSHOT_PATH = '/api/git-graph.snapshot'
-    const DEFAULT_POLL_MS = 2500
+    const DEFAULT_POLL_MS = 2000
     const ROW_HEIGHT = 38
 
     // -------------------------------------------------------------------------
@@ -160,8 +160,12 @@ window.__ModuleLoader__.load({
     // Custom Hooks
     // -------------------------------------------------------------------------
 
-    /** Fetch live Git snapshot with automatic state transition tracking */
-    function useGitSnapshot(sessionId, pollMs = DEFAULT_POLL_MS) {
+    /**
+     * Fetch live Git snapshot with automatic state transition tracking.
+     * Sends `If-None-Match`; a 304 response skips JSON parsing and re-render.
+     * Idle polling backs off 1× → 2× → 4× and stops while the page is hidden.
+     */
+    function useGitSnapshot(sessionId, pollMs = DEFAULT_POLL_MS, adaptivePoll = true) {
       const [snapshot, setSnapshot] = useState(null)
       const [loading, setLoading] = useState(true)
       const [error, setError] = useState(null)
@@ -169,17 +173,26 @@ window.__ModuleLoader__.load({
       const [newHashes, setNewHashes] = useState(new Set())
       const [dirtyPulse, setDirtyPulse] = useState(false)
       const prevSnapshotRef = useRef(null)
+      const etagRef = useRef(null)
 
+      // Returns true when fresh data was applied, false on 304 or failure.
       const refresh = useCallback(async () => {
         try {
           const url = `${SNAPSHOT_PATH}?session=${encodeURIComponent(sessionId || '')}&limit=100`
+          const headers = { accept: 'application/json' }
+          if (etagRef.current) headers['if-none-match'] = etagRef.current
           const res = await fetch(url, {
             credentials: 'same-origin',
-            headers: { accept: 'application/json' },
+            headers,
           })
+          if (res.status === 304) {
+            // Unchanged: no body to parse and no state update to render.
+            return false
+          }
           if (!res.ok) {
             throw new Error(`HTTP ${res.status}: ${res.statusText}`)
           }
+          const nextEtag = typeof res.headers?.get === 'function' ? res.headers.get('etag') : null
           const data = await res.json()
           if (data && typeof data === 'object') {
             // Detect state transitions for animations
@@ -205,29 +218,68 @@ window.__ModuleLoader__.load({
               }
             }
 
+            if (nextEtag) etagRef.current = nextEtag
             prevSnapshotRef.current = data
             setSnapshot(data)
             setError(null)
             setLastUpdated(new Date())
+            return true
           }
+          return false
         } catch (err) {
           setError(err?.message || 'Failed to fetch Git snapshot')
+          return false
         } finally {
           setLoading(false)
         }
       }, [sessionId])
 
       useEffect(() => {
-        refresh()
-        if (pollMs <= 0) return
+        let cancelled = false
+        let idle = 0
+        let timer = null
+        const base = pollMs > 0 ? pollMs : 0
 
-        const timer = setInterval(() => {
+        const clearTimer = () => {
+          if (timer !== null) {
+            clearTimeout(timer)
+            timer = null
+          }
+        }
+        const schedule = () => {
+          if (cancelled || base <= 0 || timer !== null) return
+          const factor = adaptivePoll ? Math.min(2 ** Math.min(idle, 2), 4) : 1
+          timer = setTimeout(tick, base * factor)
+        }
+        async function tick() {
+          timer = null
+          if (cancelled) return
+          // Hidden tab: stop polling entirely; visibilitychange resumes it.
           if (typeof document !== 'undefined' && document.hidden) return
-          refresh()
-        }, pollMs)
+          const changed = await refresh()
+          if (cancelled) return
+          idle = changed ? 0 : Math.min(idle + 1, 2)
+          schedule()
+        }
+        const onVisibility = () => {
+          if (typeof document === 'undefined' || document.hidden) return
+          clearTimer()
+          idle = 0
+          refresh().finally(() => schedule())
+        }
 
-        return () => clearInterval(timer)
-      }, [refresh, pollMs])
+        refresh().finally(() => schedule())
+        if (typeof document !== 'undefined' && document.addEventListener) {
+          document.addEventListener('visibilitychange', onVisibility)
+        }
+        return () => {
+          cancelled = true
+          clearTimer()
+          if (typeof document !== 'undefined' && document.removeEventListener) {
+            document.removeEventListener('visibilitychange', onVisibility)
+          }
+        }
+      }, [refresh, pollMs, adaptivePoll])
 
       return { snapshot, loading, error, refresh, lastUpdated, newHashes, dirtyPulse }
     }
@@ -425,7 +477,11 @@ window.__ModuleLoader__.load({
         const sessionId = source.sessionId || ''
         const tr = makeTr(source.t, zh)
 
-        const { snapshot, loading, error, refresh, dirtyPulse } = useGitSnapshot(sessionId, 2500)
+        const { snapshot, loading, error, refresh, dirtyPulse } = useGitSnapshot(
+          sessionId,
+          source.poll,
+          source.adaptivePoll
+        )
         const [flyoutOpen, setFlyoutOpen] = useState(false)
         const [copiedText, setCopiedText] = useState('')
         const [isRefreshing, setIsRefreshing] = useState(false)
@@ -698,7 +754,11 @@ window.__ModuleLoader__.load({
         const sessionId = source.sessionId || ''
         const tr = makeTr(source.t, zh)
 
-        const { snapshot, loading, error, refresh, newHashes, dirtyPulse } = useGitSnapshot(sessionId, 2500)
+        const { snapshot, loading, error, refresh, newHashes, dirtyPulse } = useGitSnapshot(
+          sessionId,
+          source.poll,
+          source.adaptivePoll
+        )
         const [searchQuery, setSearchQuery] = useState('')
         const [selectedNode, setSelectedNode] = useState(null)
         const [hoveredNodeHash, setHoveredNodeHash] = useState(null)
@@ -1962,9 +2022,11 @@ window.__ModuleLoader__.load({
     // -------------------------------------------------------------------------
     return {
       inject: ['slots', 'locale'],
-      apply(ctx) {
+      apply(ctx, config = {}) {
         ctx.locale.register(NS, { zh, en })
         const t = ctx.locale.bind(NS)
+        const poll = Number.isFinite(config.pollMs) ? config.pollMs : DEFAULT_POLL_MS
+        const adaptivePoll = config.adaptivePoll !== false
 
         // 1. Register Git Dock item in Conversation Input/Composer Dock
         ctx.slots.inject('conversation.input.dock', () =>
@@ -1974,7 +2036,7 @@ window.__ModuleLoader__.load({
               id: 'dsh-git-dock',
               order: 15,
               locale: NS,
-              inject: (sessionId) => ({ sessionId, t }),
+              inject: (sessionId) => ({ sessionId, t, poll, adaptivePoll }),
             },
             GitDock
           )
@@ -1989,7 +2051,7 @@ window.__ModuleLoader__.load({
               order: 25,
               locale: NS,
               label: () => t('view.label'),
-              inject: (sessionId) => ({ sessionId, t }),
+              inject: (sessionId) => ({ sessionId, t, poll, adaptivePoll }),
             },
             GitGraphView
           )

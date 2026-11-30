@@ -173,3 +173,28 @@ test('Cordis Context Proxy safety: apply never accesses un-injected properties o
   assert.equal(mock.sections.length, 1)
   assert.equal(mock.tools.length, 2)
 })
+
+test('Config exposes reversible cache/adaptive-poll switches', () => {
+  const schema = Config['~standard']
+  const defaults = schema.validate({}).value
+  assert.equal(defaults.enableCache, true)
+  assert.equal(defaults.adaptivePoll, true)
+  assert.equal(defaults.cacheTtlMs, 1500)
+
+  const off = schema.validate({ enableCache: false, adaptivePoll: false, cacheTtlMs: 0 }).value
+  assert.equal(off.enableCache, false)
+  assert.equal(off.adaptivePoll, false)
+  assert.equal(off.cacheTtlMs, 0)
+})
+
+test('read-only git tools declare concurrency safety and render compact JSON', async () => {
+  const mock = createMockContext()
+  apply(mock.ctx, {})
+  for (const tool of mock.tools) {
+    assert.equal(typeof tool.isConcurrencySafe, 'function', `${tool.name} must declare isConcurrencySafe`)
+    assert.equal(tool.isConcurrencySafe(), true)
+    const blocks = tool.output.render({}, { isGitRepo: true, currentBranch: 'main', nested: [1, 2] })
+    assert.ok(!blocks[0].text.includes('\n'), `${tool.name} output must be compact JSON`)
+    assert.deepEqual(JSON.parse(blocks[0].text), { isGitRepo: true, currentBranch: 'main', nested: [1, 2] })
+  }
+})
