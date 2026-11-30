@@ -443,52 +443,130 @@ export function reportView(item) {
 
 /**
  * Build every tool definition for one plugin instance.
+/** Tool results at or below this many text characters are never compacted. */
+export const COMPACT_RESULT_CHAR_LIMIT = 8000
+
+/** Read-only tools whose result is safe to replace with a compact stub. */
+const COMPACTABLE_TOOLS = new Set(['team_flow_status', 'team_flow_read', 'team_dev_lookup'])
+
+/** Total text characters of one materialized result's content blocks. */
+function contentChars(content) {
+  if (!Array.isArray(content)) return 0
+  let total = 0
+  for (const block of content) {
+    if (typeof block?.text === 'string') total += block.text.length
+  }
+  return total
+}
+
+/** Small, stable summary of a tool value for the compact stub. */
+function summarizeValue(value) {
+  const summary = {}
+  if (Array.isArray(value?.items)) summary.items = value.items.length
+  if (Array.isArray(value?.messages)) summary.messages = value.messages.length
+  if (Array.isArray(value?.files)) summary.files = value.files.length
+  if (typeof value?.phase === 'string') summary.phase = value.phase
+  if (typeof value?.status === 'string') summary.status = value.status
+  return summary
+}
+
+/**
+ * Build the `finalizeContent` transform for prefix-stable tool history
+ * (docs/evidence/dsh-capability-probes.md, Probe-4).
+ *
+ * The Host applies it once when a result is created, never retroactively, so
+ * earlier history entries are untouched and the cached prompt prefix stays
+ * valid. Two independent triggers:
+ *   1. the rendered result exceeds `COMPACT_RESULT_CHAR_LIMIT`;
+ *   2. the same member calls the same tool on the same board `rev` again — the
+ *      second answer is an "unchanged" stub.
+ * Always total: a shape it cannot read yields undefined (the Host default).
+ * @returns `(exec, result) => content | undefined`
+ */
+export function createHistoryCompactor() {
+  const lastRevision = new Map()
+  return (exec, result) => {
+    try {
+      if (exec === null || typeof exec !== 'object' || !COMPACTABLE_TOOLS.has(exec.name)) return undefined
+      if (result === null || typeof result !== 'object' || result.isError === true) return undefined
+      const value = result.value
+      if (value === null || typeof value !== 'object') return undefined
+      const rev = Number.isInteger(value.rev) ? value.rev : null
+      const callerId = exec.agent?.id ?? exec.agent?.session?.id ?? 'anonymous'
+      const key = `${callerId}:${exec.name}`
+      const repeated = rev !== null && lastRevision.get(key) === rev
+      if (rev !== null) lastRevision.set(key, rev)
+      const chars = contentChars(result.content)
+      if (!repeated && chars <= COMPACT_RESULT_CHAR_LIMIT) return undefined
+      const stub = {
+        compacted: true,
+        tool: exec.name,
+        ...(rev === null ? {} : { rev }),
+        ...(repeated ? { unchanged: true } : {}),
+        total_chars: chars,
+        summary: summarizeValue(value),
+        hint: repeated
+          ? `Board unchanged at rev ${rev}; this is the compact repeat. Ask for a narrower scope only if details are required.`
+          : 'Full payload elided to keep the cached prompt prefix stable. Re-call with a narrower scope (for example team_flow_read { id }) if details are required.',
+      }
+      return [{ type: 'text', text: JSON.stringify(stub) }]
+    } catch {
+      return undefined
+    }
+  }
+}
+
 /**
  * Wrap raw tool definitions with JSON compaction, optional Host presentation,
- * and consecutive-failure breaker guidance.
+ * optional creation-time history compaction, and failure-breaker guidance.
  * @param {Array<object>} definitions
- * @param {{ richToolPresentation?: boolean }} [options]
+ * @param {{ richToolPresentation?: boolean, compactToolHistory?: boolean }} [options]
  * @returns {Array<object>}
  */
-export function wrapToolDefinitions(definitions, { richToolPresentation = false } = {}) {
+export function wrapToolDefinitions(definitions, { richToolPresentation = false, compactToolHistory = false } = {}) {
+  const compactHistory = compactToolHistory === true ? createHistoryCompactor() : null
   const consecutiveFailures = new Map()
-  return definitions.map((definition) => ({
-    ...withPresentation(definition, richToolPresentation),
-    execute: async (args, exec) => {
-      const callerId = exec?.agent?.id ?? exec?.agent?.session?.id ?? 'anonymous'
-      const key = `${callerId}:${definition.name}`
-      try {
-        const result = await definition.execute(args, exec)
-        consecutiveFailures.delete(key)
-        return compactJson(result)
-      } catch (err) {
-        // A cooperative cancel is not a failed attempt: never count it toward
-        // the repeated-failure breaker (the turn is being torn down).
-        const aborted =
-          exec?.signal?.aborted === true ||
-          err?.name === 'AbortError' ||
-          err?.code === 'ABORT_ERR' ||
-          err?.code === 'ABORTED'
-        if (aborted) throw err
-        const count = (consecutiveFailures.get(key) ?? 0) + 1
-        if (!consecutiveFailures.has(key) && consecutiveFailures.size >= FAILURE_TRACKER_MAX) {
-          const oldest = consecutiveFailures.keys().next().value
-          if (oldest !== undefined) consecutiveFailures.delete(oldest)
-        }
-        consecutiveFailures.set(key, count)
-        if (count >= REPEATED_FAILURE_THRESHOLD) {
-          const baseMsg = err instanceof Error ? err.message : String(err)
-          const guided = new Error(
-            `${baseMsg}\n\n[REPEATED_FAILURE_GUIDANCE] ${definition.name} has failed ${count} consecutive times for this member. Stop retrying identical calls; call team_flow_status to inspect current board state or team_flow_escalate { kind: "blocker", ... } if blocked.`,
-            { cause: err },
-          )
-          if (err && typeof err === 'object' && 'code' in err && err.code !== undefined) {
-            guided.code = err.code
+  return definitions.map((definition) => {
+    const presented = withPresentation(definition, richToolPresentation)
+    return {
+      ...presented,
+      ...(compactHistory !== null && presented.finalizeContent === undefined ? { finalizeContent: compactHistory } : {}),
+      execute: async (args, exec) => {
+        const callerId = exec?.agent?.id ?? exec?.agent?.session?.id ?? 'anonymous'
+        const key = `${callerId}:${definition.name}`
+        try {
+          const result = await definition.execute(args, exec)
+          consecutiveFailures.delete(key)
+          return compactJson(result)
+        } catch (err) {
+          // A cooperative cancel is not a failed attempt: never count it toward
+          // the repeated-failure breaker (the turn is being torn down).
+          const aborted =
+            exec?.signal?.aborted === true ||
+            err?.name === 'AbortError' ||
+            err?.code === 'ABORT_ERR' ||
+            err?.code === 'ABORTED'
+          if (aborted) throw err
+          const count = (consecutiveFailures.get(key) ?? 0) + 1
+          if (!consecutiveFailures.has(key) && consecutiveFailures.size >= FAILURE_TRACKER_MAX) {
+            const oldest = consecutiveFailures.keys().next().value
+            if (oldest !== undefined) consecutiveFailures.delete(oldest)
           }
-          throw guided
+          consecutiveFailures.set(key, count)
+          if (count >= REPEATED_FAILURE_THRESHOLD) {
+            const baseMsg = err instanceof Error ? err.message : String(err)
+            const guided = new Error(
+              `${baseMsg}\n\n[REPEATED_FAILURE_GUIDANCE] ${definition.name} has failed ${count} consecutive times for this member. Stop retrying identical calls; call team_flow_status to inspect current board state or team_flow_escalate { kind: "blocker", ... } if blocked.`,
+              { cause: err },
+            )
+            if (err && typeof err === 'object' && 'code' in err && err.code !== undefined) {
+              guided.code = err.code
+            }
+            throw guided
+          }
+          throw err
         }
-        throw err
-      }
-    },
-  }))
+      },
+    }
+  })
 }

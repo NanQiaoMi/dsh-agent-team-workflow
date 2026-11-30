@@ -15,6 +15,10 @@
         routeCaching: true
         # Host-local tool cards (presentCall/presentResult); opt-in until a live Desktop probe.
         richToolPresentation: false
+        # Tool surface: stable (full role matrix once), dynamic (stage-pruned), defer (cold tools via deferLoading).
+        toolSurfaceStrategy: stable
+        # Replace over-threshold read-only results with a compact stub at creation time.
+        compactToolHistory: true
         # Inject the workflow protocol into every Team member system prompt.
         injectPolicy: true
         # Maximum review rounds per work item before mandatory Lead arbitration.

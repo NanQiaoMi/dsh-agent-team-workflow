@@ -40,7 +40,7 @@ import {
   taskDescription,
 } from './shared.js'
 
-export function buildDomainTools({ ctx, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, triggerOrchestrator }) {
+export function buildDomainTools({ ctx, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, triggerOrchestrator }) {
   return [
     {
       name: 'team_flow_plan',
@@ -601,8 +601,8 @@ export function buildDomainTools({ ctx, settings, store, version, tokenUsage, or
           // Capture token usage (when the Host exposes the token-meter projection)
           // so the gate can enforce budgets and the board can show real numbers.
           const readUsage = tokenUsage?.()
-          const usage = computeUsage({ members, read: readUsage, state: current, now })
           const routingSnapshot = thinkingRouter?.snapshot?.(current.teamId ?? store.teamIdOf?.(agent)) ?? null
+          const usage = computeUsage({ members, read: readUsage, state: current, now, routing: routingSnapshot, metrics: surfaceMetrics })
           if (routingSnapshot !== null) usage.routing = routingSnapshot
           current.usage = usage
           gate = W.evaluateGates(current, { settings: current.settings, members, nativeTasks, overrides, now })

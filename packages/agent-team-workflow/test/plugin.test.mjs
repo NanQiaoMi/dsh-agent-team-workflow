@@ -23,8 +23,9 @@ import { filterToolsByRole, resolveAllowedToolNames } from '../lib/tool-matrix.j
 import { buildTools } from '../lib/tools.js'
 import * as W from '../lib/workflow.js'
 
-// A Lead with no run yet cannot report on an item it does not own or approve
-// a plan that does not exist; those three tools appear when the run needs them.
+// Default surface (toolSurfaceStrategy 'stable'): every role registers its
+// full matrix once, including duty-only tools it may need later, so the prompt
+// tool block never changes mid-run.
 const EXPECTED_TOOLS = [
   'team_dev_contract',
   'team_dev_lookup',
@@ -34,8 +35,11 @@ const EXPECTED_TOOLS = [
   'team_flow_git',
   'team_flow_item',
   'team_flow_plan',
+  'team_flow_plan_approval',
   'team_flow_read',
   'team_flow_repair',
+  'team_flow_report',
+  'team_flow_review_respond',
   'team_flow_review_submit',
   'team_flow_staff',
   'team_flow_status',
@@ -54,6 +58,7 @@ const EXPECTED_IMPLEMENTER_TOOLS = [
   'team_flow_read',
   'team_flow_report',
   'team_flow_review_respond',
+  'team_flow_review_submit',
   'team_flow_status',
   'team_flow_talk',
   'team_flow_work',
@@ -63,11 +68,16 @@ const EXPECTED_REVIEWER_TOOLS = [
   'team_dev_contract',
   'team_dev_lookup',
   'team_flow_decide',
+  'team_flow_escalate',
   'team_flow_git',
+  'team_flow_item',
   'team_flow_read',
+  'team_flow_report',
+  'team_flow_review_respond',
   'team_flow_review_submit',
   'team_flow_status',
   'team_flow_talk',
+  'team_flow_work',
 ]
 
 /** A minimal Cordis-shaped context with per-Agent scoped services. */
@@ -271,7 +281,7 @@ test('applies workflow tools and prompt inputs only to Team members', () => {
     assert.deepEqual(names, EXPECTED_TOOLS)
     const teammateNames = harness.tools.filter((entry) => entry.agent === harness.teammate.id).map((entry) => entry.name).sort()
     assert.deepEqual(teammateNames, EXPECTED_IMPLEMENTER_TOOLS)
-    assert.equal(harness.tools.filter((entry) => entry.agent === harness.teammate.id).length, 12, 'teammate gets scoped implementer tools')
+    assert.equal(harness.tools.filter((entry) => entry.agent === harness.teammate.id).length, 13, 'teammate gets the stable implementer surface')
     assert.equal(harness.tools.filter((entry) => entry.agent === harness.outsider.id).length, 0, 'non-Team subagents never see the workflow tools')
 
     const leadSections = harness.sections.filter((entry) => entry.agent === harness.lead.id)
@@ -307,7 +317,7 @@ test('a newly created teammate is installed and disposal unwinds every registrat
     harness.membership.set(late.id, { root: harness.lead, id: late.id, name: 'late', role: 'teammate' })
 
     harness.ctx.emit('agent/created', { agent: late })
-    assert.equal(harness.tools.filter((entry) => entry.agent === late.id).length, 12)
+    assert.equal(harness.tools.filter((entry) => entry.agent === late.id).length, 13)
     assert.equal(harness.sections.filter((entry) => entry.agent === late.id).length, 1)
 
     harness.ctx.emit('agent/disposed', { agent: late })
@@ -370,7 +380,7 @@ test('injectPolicy=false installs tools without prompt inputs', () => {
   return withWorkspace(async (cwd) => {
     const harness = createContext(cwd)
     apply(harness.ctx, { injectPolicy: false })
-    assert.equal(harness.tools.filter((entry) => entry.agent === harness.lead.id).length, 16)
+    assert.equal(harness.tools.filter((entry) => entry.agent === harness.lead.id).length, 19)
     assert.equal(harness.sections.length, 0)
     assert.equal(harness.contexts.length, 0)
   })
@@ -379,7 +389,7 @@ test('injectPolicy=false installs tools without prompt inputs', () => {
 test('Lead stage pruning adds owner-only and plan-approval tools only when needed', () => {
   return withWorkspace(async (cwd) => {
     const harness = createContext(cwd)
-    apply(harness.ctx, { planFirst: true, autoApprovePlan: false })
+    apply(harness.ctx, { planFirst: true, autoApprovePlan: false, toolSurfaceStrategy: 'dynamic' })
     const leadNames = () => harness.tools.filter((entry) => entry.agent === harness.lead.id).map((entry) => entry.name)
     assert.equal(leadNames().length, 16)
     assert.ok(!leadNames().includes('team_flow_report'))
@@ -442,7 +452,7 @@ test('Lead stage pruning adds owner-only and plan-approval tools only when neede
 test('leadStageToolPruning=false restores the full Lead surface', () => {
   return withWorkspace(async (cwd) => {
     const harness = createContext(cwd)
-    apply(harness.ctx, { leadStageToolPruning: false })
+    apply(harness.ctx, { leadStageToolPruning: false, toolSurfaceStrategy: 'dynamic' })
     assert.equal(harness.tools.filter((entry) => entry.agent === harness.lead.id).length, 19)
   })
 })
@@ -690,7 +700,7 @@ test('apply refreshes tools additively when an implementer takes a peer review d
     worker2.ctx = harness.scopedFor(worker2)
     harness.membership.set(worker2.id, { root: harness.lead, id: worker2.id, name: 'worker2', role: 'teammate' })
 
-    apply(harness.ctx, { roleToolScoping: true, watchdogIntervalSeconds: 0, autoStaff: false })
+    apply(harness.ctx, { roleToolScoping: true, watchdogIntervalSeconds: 0, autoStaff: false, toolSurfaceStrategy: 'dynamic' })
     harness.ctx.emit('agent/created', { agent: worker2 })
     try {
       const planTool = harness.tools.find((entry) => entry.agent === harness.lead.id && entry.name === 'team_flow_plan')
@@ -739,6 +749,61 @@ test('apply refreshes tools additively when an implementer takes a peer review d
 
       harness.ctx.emit('agent/disposed', { agent: worker2 })
       assert.equal(harness.tools.filter((entry) => entry.agent === worker2.id).length, 0, 'disposal must clean up extra tools too')
+    } finally {
+      for (const dispose of harness.effects) {
+        if (typeof dispose === 'function') dispose()
+      }
+    }
+  })
+})
+
+test('stable surface registers duty tools up front and never mutates the tool block', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createContext(cwd)
+    const worker = { id: 'session-stable', session: { id: 'session-stable' } }
+    worker.ctx = harness.scopedFor(worker)
+    harness.membership.set(worker.id, { root: harness.lead, id: worker.id, name: 'stable-worker', role: 'teammate' })
+
+    apply(harness.ctx, { watchdogIntervalSeconds: 0, autoStaff: false })
+    harness.ctx.emit('agent/created', { agent: worker })
+    try {
+      const names = () => harness.tools.filter((entry) => entry.agent === worker.id).map((entry) => entry.name)
+      const initial = names()
+      assert.ok(initial.includes('team_flow_review_submit'), 'a teammate already carries the review tool before taking a review')
+      assert.ok(initial.every((name) => {
+        const entry = harness.tools.find((candidate) => candidate.agent === worker.id && candidate.name === name)
+        return entry.definition.deferLoading !== true
+      }), 'the stable surface is eager')
+
+      const planTool = harness.tools.find((entry) => entry.agent === harness.lead.id && entry.name === 'team_flow_plan')
+      await planTool.definition.execute(
+        {
+          objective: 'Stable surface',
+          acceptance_criteria: ['unchanged'],
+          items: [{ id: 'W1', subject: 'Reviewed item', owner: 'other', write_scopes: ['src/'], definition_of_done: ['done'], reviewers: ['stable-worker'] }],
+        },
+        { agent: harness.lead, signal: new AbortController().signal },
+      )
+      assert.deepEqual(names(), initial, 'gaining a reviewer duty must not add or remove a single tool')
+    } finally {
+      for (const dispose of harness.effects) {
+        if (typeof dispose === 'function') dispose()
+      }
+    }
+  })
+})
+
+test('defer surface keeps the full role matrix registered and marks cold tools deferLoading', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createContext(cwd)
+    apply(harness.ctx, { toolSurfaceStrategy: 'defer', watchdogIntervalSeconds: 0 })
+    try {
+      const leadTools = harness.tools.filter((entry) => entry.agent === harness.lead.id)
+      assert.equal(leadTools.length, 19, 'the full Lead matrix is registered once')
+      const byName = (name) => leadTools.find((entry) => entry.name === name).definition
+      assert.equal(byName('team_flow_status').deferLoading, undefined, 'currently allowed tools stay eager')
+      assert.equal(byName('team_flow_report').deferLoading, true, 'owner-only tools are declared but cold')
+      assert.equal(byName('team_flow_plan_approval').deferLoading, true, 'plan approval is cold before a plan pends')
     } finally {
       for (const dispose of harness.effects) {
         if (typeof dispose === 'function') dispose()

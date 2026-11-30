@@ -97,13 +97,15 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `integrationVerifyCommands` | `[]` | 全量合入 `runBranch` 后、Finalize 前必须通过的集成验证命令列表 |
 | `hostVerifyOnReport` | `true` | 汇报时由主机实测 `gitVerifyCommands` 并生成绑定 SHA 的 `hostVerified` 快照 |
 | `presetToolPruning` | `true` | 在 `fast-fix` 等轻量预设下按协作活跃度裁剪冗余工具 Schema |
+| `toolSurfaceStrategy` | `stable` | 工具面策略：`stable` 一次注册角色全量矩阵（运行中零变更，提示前缀稳定）；`dynamic` 保留阶段裁剪；`defer` 把暂不需要的工具标记 `deferLoading`（实验性，待实测） |
+| `compactToolHistory` | `true` | 只读工具结果超过 8000 字符或同 `rev` 重复调用时，在生成时替换为紧凑摘要（不改写历史前缀） |
 
 无 `Config` 导出（避免 schemastery 依赖）；配置在 `resolveSettings` 中收敛并夹紧范围，生效值回显在 `team_flow_status.settings`。
 
 ## 目录
 
 ```
-index.js            Cordis 插件入口（inject / apply / per-Agent 安装、动态职责工具补齐与拆除）
+index.js            Cordis 插件入口（inject / apply / per-Agent 安装、按 toolSurfaceStrategy 维护工具面）
 lib/config.js       配置解析、默认值与场景预设（fast-fix / feature / pr-review / deep-audit）
 lib/store.js        黑板持久化：原子写 + 进程内锁 + 路径解析
 lib/workflow.js     纯状态机：计划校验、版本绑定、并行返修轮、门禁、next_actions

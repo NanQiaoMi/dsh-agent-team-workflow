@@ -141,6 +141,29 @@ export function resolveAllowedToolNames({ role = 'implementer', duties = [], set
 }
 
 /**
+ * Resolve the complete tool surface one role may ever need during a run:
+ * the role's matrix plus every duty it can pick up (reviewer / implementer),
+ * with no stage or preset pruning. Used by the prefix-stable tool-surface
+ * strategies, which register this superset once and never mutate it at run
+ * time; tools outside the current need stay registered as `deferLoading`.
+ *
+ * @param {object} [options]
+ * @param {string} [options.role]
+ * @param {object} [options.settings]
+ * @returns {Set<string>|null} null means "all tools" (legacy scoping off).
+ */
+export function resolveFullRoleToolNames({ role = 'implementer', settings = {} } = {}) {
+  if (settings.legacyAllTools === true || settings.roleToolScoping === false) return null
+  const normalized = String(role || '').toLowerCase().trim()
+  const baseRole = (normalized === 'worker' || normalized === 'teammate') ? 'implementer' : normalized
+  const allowed = new Set(ROLE_TOOL_MATRIX[baseRole] ?? ROLE_TOOL_MATRIX.implementer)
+  for (const duty of ['reviewer', 'implementer']) {
+    for (const name of ROLE_TOOL_MATRIX[duty]) allowed.add(name)
+  }
+  return allowed
+}
+
+/**
  * Filter an array of tool definitions by allowed names.
  *
  * @param {Array<{ name: string }>} tools - all registered tool definitions.
