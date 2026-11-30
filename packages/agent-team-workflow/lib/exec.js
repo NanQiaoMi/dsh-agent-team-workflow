@@ -52,20 +52,25 @@ function defaultExec(file, args, options = {}) {
     let settled = false
     let child = null
     let killTimer = null
-    const onAbort = () => {
-      if (child === null) return
+    const killTree = (signalName) => {
+      if (child === null || typeof child.pid !== 'number') return
       try {
-        child.kill('SIGTERM')
+        // Kill the whole process group: `/bin/sh -c` children (e.g. sleep) keep
+        // the stdio pipes open and would otherwise outlive the shell.
+        if (process.platform === 'win32') child.kill(signalName)
+        else process.kill(-child.pid, signalName)
       } catch {
-        /* the child may already have exited */
-      }
-      killTimer = setTimeout(() => {
         try {
-          child.kill('SIGKILL')
+          child.kill(signalName)
         } catch {
           /* already gone */
         }
-      }, ABORT_KILL_GRACE_MS)
+      }
+    }
+    const onAbort = () => {
+      if (child === null) return
+      killTree('SIGTERM')
+      killTimer = setTimeout(() => killTree('SIGKILL'), ABORT_KILL_GRACE_MS)
       killTimer.unref?.()
     }
     const settle = (result) => {
@@ -84,7 +89,7 @@ function defaultExec(file, args, options = {}) {
       child = execFile(
         file,
         args,
-        { cwd: options.cwd, env: options.env, timeout, maxBuffer: MAX_BUFFER, encoding: 'utf8', windowsHide: true },
+        { cwd: options.cwd, env: options.env, timeout, maxBuffer: MAX_BUFFER, encoding: 'utf8', windowsHide: true, detached: process.platform !== 'win32' },
         (error, stdout, stderr) => {
           const aborted = signal?.aborted === true || error?.code === 'ABORT_ERR'
           const timedOut =

@@ -44,25 +44,30 @@ function runOne(handler, payload, context) {
       if (signal !== null) signal.removeEventListener?.('abort', onAbort)
       resolve(result)
     }
-    const child = execFile('/bin/sh', ['-lc', command], { cwd, timeout: timeoutMs, maxBuffer: 1024 * 1024, env: context.env }, (error, stdout, stderr) => {
+    const child = execFile('/bin/sh', ['-lc', command], { cwd, timeout: timeoutMs, maxBuffer: 1024 * 1024, env: context.env, detached: process.platform !== 'win32' }, (error, stdout, stderr) => {
       const aborted = signal?.aborted === true
       const exitCode = aborted ? 130 : typeof error?.code === 'number' ? error.code : error === null ? 0 : 1
       const output = `${String(stdout ?? '')}${stderr === undefined || stderr === null ? '' : String(stderr)}`.trim()
       settle({ command, exitCode, blocked: exitCode === 2, output: output.slice(-4000), ...(aborted ? { aborted: true } : {}) })
     })
-    const onAbort = () => {
+    const killTree = (signalName) => {
+      if (typeof child.pid !== 'number') return
       try {
-        child.kill('SIGTERM')
+        // Kill the whole process group so a hook's own children cannot keep
+        // the stdio pipes open after the shell exits.
+        if (process.platform === 'win32') child.kill(signalName)
+        else process.kill(-child.pid, signalName)
       } catch {
-        /* already exited */
-      }
-      killTimer = setTimeout(() => {
         try {
-          child.kill('SIGKILL')
+          child.kill(signalName)
         } catch {
           /* already gone */
         }
-      }, 2_000)
+      }
+    }
+    const onAbort = () => {
+      killTree('SIGTERM')
+      killTimer = setTimeout(() => killTree('SIGKILL'), 2_000)
       killTimer.unref?.()
     }
     if (signal !== null) signal.addEventListener('abort', onAbort, { once: true })
