@@ -834,6 +834,57 @@ test('orchestrator sends graduated stall nudges to stalled worker and escalates 
   })
 })
 
+test('reconcile writes all stall nudges of one pass in a single state mutation', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createHarness(cwd)
+    harness.members.push(
+      { name: 'worker-1', role: 'teammate', id: 'session-w1', status: 'inactive' },
+      { name: 'worker-2', role: 'teammate', id: 'session-w2', status: 'inactive' },
+      { name: 'rev-1', role: 'teammate', id: 'session-rev', status: 'inactive' },
+    )
+    let clockMs = 1_000_000
+    const settings = resolveSettings({
+      autoOrchestrate: true,
+      autoStaff: false,
+      maxStallNudges: 2,
+      stallNudgeDelaySeconds: 45,
+    })
+    const base = createStore({ ctx: harness.ctx, settings })
+    let writes = 0
+    const store = {
+      ...base,
+      mutateState: (...args) => {
+        writes += 1
+        return base.mutateState(...args)
+      },
+    }
+    const orchestrator = createOrchestrator({ ctx: harness.ctx, store, settings, now: () => clockMs })
+    const tools = buildTools({ ctx: harness.ctx, settings, store, version: '2.1.0', orchestrator })
+
+    await tools.find((t) => t.name === 'team_flow_plan').execute(
+      {
+        objective: 'Batched stall nudge test',
+        acceptance_criteria: ['Two stalled workers share one audit write'],
+        items: [
+          { id: 'W1', subject: 'First task', owner: 'worker-1', reviewers: ['rev-1'], write_scopes: ['src/a/'], definition_of_done: ['done'] },
+          { id: 'W2', subject: 'Second task', owner: 'worker-2', reviewers: ['rev-1'], write_scopes: ['src/b/'], definition_of_done: ['done'] },
+        ],
+      },
+      { agent: harness.lead, signal: new AbortController().signal },
+    )
+    await orchestrator.whenIdle()
+
+    clockMs += 50_000
+    writes = 0
+    const result = await orchestrator.reconcile(harness.lead)
+    assert.equal(result.actionsTaken.filter((action) => action.type === 'stall-nudge').length, 2)
+    assert.equal(writes, 1, 'both nudges must share one state write')
+
+    const state = await base.readState(harness.lead)
+    assert.equal(state.events.filter((event) => event.type === 'member/stall-nudge').length, 2)
+  })
+})
+
 test('orchestrator nudges stalled reviewer after report notification', () => {
   return withWorkspace(async (cwd) => {
     const harness = createHarness(cwd)

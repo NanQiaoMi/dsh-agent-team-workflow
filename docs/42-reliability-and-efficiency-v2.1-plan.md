@@ -278,6 +278,7 @@ perf/runtime-bench-and-metrics
 | **后续** | 待开 | `perf/bench-timing-warmup` | 修复 runtime bench 计时污染并重采墙钟 | shim 预热后 approval/provision duration 回落到亚秒级；结构性门禁不变 |
 | **后续** | 待开 | `perf/approval-context-compaction` | 合并批准上下文探针并收紧 runtime 预算 | approval git 12→11（预算 11）；reconcile/provision/approval 预算按实测收紧；provision 计数场景串行化，稳定 4/12；371/371 |
 | **后续** | 待开 | `perf/provision-probe-reuse` | 批量 provisioning 复用 repo root 探针 | provision git 12→6（预算 6）；4 adds / 1 state write 不变；429/429 |
+| **后续** | 待开 | `perf/stall-batched-writes` | 一轮 reconcile 的卡死 nudge 审计事件合并为一次状态写 | `reconcile.stall-writes` 8→1（预算 1）；事件内容与顺序不变；438/438 |
 
 ### v2.5 终态验收进度
 

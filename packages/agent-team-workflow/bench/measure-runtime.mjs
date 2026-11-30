@@ -642,7 +642,7 @@ console.log(`runtime bench · node ${process.version} · ${process.platform}`)
 
 const reconcile = await scenarioReconcile()
 addRow('reconcile.state-reads.5-passes.8-items', reconcile.reads5, 'calls', 5)
-addRow('reconcile.stall-writes.8-items', reconcile.writesStall, 'writes', 12)
+addRow('reconcile.stall-writes.8-items', reconcile.writesStall, 'writes', 1, 1)
 addRow('reconcile.first-pass-ms.8-items', Math.round(reconcile.firstPassMs * 10) / 10, 'ms', null)
 
 const stall = await scenarioStallLatency()
@@ -715,6 +715,7 @@ if (WRITE) {
   lines.push('Notes:')
   lines.push('')
   lines.push('- Timings are single-run observations and are informational, not gated; structural counts are gated.')
+  lines.push('- `reconcile.stall-writes` counts state mutations while nudging eight stalled items: the recorder buffers every nudge/escalation of one pass and flushes them in a single mutation (1 write).')
   lines.push('- `verify.executions` is 3 stages × 2 identical commands; after PR-2 dedupe + content-addressed cache, only the first stage really runs (1 execution, 2 cache hits).')
   lines.push('- `state.*` goes through the production `appendEvent` path (200 events, 800-char details) and a compact JSON write, so the byte count reflects shipped state rather than a hand-built fixture. States written before PR-3 can still carry 4000-char events until they age out.')
   lines.push('- `provision.*` and `approval.*` targets come from PR-3 (batch provisioning, deferred worktree creation, presync short-circuit). The plan\'s "≤6 git subprocesses per approval" is per worktree; this scenario approves 2 items, so its v2.5 target is 12. The approval loop reuses one combined root/branch probe and one run-branch HEAD read for the whole batch, so only per-item dirty checks, merges, and the second item\'s required presync remain (11 calls). The provision scenario provisions serially (`worktreeProvisionConcurrency: 1`) because a concurrent `git worktree add` retry, which production handles, would move this subprocess-count gate with runner timing instead of code. Provisioning now resolves the root once with `gitRepoContext` and passes it to every `gitWorktreeAdd`, so four adds cost 1 probe + 1 run-head read + 4 adds (6 calls) instead of 3 status probes + 4 per-add root probes + 1 run-head read.')

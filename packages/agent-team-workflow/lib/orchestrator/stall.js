@@ -11,8 +11,11 @@ import { appendEvent } from '../workflow.js'
 import { stallNudgeMessage } from '../protocol.js'
 
 /**
- * Record an audit event and keep the pass's revision bookkeeping in sync, so a
- * nudged member is not woken again for the pre-event revision.
+ * Buffer stall audit events for one reconcile pass and write them in a single
+ * mutation, so eight nudged items cost one state write instead of eight. The
+ * returned recorder exposes `flush()`, which appends every buffered event and
+ * keeps the pass's revision bookkeeping in sync, so a nudged member is not
+ * woken again for the pre-event revision.
  * @param options.store - state store (`mutateState`, `readState`).
  * @param options.root - team root agent.
  * @param options.teamId - id used to scope the sent-for-revision map.
@@ -21,14 +24,21 @@ import { stallNudgeMessage } from '../protocol.js'
  * @param options.lastRevByTeam - last state revision per team.
  * @param options.getStateRev - reads the pass's current revision.
  * @param options.setStateRev - writes the pass's current revision.
- * @returns `async (event) => void`; best effort, never throws.
+ * @returns `async (event) => void` with a `flush()` sibling; both are best
+ *   effort and never throw.
  */
 export function createStallEventRecorder({ store, root, teamId, sentForRev, stallTracker, lastRevByTeam, getStateRev, setStateRev }) {
-  return async function recordStallEvent(event) {
+  const pending = []
+  const recordStallEvent = async (event) => {
+    pending.push(event)
+  }
+  recordStallEvent.flush = async () => {
+    if (pending.length === 0) return
+    const events = pending.splice(0, pending.length)
     const prevRev = getStateRev()
     try {
       const updated = await store.mutateState(root, (s) => {
-        appendEvent(s, event)
+        for (const event of events) appendEvent(s, event)
         return s
       })
       const nextRev = updated?.rev
@@ -50,6 +60,7 @@ export function createStallEventRecorder({ store, root, teamId, sentForRev, stal
       /* best effort audit event */
     }
   }
+  return recordStallEvent
 }
 
 /**

@@ -456,6 +456,9 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
       }
     }
 
+    // One audit write for every stall nudge/escalation sent in this pass.
+    await recordStallEvent.flush()
+
     // Flush coalesced per-member dispatches (1 message per member) in parallel.
     await flushDispatches({
       queuedDispatches,
