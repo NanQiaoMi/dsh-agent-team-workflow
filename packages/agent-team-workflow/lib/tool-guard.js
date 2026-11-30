@@ -47,7 +47,10 @@ export function teamStateGetter(ctx, store) {
   return (exec) => {
     try {
       const membership = ctx.agentTeams.tryMembership(exec.agent)
-      return membership === undefined ? null : store.cachedState(membership.root)
+      if (membership === undefined) return null
+      return typeof store.peekCachedState === 'function'
+        ? store.peekCachedState(membership.root)
+        : store.cachedState(membership.root)
     } catch {
       return null
     }
@@ -56,12 +59,19 @@ export function teamStateGetter(ctx, store) {
 
 /**
  * Build the reusable subject resolver for Agent Team Workflow.
+ * Workflow tools (`team_flow_*`) resolve to `null` here so role `allow` lists
+ * in `installToolSandbox` never block workflow coordination tools in production.
  * @param ctx - plugin context.
- * @param store - run store with `cachedState`.
+ * @param store - run store with `peekCachedState` / `cachedState`.
  * @returns synchronous subject resolver.
  */
 export function teamSubjectResolver(ctx, store) {
-  return createTeamSubjectResolver({ ctx, stateFor: teamStateGetter(ctx, store) })
+  const baseResolver = createTeamSubjectResolver({ ctx, stateFor: teamStateGetter(ctx, store) })
+  return (exec) => {
+    const toolName = typeof exec?.name === 'string' ? exec.name : ''
+    if (toolName.startsWith(WORKFLOW_TOOL_PREFIX)) return null
+    return baseResolver(exec)
+  }
 }
 
 /**

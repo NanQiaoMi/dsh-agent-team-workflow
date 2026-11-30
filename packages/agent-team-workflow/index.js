@@ -89,7 +89,7 @@ export function apply(ctx, config = {}) {
     let state = stateHint
     if (!state) {
       try {
-        state = store.cachedState(agent)
+        state = typeof store.peekCachedState === 'function' ? store.peekCachedState(agent) : store.cachedState(agent)
       } catch {
         state = null
       }
@@ -116,8 +116,19 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  let scopeGuardInstalled = false
+  const ensureScopeGuard = () => {
+    if (scopeGuardInstalled) return
+    scopeGuardInstalled = true
+    ctx.effect(
+      () => ctx.tools.guard((exec) => scopeGuardReason(exec, ctx, store, settings)),
+      'agent-team-workflow.scopeGuard()',
+    )
+  }
+
   const refreshMemberTools = (callerAgent, memberName = null, stateHint = null) => {
     try {
+      if (stateHint?.settings?.enforceWriteScopes === true) ensureScopeGuard()
       const callerMembership = ctx.agentTeams.tryMembership(callerAgent)
       if (!callerMembership) return
       const seen = new Set()
@@ -168,13 +179,10 @@ export function apply(ctx, config = {}) {
     label: 'agent-team-workflow.toolSandbox()',
   })
 
-  // Runtime write-scope guard: gate-time strictScopes stays, but direct
-  // write/edit calls outside the caller's item scopes are denied up front.
+  // Runtime write-scope guard: installed eagerly when enabled at plugin level,
+  // and lazily via ensureScopeGuard() if a run enables enforceWriteScopes.
   if (settings.enforceWriteScopes) {
-    ctx.effect(
-      () => ctx.tools.guard((exec) => scopeGuardReason(exec, ctx, store, settings)),
-      'agent-team-workflow.scopeGuard()',
-    )
+    ensureScopeGuard()
   }
 
   const maybeInstall = (agent) => {
@@ -186,10 +194,11 @@ export function apply(ctx, config = {}) {
     // Inspect cached state to see if member has reviewer/implementer duties in any planned item
     let state = null
     try {
-      state = store.cachedState(agent)
+      state = typeof store.peekCachedState === 'function' ? store.peekCachedState(agent) : store.cachedState(agent)
     } catch {
       /* cachedState is best-effort */
     }
+    if (state?.settings?.enforceWriteScopes === true) ensureScopeGuard()
     const duties = computeDuties(membership, state)
 
     const allowedNames = resolveAllowedToolNames({

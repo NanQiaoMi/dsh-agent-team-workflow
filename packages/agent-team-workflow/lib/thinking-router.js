@@ -647,7 +647,9 @@ export function createThinkingRouter({ ctx, store, settings, resolveModelInfo = 
 
         let state = null
         try {
-          state = store?.cachedState?.(targetAgent) ?? null
+          state = (typeof store?.peekCachedState === 'function'
+            ? store.peekCachedState(targetAgent)
+            : store?.cachedState?.(targetAgent)) ?? null
           if (state === null && typeof store?.readState === 'function') {
             state = await store.readState(targetAgent)
           }

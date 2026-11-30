@@ -256,6 +256,16 @@ export function createStore({ ctx, settings }) {
   }
 
   /**
+   * Read-only zero-clone access to the cached run state for synchronous guards
+   * and hot-path readers. Callers MUST NOT mutate the returned object.
+   * @param agent - exact live Agent.
+   * @returns cached state reference or `null`.
+   */
+  function peekCachedState(agent) {
+    return memoryStates.get(statePath(agent)) ?? null
+  }
+
+  /**
    * Write one artifact beside the state file.
    * @param agent - exact live Agent.
    * @param name - file name below the artifact root.
@@ -367,6 +377,7 @@ export function createStore({ ctx, settings }) {
     teamIdOf,
     workingDir,
     cachedState,
+    peekCachedState,
     cachedSummary,
     describeRoot,
     lock,
