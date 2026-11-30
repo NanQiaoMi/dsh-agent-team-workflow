@@ -55,7 +55,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
     │   ├── lib/git-engine.js       # Porcelain v2 parser, DAG layout, snapshot/commit inspection
-    │   └── test/                   # 3 Node test suites (*.test.mjs)
+    │   └── test/                   # 4 Node test suites (*.test.mjs)
     └── tool-guard-kit/             # Reusable per-agent tool sandbox (@local/dsh-tool-guard-kit)
         ├── index.js                # Policy-driven ctx.tools.guard wrapper + audit ring buffer
         └── test/                   # 1 Node test suite (kit.test.mjs)

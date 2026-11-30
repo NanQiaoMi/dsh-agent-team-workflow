@@ -5,26 +5,36 @@
  * `ctx.connection.fetch.register({ path, methods: ['GET'], requestBody: 'buffered', fetch })`
  */
 
-import { getGitSnapshot, getCommitDetails } from './git-engine.js'
+import { getGitSnapshot, getCommitDetails, snapshotEtag } from './git-engine.js'
 
 export const GIT_GRAPH_SNAPSHOT_PATH = '/api/git-graph.snapshot'
 
-function jsonResponse(status, payload) {
+function jsonResponse(status, payload, extraHeaders = {}) {
   return Response.json(payload, {
     status,
     headers: {
       'cache-control': 'no-store',
       'content-type': 'application/json',
+      ...extraHeaders,
     },
   })
 }
 
+/** @returns whether an `If-None-Match` header matches the current strong ETag. */
+function etagMatches(header, etag) {
+  if (typeof header !== 'string' || header.length === 0) return false
+  return header
+    .split(',')
+    .map((entry) => entry.trim().replace(/^W\//, ''))
+    .some((entry) => entry === etag)
+}
+
 /**
  * Register the git-graph snapshot route.
- * @param {object} options - `{ connection, ctx }`
+ * @param {object} options - `{ connection, ctx, config }`
  * @returns {() => void} Disposer
  */
-export function registerGitGraphRoute({ connection, ctx }) {
+export function registerGitGraphRoute({ connection, ctx, config = {} }) {
   if (!connection?.fetch?.register) {
     return () => {}
   }
@@ -81,12 +91,25 @@ export function registerGitGraphRoute({ connection, ctx }) {
 
         const commitHash = url.searchParams.get('commit')
         if (commitHash) {
-          const details = await getCommitDetails(cwd, commitHash)
+          const details = await getCommitDetails(cwd, commitHash, { signal: request.signal })
           return jsonResponse(200, details)
         }
 
-        const snapshot = await getGitSnapshot(cwd, limit)
-        return jsonResponse(200, snapshot)
+        const snapshot = await getGitSnapshot(cwd, limit, {
+          enableCache: config.enableCache !== false,
+          cacheTtlMs: config.cacheTtlMs,
+          signal: request.signal,
+        })
+        const etag = snapshotEtag(snapshot, limit)
+        const ifNoneMatch = typeof request.headers?.get === 'function' ? request.headers.get('if-none-match') : null
+        if (etagMatches(ifNoneMatch, etag)) {
+          // Unchanged repo: no body, no JSON parse, no client re-render.
+          return new Response(null, {
+            status: 304,
+            headers: { etag, 'cache-control': 'no-store' },
+          })
+        }
+        return jsonResponse(200, snapshot, { etag })
       } catch (error) {
         return jsonResponse(200, {
           ok: false,

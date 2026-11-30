@@ -80,3 +80,14 @@ This file records key architectural choices and trade-offs across the repository
   3. `teamSubjectResolver` maps `team_flow_*` tools to `null` so role `allow` lists cannot block workflow coordination tools, and the write-scope guard installs lazily via `ensureScopeGuard()` when a run enables `enforceWriteScopes` while the plugin-level switch is off.
 - **Rationale**: A 20-item run's state is ~315 KB; cloning it on every guarded tool call dominated the synchronous guard path (`docs/43` H1). Precompiled policies remove per-call array/Set rebuilds and linear `Array.includes` scans measured on every `read` / `edit` / `bash`.
 - **Trade-off**: `peekCachedState` exposes a mutable in-memory reference; the contract is enforced by tests (`phase2-sandbox-and-store.test.mjs`) and by call-site discipline (read-only). Dynamic `resolvePolicy` callbacks still pay one lightweight compile per call.
+
+## ADR-011: Git Graph Fingerprint Cache, Single-Flight and ETag/304 (v2.6 PR-1)
+
+- **Decision**: Make the Git Graph snapshot path cheap when nothing changed, behind reversible switches:
+  1. **One repo probe**: `git rev-parse --show-toplevel --git-dir` replaces the separate `--is-inside-work-tree` and `--show-toplevel` calls, and `status` / `log` / `branch` run in parallel (`Promise.all`), capping one snapshot at 4 subprocesses.
+  2. **Zero-subprocess fingerprint** (`computeRepoFingerprint`): stats `.git/HEAD`, `index`, `packed-refs`, `refs/heads`, `refs/remotes` and the current branch ref. Same fingerprint inside `cacheTtlMs` (default 1500) returns the cached snapshot with no subprocess; after the TTL only `git status` is re-checked, and `log` / `branch` are reused unless the status digest changed.
+  3. **Single-flight**: concurrent `getGitSnapshot(cwd, limit)` calls share one in-flight build.
+  4. **Strong ETag / 304**: `snapshotEtag` hashes limit + HEAD + status digest + branches; the route returns `304 Not Modified` on `If-None-Match`, and the client skips `res.json()` and state updates (no re-render). The client backs off 2s → 4s → 8s when idle, refreshes immediately on `visibilitychange`, and stops polling while hidden.
+  5. **Compact tool output**: `git_graph_*` renders `JSON.stringify(value)` and declares `isConcurrencySafe: () => true`.
+- **Rationale**: A 2s poll used to spawn 5 serial git processes even on an idle repository (~150/min per window). The fingerprint + TTL + 304 path removes nearly all idle work while keeping untracked-file changes visible after at most one TTL window.
+- **Trade-off**: untracked-only changes are invisible until the TTL expires and `status` runs; branch moves outside the stats (e.g. exotic refs) are caught by the next full fingerprint miss. `enableCache:false` / `adaptivePoll:false` restore the old behavior, and `cacheTtlMs:0` forces a status re-check on every request.
