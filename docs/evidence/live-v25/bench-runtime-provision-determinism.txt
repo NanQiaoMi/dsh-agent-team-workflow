@@ -1,0 +1,32 @@
+runtime bench · node v22.14.0 · darwin
+ok   reconcile.state-reads.5-passes.8-items         5 calls   budget 5
+ok   reconcile.stall-writes.8-items                 8 writes  budget 12
+info reconcile.first-pass-ms.8-items              4.2 ms      budget -
+ok   stall.first-nudge                             45 s       budget 60 target 60
+ok   provision.worktree-adds.4-items                4 calls   budget 4
+ok   provision.state-writes.4-items                 1 writes  budget 1 target 1
+ok   provision.git-calls.4-items                   12 calls   budget 12 target 12
+info provision.duration.4-items                   456 ms      budget -
+ok   approval.state-reads.2-items                   1 calls   budget 1 target 1
+ok   approval.git-calls.2-items                    11 calls   budget 11 target 12
+info approval.duration.2-items                    409 ms      budget -
+ok   verify.executions.3-stages-2-cmds              1 runs    budget 1 target 1
+info verify.cache-hits.3-stages                     2 hits    budget - target 2
+info verify.duration.3-stages                     194 ms      budget -
+ok   state.bytes.20-items                      315047 B       budget 400000 target 700000
+info state.read-ms.20-items                       1.6 ms      budget -
+info state.mutate-ms.20-items                     5.8 ms      budget -
+ok   store.peek-vs-clone.1000-peeks                 0 clones  budget 0 target 0
+ok   guard.hotpath.1000-checks-alloc                0 clones  budget 0 target 0
+info guard.hotpath.1000-checks-ms                0.34 ms      budget -
+ok   dashboard.route.304-state-reads                0 calls   budget 0 target 0
+ok   dashboard.route.304-clone-work                 0 clones  budget 0 target 0
+ok   dashboard.route.devkit-created                 0 dirs    budget 0 target 0
+info dashboard.route.body-bytes                  6432 B       budget -
+ok   transcript.tail-scan.5000-events              41 reads   budget 50 target 40
+info transcript.tail-scan-ms                    0.031 ms      budget -
+ok   git-graph.snapshot.calls                       4 calls   budget 4 target 4
+ok   git-graph.cached.calls                         1 calls   budget 1
+info git-graph.snapshot-ms                      136.2 ms      budget -
+
+29 measurements, 18 gated

@@ -205,6 +205,12 @@
 - runtime bench 的回归预算按实测收紧：reconcile 状态读 10→5、provision 状态写 2→1、provision git 20→12、approval 状态读 2→1、approval git 12→11。
 - 新增 1 条单测锁定「一次 git 调用返回 root+branch」；全量 **371/371** 通过，6 道门禁全绿。原始输出见 `docs/evidence/live-v25/bench-runtime-approval-context.txt`。
 
+#### 2.1.10 CI 稳定性：provision 计数场景串行化（2026-11-30，Node 22.14 / macOS）
+
+- 同一提交在 PR #38 的 CI 上出现分歧：node 24 为 4 adds / 12 calls，node 22 为 5 adds / 14 calls。多出的恰好是一次 `git worktree add` 重试（`repoRoot` + `add` 两次子进程）——并发 2 时慢机上的 worktree 元数据竞态，生产 `provisionWorktrees` 已按设计重试一次。
+- 该场景 gate 的是每个 item 的子进程数，不是吞吐；改为 `worktreeProvisionConcurrency: 1` 后计数与 runner 时序脱钩，每 item 的调用数不变。本地连续 5 次均为 **4 adds / 12 calls**。
+- 原始输出见 `docs/evidence/live-v25/bench-runtime-provision-determinism.txt`；决策记录见 ADR-008「bench determinism」规则。
+
 ### 2.2 明确不做（Non-Goals）
 
 - **不降低验证强度**：缓存只在 `(tree SHA, command, cwd)` 完全一致且缓存未过期时复用；失败结果只做 60s 短缓存，且不会污染成功结果；脏工作区不落缓存；`deep` 评审仍可要求抽检。
@@ -513,7 +519,7 @@
 | **PR-7** | `docs/v25-efficiency-evidence` | 证据归档与收尾：结构性 bench 原始输出、live run 采集协议、`docs/42` 路线图标记、AGENTS/DECISIONS 同步 | `docs/evidence/live-v25/*`、`docs/42-*.md`、`AGENTS.md`、`docs/DECISIONS.md` | `docs/evidence/live-v25/` 归档真实 bench 与门禁输出；live run A/B 按 `live-run-capture.md` 待采集（不伪造）；全套 6 道门禁绿 |
 | **后续** | `perf/approval-git-probe-reuse` | 补齐 PR-3 未达的批准路径目标：批内复用 repo/branch/run-head 探针 | `lib/git.js`、`lib/worktree-manager.js`、`lib/orchestrator.js`、`bench/measure-runtime.mjs`、`test/git.test.mjs`、`test/pr3-performance.test.mjs` | `approval.git-calls.2-items` 17→12（预算收紧到 12）；全量 370/370；6 道门禁绿 |
 | **后续** | `perf/bench-timing-warmup` | 修复 runtime bench 计时污染：预热 git shim 后重采墙钟 | `bench/measure-runtime.mjs`、`docs/evidence/live-v25/bench-runtime-warmed.txt`、`docs/43-*.md`、`docs/DECISIONS.md`、`AGENTS.md` | shim 预热后 approval/provision duration 回落到亚秒级；17 项指标 / 10 项 gate 不变且全绿；原始输出入库 |
-| **后续** | `perf/approval-context-compaction` | 合并批准上下文探针并收紧 runtime 预算 | `lib/git.js`、`lib/tools/execution-and-review.js`、`bench/measure-runtime.mjs`、`test/git.test.mjs` | approval git 12→11（预算 11）；reconcile/provision/approval 预算按实测收紧；371/371；6 道门禁绿 |
+| **后续** | `perf/approval-context-compaction` | 合并批准上下文探针并收紧 runtime 预算 | `lib/git.js`、`lib/tools/execution-and-review.js`、`bench/measure-runtime.mjs`、`test/git.test.mjs`、`docs/evidence/live-v25/bench-runtime-provision-determinism.txt` | approval git 12→11（预算 11）；reconcile/provision/approval 预算按实测收紧；provision 计数场景串行化后 5 连跑稳定 4/12；371/371；6 道门禁绿 |
 
 依赖关系：PR-1 先行为其它 PR 提供基线；PR-2 与 PR-3 可并行开发（文件重叠少，但都在 `execution-and-review.js`/`worktree-manager.js`，建议串行合并）；PR-4/PR-5 独立；PR-6 之后由 PR-7 堆叠做证据与文档收尾。
 
