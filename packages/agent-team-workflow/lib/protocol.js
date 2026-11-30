@@ -637,6 +637,15 @@ export function renderReportMarkdown(state, gate) {
     }
     lines.push('')
   }
+  const cacheRatio = Number.isFinite(usage?.cacheHitRatio) ? `${(usage.cacheHitRatio * 100).toFixed(1)}%` : '-'
+  if (Number.isFinite(usage?.cacheHitRatio) || (usage?.metrics !== undefined && usage.metrics !== null)) {
+    lines.push('## Prefix cache health')
+    lines.push('')
+    lines.push(`- cache hit ratio (input side): ${cacheRatio}`)
+    lines.push(`- tool-surface mutations: ${usage?.metrics?.toolSurfaceMutations ?? 0}`)
+    lines.push(`- thinking/model switches: ${usage?.metrics?.thinkingModelSwitches ?? 0}`)
+    lines.push('')
+  }
   const runStartMs = Date.parse(state.createdAt ?? '')
   const runEndMs = Date.parse(state.finalizedAt ?? state.updatedAt ?? '')
   const implDurations = []

@@ -75,4 +75,45 @@ probe: PASS
 
 - Probe-1 passed → PR-4 declares `isConcurrencySafe` for the read-only tools.
 - Probe-2 host-side passed, live rendering pending → PR-4 ships `richToolPresentation: false` with fail-open presenters (a throwing presenter is caught and degrades to the generic card).
-- Probe-3/4 (deferLoading, tool-history projection) and Probe-5 (`concludeTurn`/`inject`) are not run yet; they belong to PR-5/PR-6 and stay **未实测**.
+- Probe-5 (`concludeTurn`/`inject`) is not run yet; it belongs to PR-6 and stays **未实测**.
+
+## Probe-3 · `deferLoading`
+
+**Question**: does the Host accept `deferLoading: true` and keep it through schema projection?
+
+**Method**: build the same tool through the Host's `defineTool` with `deferLoading: true`, then run the Host's `projectToolSchema(tool, true)` and inspect the result.
+
+**Observed output**:
+
+```text
+probe-3 deferLoading: {"accepted":true,"projected":true,"schemaOmitsDeferredFlag":true}
+probe: PASS
+```
+
+| Check | Result |
+|---|---|
+| `defineTool` keeps `deferLoading` on the definition | ✅ |
+| `projectToolSchema` emits `deferLoading: true` for the model-facing schema | ✅ |
+
+**Host source evidence**: `ToolSchema.deferLoading?: true` is part of the documented schema (`docs/02` §A.2); `defineTool` only copies the flag when it is exactly `true` (`dsh-tools/lib/index.js:336`) and `projectToolSchema` forwards it (`:367-374`).
+
+**Conclusion**: **Pass (host-side)**. Deferred tools can be registered once at install time without occupying the resident tool schema. Live model discovery of a deferred tool was not exercised in this environment, so `toolSurfaceStrategy` keeps `'stable'` as its default and `'defer'` stays opt-in until a real session confirms the Host loads cold tools on demand.
+
+## Probe-4 · `projectContent` / `finalizeContent` and KV-cache prefix
+
+**Question**: if a tool rewrites its result content via `projectContent` / `finalizeContent`, does that rewrite historical messages (breaking the KV-cache prefix), or only the result being produced?
+
+**Method**: source-level trace of the installed pipeline (`dsh-tools/lib/pipeline.js`):
+
+1. `execute()` captures the definition's projector/finalizer **before** dispatch (`pipeline.js:323-335`) and stores them on the execution token.
+2. `complete()` applies the projector exactly once, at result completion (`:539-545`), then marks the projected result canonical with `markCanonical` before `postExecute`.
+3. `finish()` applies `finalizeContent` once to the materialized result (`:560-584`).
+4. No later code path re-runs a projector over earlier conversation messages; the projected content is materialized as the canonical result at creation time.
+
+**Conclusion**: **Pass for creation-time compaction**. A tool may compact its own result before it enters history; that cannot rewrite an already-sent prefix. It is *not* a licence to mutate older message objects later — the run keeps all historical results immutable.
+
+**Implication for PR-5**: `compactToolHistory` may replace an over-threshold result with a compact stub at creation time. The alternative (rewriting older results) remains forbidden. Live token savings are **not measured** here; this probe only establishes prefix safety.
+
+## Follow-ups gated on Probe-5
+
+- Probe-5 (`concludeTurn` / silent `inject`) belongs to PR-6 and stays **未实测**.

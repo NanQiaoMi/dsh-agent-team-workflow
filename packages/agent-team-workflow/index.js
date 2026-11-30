@@ -27,7 +27,7 @@ import { installToolSandbox } from '../tool-guard-kit/index.js'
 import { teamSubjectResolver } from './lib/tool-guard.js'
 import { scopeGuardReason } from './lib/scope-guard.js'
 import { createOrchestrator } from './lib/orchestrator.js'
-import { filterToolsByRole, resolveAllowedToolNames } from './lib/tool-matrix.js'
+import { filterToolsByRole, resolveAllowedToolNames, resolveFullRoleToolNames } from './lib/tool-matrix.js'
 import { createThinkingRouter } from './lib/thinking-router.js'
 import { pendingReviewFor } from './lib/workflow.js'
 
@@ -52,6 +52,13 @@ export function apply(ctx, config = {}) {
     }, 'agent-team-workflow: llm capability seam')
   })
 
+  // Prefix-stable tool surface (docs/evidence/dsh-capability-probes.md, Probe-3/4).
+  // `defer`/`stable` register the role's whole matrix once per member so the
+  // prompt tool block never changes between turns; `dynamic` keeps the
+  // stage-pruned surface. Mutations are counted for the run report.
+  const surfaceStrategy = settings.toolSurfaceStrategy
+  const surfaceMetrics = { toolSurfaceMutations: 0, surfaceStrategy }
+
   const thinkingRouter = createThinkingRouter({
     ctx,
     store,
@@ -59,7 +66,7 @@ export function apply(ctx, config = {}) {
     resolveModelInfo: () => resolveModelInfoFn,
     tokenUsage: () => tokenUsage,
   })
-  const orchestrator = createOrchestrator({ ctx, store, settings, tokenUsage: () => tokenUsage, thinkingRouter })
+  const orchestrator = createOrchestrator({ ctx, store, settings, tokenUsage: () => tokenUsage, thinkingRouter, surfaceMetrics })
   const installed = new Map()
 
   const computeDuties = (membership, state) => {
@@ -86,6 +93,9 @@ export function apply(ctx, config = {}) {
     }
     const membership = ctx.agentTeams.tryMembership(agent)
     if (membership === undefined) return
+    // `defer` installs the whole role surface once: there is nothing to
+    // reconcile, so no state read or registration happens on refresh.
+    if (surfaceStrategy === 'defer') return
     let state = stateHint
     if (!state) {
       try {
@@ -105,14 +115,26 @@ export function apply(ctx, config = {}) {
     })
     const targetTools = filterToolsByRole(tools, allowedNames)
     const targetNames = new Set(targetTools.map((def) => def.name))
+    if (surfaceStrategy === 'stable') {
+      // Add-only: a wider duty set may introduce a tool, but nothing is ever
+      // removed, so the cached prefix only ever grows at its tail.
+      for (const def of targetTools) {
+        if (entry.toolDisposers.has(def.name)) continue
+        entry.toolDisposers.set(def.name, agent.ctx.tools.register(def))
+        surfaceMetrics.toolSurfaceMutations += 1
+      }
+      return
+    }
     for (const [name, dispose] of entry.toolDisposers) {
       if (targetNames.has(name)) continue
       dispose()
       entry.toolDisposers.delete(name)
+      surfaceMetrics.toolSurfaceMutations += 1
     }
     for (const def of targetTools) {
       if (entry.toolDisposers.has(def.name)) continue
       entry.toolDisposers.set(def.name, agent.ctx.tools.register(def))
+      surfaceMetrics.toolSurfaceMutations += 1
     }
   }
 
@@ -150,7 +172,17 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  tools = buildTools({ ctx, settings, store, version: VERSION, tokenUsage: () => tokenUsage, orchestrator, thinkingRouter, refreshMemberTools })
+  tools = buildTools({
+    ctx,
+    settings,
+    store,
+    version: VERSION,
+    tokenUsage: () => tokenUsage,
+    orchestrator,
+    thinkingRouter,
+    refreshMemberTools,
+    surfaceMetrics,
+  })
 
   // Start autonomous watchdog timer
   orchestrator.startWatchdog()
@@ -209,7 +241,17 @@ export function apply(ctx, config = {}) {
       state,
       memberName: membership.name,
     })
-    const scopedTools = filterToolsByRole(tools, allowedNames)
+    // Prefix-stable strategies register the role's full surface once. Tools the
+    // member cannot use yet are deferred (schema not loaded) instead of being
+    // removed and re-added later, which would invalidate the prompt cache.
+    const fullNames = surfaceStrategy === 'dynamic'
+      ? allowedNames
+      : resolveFullRoleToolNames({ role: membership.role, settings })
+    const scopedTools = filterToolsByRole(tools, fullNames).map((definition) =>
+      surfaceStrategy === 'defer' && allowedNames !== null && !allowedNames.has(definition.name)
+        ? { ...definition, deferLoading: true }
+        : definition,
+    )
 
     const { dispose, toolDisposers } = install(agent, ctx, { settings, tools: scopedTools, store, policy, thinkingRouter })
     installed.set(agent, { dispose, toolDisposers })

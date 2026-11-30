@@ -125,6 +125,16 @@ export const DEFAULT_SETTINGS = Object.freeze({
   routeCaching: true,
   /** Host-local tool cards via presentCall/presentResult; opt-in until Probe-2 passes live. */
   richToolPresentation: false,
+  /**
+   * Tool surface: `stable` registers each role's full matrix once (zero
+   * run-time mutations, prompt prefix stays valid); `dynamic` keeps the
+   * stage-pruned surface; `defer` marks currently-unneeded tools with
+   * `deferLoading` — experimental until a live DSH run confirms the Host
+   * loads them on demand (Probe-3 is host-side only).
+   */
+  toolSurfaceStrategy: 'stable',
+  /** Replace over-threshold read-only tool results with a compact stub at creation time. */
+  compactToolHistory: true,
   /** Treat reported files outside declared write scopes as a hard gate failure. */
   strictScopes: false,
   /** Treat contract mismatches in handoff packets as a hard gate failure. */
@@ -420,6 +430,10 @@ export function resolveSettings(raw = {}) {
     stateReadCache: readBool(config.stateReadCache, DEFAULT_SETTINGS.stateReadCache),
     routeCaching: readBool(config.routeCaching, DEFAULT_SETTINGS.routeCaching),
     richToolPresentation: readBool(config.richToolPresentation, DEFAULT_SETTINGS.richToolPresentation),
+    toolSurfaceStrategy: ['defer', 'stable', 'dynamic'].includes(readString(config.toolSurfaceStrategy, '', 16))
+      ? readString(config.toolSurfaceStrategy, '', 16)
+      : DEFAULT_SETTINGS.toolSurfaceStrategy,
+    compactToolHistory: readBool(config.compactToolHistory, DEFAULT_SETTINGS.compactToolHistory),
     strictScopes: readBool(config.strictScopes, DEFAULT_SETTINGS.strictScopes),
     strictContracts: readBool(config.strictContracts, DEFAULT_SETTINGS.strictContracts),
     enforceWriteScopes: readBool(config.enforceWriteScopes, DEFAULT_SETTINGS.enforceWriteScopes),

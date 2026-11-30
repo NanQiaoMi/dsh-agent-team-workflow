@@ -5,6 +5,7 @@
  * Probes the *installed* DSH package, not a double:
  *   Probe-1  isConcurrencySafe is accepted and applied fail-closed.
  *   Probe-2  presentCall / presentResult return the documented view unions.
+ *   Probe-3  deferLoading is accepted and survives schema projection.
  *
  * The probe never launches a Desktop session; Probe-2 therefore validates the
  * host-side contract only. Record the output in docs/evidence/dsh-capability-probes.md.
@@ -86,6 +87,15 @@ const probe2 = {
 }
 console.log(`probe-2 presentation: ${JSON.stringify(probe2)}`)
 
+const deferTool = host.defineTool({ ...definitions, name: 'probe_defer', deferLoading: true })
+const projected = typeof host.projectToolSchema === 'function' ? host.projectToolSchema(deferTool, true) : null
+const probe3 = {
+  accepted: deferTool.deferLoading === true,
+  projected: projected === null ? null : projected.deferLoading === true,
+  schemaOmitsDeferredFlag: projected === null ? null : projected.deferLoading === true,
+}
+console.log(`probe-3 deferLoading: ${JSON.stringify(probe3)}`)
+
 const ok = probe1.accepted === true
   && probe1.validList === true
   && probe1.validRead === true
@@ -94,5 +104,7 @@ const ok = probe1.accepted === true
   && probe2.callCardIsGeneric === true
   && probe2.resultCardIsGeneric === true
   && probe2.obsoleteArgsFallBackToUndefined === true
+  && probe3.accepted === true
+  && probe3.projected === true
 console.log(`probe: ${ok ? 'PASS' : 'FAIL'}`)
 process.exitCode = ok ? 0 : 1

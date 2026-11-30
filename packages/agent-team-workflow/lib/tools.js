@@ -16,7 +16,7 @@ export { REPEATED_FAILURE_THRESHOLD }
 
 /**
  * Build every tool definition for one plugin instance.
- * @param options - `{ ctx, settings, store, version, tokenUsage?, orchestrator?, thinkingRouter?, refreshMemberTools? }`.
+ * @param options - `{ ctx, settings, store, version, tokenUsage?, orchestrator?, thinkingRouter?, refreshMemberTools?, surfaceMetrics? }`.
  * @returns array of ToolDefinition-compatible objects.
  */
 export function buildTools({
@@ -28,6 +28,7 @@ export function buildTools({
   orchestrator = null,
   thinkingRouter = null,
   refreshMemberTools = null,
+  surfaceMetrics = null,
 }) {
   function triggerOrchestrator(agent) {
     if (orchestrator && typeof orchestrator.reconcile === 'function') {
@@ -45,6 +46,7 @@ export function buildTools({
       orchestrator,
       thinkingRouter,
       refreshMemberTools,
+      surfaceMetrics,
       triggerOrchestrator,
     }),
     ...buildExecutionAndReviewTools({ ctx, settings, store, orchestrator, triggerOrchestrator }),
@@ -53,5 +55,8 @@ export function buildTools({
     ...buildDevkitTools({ ctx, store, version }),
   ]
 
-  return wrapToolDefinitions(definitions, { richToolPresentation: settings.richToolPresentation === true })
+  return wrapToolDefinitions(definitions, {
+    richToolPresentation: settings.richToolPresentation === true,
+    compactToolHistory: settings.compactToolHistory === true,
+  })
 }
