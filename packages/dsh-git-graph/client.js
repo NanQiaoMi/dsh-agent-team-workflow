@@ -79,6 +79,7 @@ window.__ModuleLoader__.load({
       'graph.filterAll': '全部提交',
       'graph.filterBranch': '当前分支',
       'graph.filterDirty': '仅工作区',
+      'graph.worktrees': '工作树',
       'graph.copyPath': '复制路径',
       'graph.colCommit': '提交描述与分支',
       'graph.colAuthor': '作者',
@@ -140,6 +141,7 @@ window.__ModuleLoader__.load({
       'graph.filterAll': 'All Commits',
       'graph.filterBranch': 'Current Branch',
       'graph.filterDirty': 'Working Changes',
+      'graph.worktrees': 'Worktrees',
       'graph.copyPath': 'Copy Path',
       'graph.colCommit': 'Commit Description & Refs',
       'graph.colAuthor': 'Author',
@@ -165,7 +167,7 @@ window.__ModuleLoader__.load({
      * Sends `If-None-Match`; a 304 response skips JSON parsing and re-render.
      * Idle polling backs off 1× → 2× → 4× and stops while the page is hidden.
      */
-    function useGitSnapshot(sessionId, pollMs = DEFAULT_POLL_MS, adaptivePoll = true) {
+    function useGitSnapshot(sessionId, pollMs = DEFAULT_POLL_MS, adaptivePoll = true, cwdOverride = null) {
       const [snapshot, setSnapshot] = useState(null)
       const [loading, setLoading] = useState(true)
       const [error, setError] = useState(null)
@@ -174,11 +176,19 @@ window.__ModuleLoader__.load({
       const [dirtyPulse, setDirtyPulse] = useState(false)
       const prevSnapshotRef = useRef(null)
       const etagRef = useRef(null)
+      const cwdRef = useRef(cwdOverride)
+      if (cwdRef.current !== cwdOverride) {
+        // Another working tree means another repository view: the previous
+        // ETag and transition baseline must not leak across the switch.
+        cwdRef.current = cwdOverride
+        etagRef.current = null
+        prevSnapshotRef.current = null
+      }
 
       // Returns true when fresh data was applied, false on 304 or failure.
       const refresh = useCallback(async () => {
         try {
-          const url = `${SNAPSHOT_PATH}?session=${encodeURIComponent(sessionId || '')}&limit=100`
+          const url = `${SNAPSHOT_PATH}?session=${encodeURIComponent(sessionId || '')}&limit=100${cwdOverride ? `&cwd=${encodeURIComponent(cwdOverride)}` : ''}`
           const headers = { accept: 'application/json' }
           if (etagRef.current) headers['if-none-match'] = etagRef.current
           const res = await fetch(url, {
@@ -232,7 +242,7 @@ window.__ModuleLoader__.load({
         } finally {
           setLoading(false)
         }
-      }, [sessionId])
+      }, [sessionId, cwdOverride])
 
       useEffect(() => {
         let cancelled = false
@@ -754,10 +764,12 @@ window.__ModuleLoader__.load({
         const sessionId = source.sessionId || ''
         const tr = makeTr(source.t, zh)
 
+        const [cwdOverride, setCwdOverride] = useState(null)
         const { snapshot, loading, error, refresh, newHashes, dirtyPulse } = useGitSnapshot(
           sessionId,
           source.poll,
-          source.adaptivePoll
+          source.adaptivePoll,
+          cwdOverride
         )
         const [searchQuery, setSearchQuery] = useState('')
         const [selectedNode, setSelectedNode] = useState(null)
@@ -820,6 +832,15 @@ window.__ModuleLoader__.load({
 
         const toggleGroup = (key) => {
           setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }))
+        }
+
+        // Switching working trees changes the repository view; a selection or
+        // filter from the previous tree would point at commits it may not have.
+        const switchWorktree = (path) => {
+          if (path === cwdOverride) return
+          setCwdOverride(path)
+          setSelectedNode(null)
+          setFilterMode('all')
         }
 
         const status = snapshot?.status || {}
@@ -939,9 +960,42 @@ window.__ModuleLoader__.load({
         const unstagedFiles = files.filter((f) => !f.staged && f.xy && f.xy[1] && f.xy[1] !== ' ' && f.xy[1] !== '?')
         const untrackedFiles = files.filter((f) => f.status === 'untracked' || f.xy === '??')
 
+        const worktrees = Array.isArray(snapshot.worktrees) ? snapshot.worktrees : []
+        const worktreeLabel = (entry) => {
+          if (entry.agentTeam) return entry.agentTeam.kind === 'worker' ? `${entry.agentTeam.run}/${entry.agentTeam.item}` : entry.agentTeam.run
+          return entry.branch || (entry.detached ? 'detached' : 'worktree')
+        }
+
         return h(
           'div',
           { ref: rootRef, className: 'dsh-gg-container' },
+          // Worktree switcher: only meaningful when a parallel run is live.
+          worktrees.length > 1 &&
+            h(
+              'div',
+              { className: 'dsh-gg-worktree-bar' },
+              h('span', { className: 'dsh-gg-worktree-title' }, tr('graph.worktrees')),
+              worktrees.map((entry) => {
+                const active = entry.isMain ? cwdOverride === null : entry.path === cwdOverride
+                const movement = (entry.ahead || 0) > 0 || (entry.behind || 0) > 0 ? `↑${entry.ahead || 0}↓${entry.behind || 0}` : ''
+                return h(
+                  'button',
+                  {
+                    type: 'button',
+                    key: entry.path,
+                    className: `dsh-gg-worktree-chip${active ? ' active' : ''}${entry.isMain ? ' is-main' : ''}${entry.prunable ? ' is-stale' : ''}`,
+                    title: `${entry.branch || 'detached'} — ${entry.path}${entry.locked ? ' (locked)' : ''}${entry.prunable ? ' (prunable)' : ''}`,
+                    onClick: () => switchWorktree(entry.isMain ? null : entry.path),
+                  },
+                  entry.dirty === true && h('span', { className: 'dsh-gg-wt-dot' }),
+                  h('span', { className: 'dsh-gg-wt-branch' }, worktreeLabel(entry)),
+                  entry.agentTeam?.item && h('span', { className: 'dsh-gg-wt-item' }, entry.agentTeam.item),
+                  movement && h('span', { className: 'dsh-gg-wt-ab' }, movement),
+                  entry.locked && h('span', { className: 'dsh-gg-wt-flag' }, 'locked'),
+                  entry.prunable && h('span', { className: 'dsh-gg-wt-flag' }, 'stale')
+                )
+              })
+            ),
           // Top Toolbar
           h(
             'div',
@@ -1855,6 +1909,27 @@ window.__ModuleLoader__.load({
       .dsh-gg-btn.secondary:hover { background: #383d4c; color: #fff; }
       .dsh-gg-btn.icon { background: #20232b; border: 1px solid #313542; color: #94a3b8; display: flex; align-items: center; justify-content: center; padding: 5px; }
       .dsh-gg-btn.icon:hover { color: #fff; border-color: #555; }
+
+      /* Worktree switcher */
+      .dsh-gg-worktree-bar {
+        display: flex; align-items: center; gap: 6px; padding: 6px 12px; overflow-x: auto;
+        background: #171920; border-bottom: 1px solid #252830; flex-shrink: 0;
+      }
+      .dsh-gg-worktree-title { font-size: 11px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; margin-right: 4px; white-space: nowrap; }
+      .dsh-gg-worktree-chip {
+        display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+        background: #20232b; color: #cbd5e1; border: 1px solid #313542; border-radius: 999px;
+        padding: 3px 10px; font-size: 12px; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+      }
+      .dsh-gg-worktree-chip:hover { background: #2a2e39; color: #f8fafc; }
+      .dsh-gg-worktree-chip.active { background: #1e3a5f; border-color: #38bdf8; color: #e0f2fe; }
+      .dsh-gg-worktree-chip.is-main .dsh-gg-wt-branch { color: #38bdf8; }
+      .dsh-gg-worktree-chip.is-stale { opacity: 0.55; }
+      .dsh-gg-wt-dot { width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, 0.7); }
+      .dsh-gg-wt-branch { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .dsh-gg-wt-item { background: rgba(129, 140, 248, 0.18); color: #a5b4fc; border-radius: 4px; padding: 0 5px; font-size: 11px; }
+      .dsh-gg-wt-ab { color: #34d399; font-size: 11px; }
+      .dsh-gg-wt-flag { color: #94a3b8; font-size: 10px; text-transform: uppercase; }
 
       /* Main Split Area */
       .dsh-gg-main { display: flex; flex: 1; overflow: hidden; position: relative; min-height: 400px; width: 100%; }

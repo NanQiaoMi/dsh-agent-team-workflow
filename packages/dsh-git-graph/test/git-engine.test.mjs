@@ -293,3 +293,109 @@ test('computeRepoFingerprint changes when the current branch ref moves', async (
     await rm(repo, { recursive: true, force: true })
   }
 })
+
+// ---------------------------------------------------------------------------
+// v2.6 PR-8: multi-worktree awareness
+// ---------------------------------------------------------------------------
+import { agentTeamBadgeFor, parseWorktreeList } from '../lib/git-engine.js'
+
+test('parseWorktreeList groups blocks, flags lock/prunable and badges agentteam branches', () => {
+  const raw = [
+    'worktree /repo',
+    'HEAD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    'branch refs/heads/main',
+    '',
+    'worktree /repo/.agentteam/worktrees/run-1/W1',
+    'HEAD bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    'branch refs/heads/agentteam-wt/run-1/W1',
+    '',
+    'worktree /repo/.agentteam/worktrees/run-1',
+    'HEAD cccccccccccccccccccccccccccccccccccccccc',
+    'branch refs/heads/agentteam/run-1',
+    '',
+    'worktree /tmp/gone',
+    'HEAD dddddddddddddddddddddddddddddddddddddddd',
+    'detached',
+    'locked maintenance',
+    '',
+    'worktree /tmp/stale',
+    'HEAD eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+    'prunable gitdir file points to non-existent location',
+    '',
+  ].join('\n')
+  const entries = parseWorktreeList(raw)
+  assert.equal(entries.length, 5)
+  assert.deepEqual(entries[0], {
+    path: '/repo',
+    head: 'a'.repeat(40),
+    branch: 'main',
+    detached: false,
+    bare: false,
+    locked: false,
+    prunable: false,
+    isMain: true,
+    agentTeam: null,
+  })
+  assert.equal(entries[1].branch, 'agentteam-wt/run-1/W1')
+  assert.deepEqual(entries[1].agentTeam, { kind: 'worker', run: 'run-1', item: 'W1' })
+  assert.deepEqual(entries[2].agentTeam, { kind: 'run', run: 'run-1', item: null })
+  assert.equal(entries[3].detached, true)
+  assert.equal(entries[3].locked, 'maintenance')
+  assert.equal(entries[4].prunable, 'gitdir file points to non-existent location')
+  assert.equal(entries[4].branch, null)
+})
+
+test('agentTeamBadgeFor only recognizes agentteam branches', () => {
+  assert.equal(agentTeamBadgeFor('feat/x'), null)
+  assert.equal(agentTeamBadgeFor(null), null)
+  assert.equal(agentTeamBadgeFor('agentteam-wt/'), null)
+  assert.deepEqual(agentTeamBadgeFor('agentteam/run-2'), { kind: 'run', run: 'run-2', item: null })
+})
+
+test('getGitSnapshot adds no subprocess and an empty list without linked worktrees', async () => {
+  clearGitSnapshotCache()
+  const repo = await createRepo()
+  try {
+    const counter = countingRunner()
+    const snapshot = await getGitSnapshot(repo, 10, { runGit: counter.runGit, enableCache: false })
+    assert.deepEqual(snapshot.worktrees, [])
+    assert.ok(!counter.calls.some((call) => call.includes('worktree')), `unexpected worktree probe: ${counter.calls.join(' | ')}`)
+    assert.ok(counter.calls.length <= 4, `expected <= 4 calls, got ${counter.calls.join(' | ')}`)
+  } finally {
+    clearGitSnapshotCache()
+    await rm(repo, { recursive: true, force: true })
+  }
+})
+
+test('getGitSnapshot lists linked worktrees with badges, dirty and ahead/behind', async () => {
+  clearGitSnapshotCache()
+  const repo = await createRepo()
+  const wtPath = `${repo}-wt-W1`
+  try {
+    await runGit(['worktree', 'add', '-q', '-b', 'agentteam-wt/run-1/W1', wtPath], repo)
+    await writeFile(join(wtPath, 'worktree-note.txt'), 'dirty\n')
+
+    const snapshot = await getGitSnapshot(repo, 10, { enableCache: false })
+    assert.equal(snapshot.worktrees.length, 2)
+    const main = snapshot.worktrees.find((entry) => entry.isMain)
+    const linked = snapshot.worktrees.find((entry) => entry.branch === 'agentteam-wt/run-1/W1')
+    assert.ok(main)
+    assert.ok(linked)
+    assert.deepEqual(linked.agentTeam, { kind: 'worker', run: 'run-1', item: 'W1' })
+    assert.equal(linked.dirty, true)
+    assert.equal(linked.ahead, 0)
+    assert.equal(linked.behind, 0)
+
+    const etag = snapshotEtag(snapshot, 10)
+    const cloned = { ...snapshot, worktrees: snapshot.worktrees.map((entry, index) => (index === 0 ? entry : { ...entry, dirty: false })) }
+    assert.notEqual(snapshotEtag(cloned, 10), etag, 'worktree state is part of the ETag')
+
+    const off = await getGitSnapshot(repo, 10, { enableCache: false, probeWorktrees: false })
+    assert.deepEqual(off.worktrees, [], 'worktreeAwareness:false restores the pre-PR-8 snapshot')
+  } finally {
+    await runGit(['worktree', 'remove', '--force', wtPath], repo).catch(() => {})
+    clearGitSnapshotCache()
+    await rm(repo, { recursive: true, force: true })
+    await rm(wtPath, { recursive: true, force: true })
+  }
+})
