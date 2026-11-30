@@ -30,18 +30,13 @@ const BARREL_FACADES = new Set([
   'lib/tools.js',
   'lib/workflow.js',
   'lib/dashboard.js',
+  'lib/git.js',
 ])
 
 const BARREL_BUDGET = 120
-const DEFAULT_MODULE_BUDGET = 850
-const MODULE_BUDGET_OVERRIDES = {
-  'lib/tools/plan-and-gate.js': 1230,
-  'lib/git.js': 1220,
-  'lib/orchestrator.js': 1110,
-  'lib/tools/execution-and-review.js': 890,
-  'lib/devkit.js': 885,
-  'lib/thinking-router.js': 855,
-}
+// v2.6 PR-9A: every domain module is <= 750 lines, with no per-file exemptions.
+const DEFAULT_MODULE_BUDGET = 750
+const MODULE_BUDGET_OVERRIDES = {}
 
 function listJsFiles(dir) {
   const out = []

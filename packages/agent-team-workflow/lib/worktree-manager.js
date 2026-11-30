@@ -9,26 +9,22 @@
  * 3. autoCleanupRunWorktrees: Cleans up temporary worktrees when the run is finalized.
  */
 
-import { execFile } from 'node:child_process'
 import path from 'node:path'
 import * as G from './git.js'
-import { normalizeVerifyCommands } from './verify-command.js'
-import { diagnoseFailureOutput } from './verify-diagnostics.js'
-import { resolveTreeSha, secondsToMs, verifyWithCache } from './verify-cache.js'
 import * as W from './workflow.js'
+import {
+  ensureExcludeAgentteam,
+  execGit,
+  listDirtyWorktreeFiles,
+  readRunHeadSha,
+  readWorktreeHeadSha,
+  slug,
+} from './worktree-git.js'
 
-const slug = (val) => String(val).replace(/[^A-Za-z0-9._/-]+/g, '-')
+export { readRunHeadSha, readWorktreeHeadSha } from './worktree-git.js'
+export { runIntegrationVerify, toIntegrationGateRecord } from './integration-gate.js'
 
-async function ensureExcludeAgentteam(status, cwd) {
-  try {
-    const fs = await import('node:fs/promises')
-    const excludePath = path.join(status.root ?? cwd, '.git', 'info', 'exclude')
-    const currentExclude = await fs.readFile(excludePath, 'utf8').catch(() => '')
-    if (!currentExclude.includes('.agentteam')) {
-      await fs.appendFile(excludePath, '\n.agentteam/\n', 'utf8').catch(() => {})
-    }
-  } catch {}
-}
+
 
 async function ensureRunBranch({ cwd, state, agent, store }) {
   let runBranch = state.git?.branch
@@ -90,40 +86,6 @@ async function recordProvisionedWorktrees({ agent, store, provisioned }) {
   })
 }
 
-function execGitRaw(cwd, args, maxBuffer = 1024 * 1024) {
-  return new Promise((resolve) => {
-    execFile('git', args, { cwd, timeout: 5000, maxBuffer, encoding: 'utf8' }, (err, stdout) => {
-      if (err) return resolve(null)
-      resolve(typeof stdout === 'string' ? stdout : null)
-    })
-  })
-}
-
-/**
- * List dirty (staged, unstaged, or untracked) normalized file paths inside a worktree.
- * Avoids trimming the full stdout so the leading porcelain status space is preserved.
- */
-async function listDirtyWorktreeFiles(wtPath) {
-  if (typeof wtPath !== 'string' || wtPath.length === 0) return []
-  const raw = await execGitRaw(wtPath, ['status', '--porcelain', '-uall'])
-  if (raw === null || raw.length === 0) return []
-  const files = []
-  for (const line of raw.split(/\r?\n/)) {
-    if (line.length < 4) continue
-    let entry = line.slice(3)
-    const arrowIdx = entry.indexOf(' -> ')
-    if (arrowIdx !== -1) entry = entry.slice(arrowIdx + 4)
-    entry = entry.trim()
-    if (entry.startsWith('"') && entry.endsWith('"') && entry.length >= 2) {
-      entry = entry.slice(1, -1)
-    }
-    const normalized = W.normalizePath(entry)
-    if (normalized.length === 0) continue
-    if (normalized === '.agentteam' || normalized.startsWith('.agentteam/')) continue
-    files.push(normalized)
-  }
-  return [...new Set(files)]
-}
 
 /**
  * Create the run branch and isolated worktrees for eligible items in one batch.
@@ -547,12 +509,6 @@ export async function autoCleanupRunWorktrees({ cwd, state, agent, store }) {
   return { ok: true, cleaned }
 }
 
-async function execGit(cwd, args, maxBuffer = 1024 * 1024) {
-  const raw = await execGitRaw(cwd, args, maxBuffer)
-  if (raw === null) return null
-  const text = raw.trim()
-  return text.length > 0 ? text : null
-}
 
 function formatDiffSummary(stat, diffOut, maxLines) {
   if (!diffOut) return `Diff stat:\n${stat}`
@@ -616,41 +572,6 @@ export async function getWorktreeDiffSummary({ cwd, state, item, maxLines = 120,
   return formatDiffSummary(stat, diffOut, limit)
 }
 
-function execGitResult(cwd, args, timeout = 15_000) {
-  return new Promise((resolve) => {
-    execFile('git', args, { cwd, timeout, maxBuffer: 1024 * 1024, encoding: 'utf8' }, (err, stdout, stderr) => {
-      const exitCode = err === null || err === undefined ? 0 : Number.isInteger(err.code) ? err.code : 1
-      resolve({ exitCode, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })
-    })
-  })
-}
-
-/**
- * Read the HEAD SHA for a run branch (or workspace HEAD if runBranch is null).
- * @param cwd - git working directory.
- * @param runBranch - optional branch name.
- * @returns Promise<string | null>
- */
-export async function readRunHeadSha(cwd, runBranch = null) {
-  if (typeof cwd !== 'string' || cwd.length === 0) return null
-  return execGit(cwd, ['rev-parse', runBranch || 'HEAD'])
-}
-
-/**
- * Read the current HEAD inside an item's isolated worktree, falling back to the
- * team workspace when worktree isolation is off.
- * @param item - workflow item.
- * @param fallbackCwd - workspace directory used when the item has no worktree.
- * @returns Promise<string | null>
- */
-export async function readWorktreeHeadSha(item, fallbackCwd = null) {
-  const wtPath = item?.git?.worktreePath
-  const cwd = typeof wtPath === 'string' && wtPath.length > 0
-    ? wtPath
-    : (typeof fallbackCwd === 'string' && fallbackCwd.length > 0 ? fallbackCwd : null)
-  if (cwd === null) return item?.git?.sha ?? null
-  return (await execGit(cwd, ['rev-parse', 'HEAD'])) ?? item?.git?.sha ?? null
-}
 
 /**
  * Build a reader bound to one workspace, for review messages that need to
@@ -662,155 +583,3 @@ export function worktreeHeadReader(cwd) {
   return (item) => readWorktreeHeadSha(item, cwd)
 }
 
-/**
- * Normalize a `runIntegrationVerify` result into the persisted `state.integrationGate`
- * and `gate.integration` structure.
- */
-export function toIntegrationGateRecord(integration) {
-  return {
-    pass: integration.ok === true,
-    branch: integration.branch ?? null,
-    runSha: integration.runSha ?? null,
-    ranAt: integration.ranAt ?? new Date().toISOString(),
-    durationMs: Number.isFinite(integration.durationMs) ? integration.durationMs : 0,
-    results: Array.isArray(integration.results) ? integration.results : [],
-    summary: integration.summary ?? null,
-    cacheHits: Number.isFinite(integration.cacheHits) ? integration.cacheHits : 0,
-    treeSha: integration.treeSha ?? null,
-    ...(integration.itemsSignature ? { itemsSignature: integration.itemsSignature } : {}),
-  }
-}
-
-/**
- * Run post-merge integration verification commands against the run branch (using
- * an isolated detached temporary worktree when the main checkout is on another branch).
- *
- * Results are cached by the run branch's tree SHA and the main workspace path,
- * not the ephemeral temporary worktree, so retrying finalize does not re-run
- * commands that already passed on the same committed content.
- *
- * @param options - `{ cwd, state, timeoutMs?, cacheFile? }`
- * @returns `{ ok, skipped, branch, runSha?, treeSha?, cacheHits, ranAt?, durationMs?, results, error?, summary? }`
- */
-export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cacheFile = null, signal = null } = {}) {
-  const settings = state?.settings ?? {}
-  const commands = normalizeVerifyCommands(settings.integrationVerifyCommands)
-  const runBranch = typeof state?.git?.branch === 'string' && state.git.branch.length > 0 ? state.git.branch : null
-
-  if (commands.length === 0) {
-    return { ok: true, skipped: true, branch: runBranch, commands: [], results: [], cacheHits: 0, treeSha: null }
-  }
-  if (typeof cwd !== 'string' || cwd.length === 0) {
-    return {
-      ok: false,
-      skipped: false,
-      branch: runBranch,
-      runSha: null,
-      treeSha: null,
-      ranAt: new Date().toISOString(),
-      durationMs: 0,
-      results: [],
-      cacheHits: 0,
-      error: 'integration verification requires a workspace cwd',
-      summary: 'integration verification requires a workspace cwd',
-    }
-  }
-
-  const effectiveTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.trunc(timeoutMs) : secondsToMs(settings.integrationVerifyTimeoutSeconds, 900_000)
-  const runSha = await readRunHeadSha(cwd, runBranch)
-  const treeSha = runSha === null ? null : await resolveTreeSha(cwd, runSha)
-  const startedAt = Date.now()
-  let verifyCwd = cwd
-  let tempWorktreeRel = null
-  // The cache key is only trustworthy when we verify runSha in a detached
-  // worktree, or when the main checkout is actually on runBranch. If git
-  // status fails, run the commands but do not read or write the cache.
-  let cacheKeyValid = runBranch === null
-  let allowDirty = false
-
-  if (runBranch !== null) {
-    const status = await G.gitStatus({ cwd })
-    if (status.ok && status.branch === runBranch) cacheKeyValid = true
-    if (status.ok && status.branch !== runBranch) {
-      await ensureExcludeAgentteam(status, cwd)
-      const safeRunId = String(state?.runId ?? 'run').replace(/[^A-Za-z0-9._-]+/g, '-')
-      tempWorktreeRel = `.agentteam/worktrees/${safeRunId}/__integration__-${Date.now()}`
-      const added = await execGitResult(cwd, ['worktree', 'add', '--detach', tempWorktreeRel, runBranch])
-      if (added.exitCode !== 0) {
-        const errMsg = (added.stderr || added.stdout || 'git worktree add --detach failed').trim()
-        return {
-          ok: false,
-          skipped: false,
-          branch: runBranch,
-          runSha,
-          treeSha,
-          ranAt: new Date().toISOString(),
-          durationMs: Date.now() - startedAt,
-          results: [],
-          cacheHits: 0,
-          error: errMsg,
-          summary: errMsg,
-        }
-      }
-      verifyCwd = path.resolve(cwd, tempWorktreeRel)
-      cacheKeyValid = true
-      allowDirty = true
-    }
-  }
-
-  try {
-    const verified = await verifyWithCache({
-      cwd: verifyCwd,
-      commands,
-      timeoutMs: effectiveTimeoutMs,
-      concurrency: settings.verifyCommandConcurrency ?? 1,
-      cacheFile,
-      cacheEnabled: settings.verifyCache !== false && cacheKeyValid,
-      successTtlMs: secondsToMs(settings.verifyCacheTtlSeconds, 1_800_000),
-      failureTtlMs: secondsToMs(settings.verifyFailureTtlSeconds, 60_000),
-      maxEntries: settings.verifyCacheMaxEntries ?? 200,
-      treeSha,
-      keyCwd: cwd,
-      allowDirty,
-      diagnostics: settings.structuredFailureDiagnostics !== false,
-      signal,
-    })
-    const durationMs = Date.now() - startedAt
-    const ranAt = new Date().toISOString()
-    const results = Array.isArray(verified.results) ? verified.results : []
-    const cacheHits = Number.isFinite(verified.cacheHits) ? verified.cacheHits : 0
-    const verifiedTreeSha = verified.treeSha ?? treeSha
-    if (verified.ok === true) {
-      return { ok: true, skipped: false, branch: runBranch, runSha, treeSha: verifiedTreeSha, ranAt, durationMs, results, cacheHits }
-    }
-    const failing = results.filter((r) => r.exitCode !== 0 && r.allowedFailure !== true)
-    const summary = failing.length > 0
-      ? failing
-          .map((r) => {
-            const raw = String(r.outputTail ?? '')
-            const excerpt = (settings.structuredFailureDiagnostics !== false
-              ? diagnoseFailureOutput(raw, { max: 500 })
-              : raw.slice(-500)).trim()
-            return excerpt.length > 0 ? `${r.command} (exit ${r.exitCode}): ${excerpt}` : `${r.command} (exit ${r.exitCode})`
-          })
-          .join('; ')
-      : (verified.error ?? 'integration verification failed')
-    return {
-      ok: false,
-      skipped: false,
-      branch: runBranch,
-      runSha,
-      treeSha: verifiedTreeSha,
-      ranAt,
-      durationMs,
-      results,
-      cacheHits,
-      error: verified.error ?? summary,
-      summary,
-    }
-  } finally {
-    if (tempWorktreeRel !== null) {
-      await execGitResult(cwd, ['worktree', 'remove', '--force', tempWorktreeRel]).catch(() => {})
-    }
-  }
-}
