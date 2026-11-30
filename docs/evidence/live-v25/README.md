@@ -95,3 +95,10 @@ node --test test/*.test.mjs
    provider、仓库 fixture 与测试命令。
 3. **判定标准**：只有同时满足「同任务、同成员配置、同模型、同验证命令」的对照 run
    才可写入本目录；单次 run 或不同任务的数字只能作为观察，不能作为收益结论。
+
+## 6. 后续优化（2026-11-30）
+
+v2.5 合并后，批准路径改为批内复用 repo root / current branch / run-branch HEAD 探针，
+`approval.git-calls.2-items` 从 **17** 降到 **12**，runtime bench 预算同步收紧到 12；
+其余结构指标不变。详见 `docs/43` §2.1.7 与 ADR-009。本节不覆盖上文的 v2.5 原始采集：
+`bench-runtime.txt` 仍保留当时 17 次调用的历史输出。

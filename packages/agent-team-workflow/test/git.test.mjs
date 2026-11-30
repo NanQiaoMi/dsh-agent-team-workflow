@@ -26,6 +26,7 @@ const SOURCE_URL = new URL('../lib/git.js', import.meta.url)
 /** The contracts this module must export (docs/16 §2.1). */
 const CONTRACT_FUNCTIONS = [
   'gitStatus',
+  'gitRepoContext',
   'gitEnsureBranch',
   'gitCommit',
   'gitVerify',
@@ -176,6 +177,22 @@ test('gitStatus reports a clean repository with its branch and remote', async ()
     const status = await Git.gitStatus({ cwd: outside })
     assert.equal(status.ok, false)
     assert.match(status.error, /not a git repository/)
+  })
+})
+
+test('gitRepoContext returns only the root and current branch', async () => {
+  await withRepo(async ({ repo }) => {
+    const context = await Git.gitRepoContext({ cwd: repo })
+    assert.equal(context.ok, true)
+    assert.equal(context.root, repo)
+    assert.equal(context.branch, 'main')
+    assert.equal('clean' in context, false)
+    assert.equal('remote' in context, false)
+  })
+  await withTempDir(async (outside) => {
+    const context = await Git.gitRepoContext({ cwd: outside })
+    assert.equal(context.ok, false)
+    assert.match(context.error, /not a git repository/)
   })
 })
 
