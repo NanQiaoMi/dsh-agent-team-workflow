@@ -97,7 +97,7 @@ probe: PASS
 
 **Host source evidence**: `ToolSchema.deferLoading?: true` is part of the documented schema (`docs/02` §A.2); `defineTool` only copies the flag when it is exactly `true` (`dsh-tools/lib/index.js:336`) and `projectToolSchema` forwards it (`:367-374`).
 
-**Conclusion**: **Pass (host-side)**. Deferred tools can be registered once at install time without occupying the resident tool schema. Live model discovery of a deferred tool was not exercised in this environment; the switch therefore keeps `'stable'` as the fallback value and `'defer'` as the default only because the Host contract is explicit.
+**Conclusion**: **Pass (host-side)**. Deferred tools can be registered once at install time without occupying the resident tool schema. Live model discovery of a deferred tool was not exercised in this environment, so `toolSurfaceStrategy` keeps `'stable'` as its default and `'defer'` stays opt-in until a real session confirms the Host loads cold tools on demand.
 
 ## Probe-4 · `projectContent` / `finalizeContent` and KV-cache prefix
 
