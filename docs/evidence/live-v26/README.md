@@ -3,6 +3,19 @@
 This directory holds **real** DSH Live Run A/B results for the v2.6–v3.0 optimization plan.
 Structural bench numbers (`docs/evidence/runtime-baseline.md`) are a separate evidence class and must never be presented as live-run data (ADR-008).
 
+## Evidence status
+
+| Evidence | Status | File |
+|---|---|---|
+| Structural payload bench (real command output) | ✅ captured | [`bench-payloads.txt`](bench-payloads.txt) |
+| Structural runtime bench (real command output) | ✅ captured | [`bench-runtime.txt`](bench-runtime.txt) |
+| Three-package tests + architecture gate | ✅ captured | [`gates.txt`](gates.txt) |
+| Real live-run token / wall-clock A/B | ⏳ pending | [`live-run-capture.md`](live-run-capture.md) |
+
+> The structural files above are reproducible command output from `main` at `7e0f491`.
+> They are **not** live-run data and must not be cited as token or wall-clock savings.
+> The live A/B stays pending until six real DSH runs (3 before / 3 after) are archived here.
+
 ## What to collect
 
 Run the same task, model, member count and verify commands twice in a real DSH Desktop session:

@@ -1,0 +1,27 @@
+v2.6 payload bench evidence (structural; not live-run data)
+date: 2026-11-30T14:40:50Z
+environment: macOS (darwin), Node v22.14.0
+commit: 7e0f491d9ccc42f3b150f1223c5f93c4a7ec9984
+
+$ node bench/measure-payloads.mjs --check
+ok   status.full              8641 bytes  (budget 40000)
+ok   status.detail           10074 bytes  (budget 40000)
+ok   status.brief.first       2273 bytes  (budget 7500)
+ok   status.brief.repeat      2060 bytes  (budget 6000)
+ok   status.unchanged          188 bytes  (budget 600)
+ok   brief.worker             2486 bytes  (budget 4600)
+ok   brief.reviewer           2088 bytes  (budget 3700)
+ok   brief.queue              2242 bytes  (budget 3800)
+ok   policy.worker            1704 bytes  (budget 2200)
+ok   policy.reviewer          1316 bytes  (budget 1800)
+ok   policy.lead              2045 bytes  (budget 3200)
+ok   tools.lead              11356 bytes  (budget 11800)
+ok   tools.lead.coordinate    9364 bytes  (budget 9800)
+ok   tools.lead.planned      10036 bytes  (budget 10500)
+ok   tools.worker             6486 bytes  (budget 11000)
+ok   tools.worker.feature     3808 bytes  (budget 8500)
+ok   tools.worker.fast-fix    3425 bytes  (budget 7500)
+ok   tools.reviewer           4092 bytes  (budget 7500)
+ok   tools.reviewer.pr-review   2534 bytes  (budget 5500)
+ok   tools.reviewer.fast-fix   2534 bytes  (budget 5000)
+ok   tools.verifier           2066 bytes  (budget 4200)
