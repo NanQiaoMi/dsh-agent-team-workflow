@@ -36,11 +36,9 @@ function runOne(handler, payload, context) {
   const cwd = typeof handler?.cwd === 'string' && handler.cwd.trim().length > 0 ? handler.cwd.trim() : context.cwd
   return new Promise((resolve) => {
     let settled = false
-    let killTimer = null
     const settle = (result) => {
       if (settled) return
       settled = true
-      if (killTimer !== null) clearTimeout(killTimer)
       if (signal !== null) signal.removeEventListener?.('abort', onAbort)
       resolve(result)
     }
@@ -67,8 +65,9 @@ function runOne(handler, payload, context) {
     }
     const onAbort = () => {
       killTree('SIGTERM')
-      killTimer = setTimeout(() => killTree('SIGKILL'), 2_000)
-      killTimer.unref?.()
+      setTimeout(() => killTree('SIGKILL'), 2_000).unref?.()
+      // Resolve immediately; a hook's surviving child must not hold the turn.
+      settle({ command, exitCode: 130, blocked: false, output: 'aborted', aborted: true })
     }
     if (signal !== null) signal.addEventListener('abort', onAbort, { once: true })
     try {

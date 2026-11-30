@@ -51,7 +51,6 @@ function defaultExec(file, args, options = {}) {
     const signal = options.signal
     let settled = false
     let child = null
-    let killTimer = null
     const killTree = (signalName) => {
       if (child === null || typeof child.pid !== 'number') return
       try {
@@ -70,13 +69,14 @@ function defaultExec(file, args, options = {}) {
     const onAbort = () => {
       if (child === null) return
       killTree('SIGTERM')
-      killTimer = setTimeout(() => killTree('SIGKILL'), ABORT_KILL_GRACE_MS)
-      killTimer.unref?.()
+      setTimeout(() => killTree('SIGKILL'), ABORT_KILL_GRACE_MS).unref?.()
+      // Resolve now: a descendant that ignores SIGTERM must not keep the
+      // caller waiting for the full command (its pipes may stay open).
+      settle({ exitCode: ABORT_EXIT, stdout: '', stderr: 'aborted', timedOut: false, aborted: true })
     }
     const settle = (result) => {
       if (settled) return
       settled = true
-      if (killTimer !== null) clearTimeout(killTimer)
       if (signal !== undefined && signal !== null) signal.removeEventListener?.('abort', onAbort)
       resolvePromise(result)
     }
