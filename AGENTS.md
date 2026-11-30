@@ -30,10 +30,12 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── orchestrator.js     # Event-driven dispatcher, stall watchdog, auto-finalize
     │   │   ├── dispatch-governor.js # Worker dispatch concurrency cap (maxActiveWorkers)
     │   │   ├── watchdog-scheduler.js # Earliest-deadline scheduling for pending stall nudges
+    │   │   ├── exec.js             # Shared child-process runner: timeout + cooperative AbortSignal + SIGTERM/SIGKILL
     │   │   ├── verify-cache.js     # Content-addressed verify cache (tree SHA + command + cwd)
     │   │   ├── verify-command.js   # Verify command normalization shared by git verify, cache & integration gate
     │   │   ├── worktree-manager.js # Lazy Wave 1+ worktrees, auto-commit, auto-presync, integration verify
     │   │   ├── protocol.js         # Role policies, briefs, stall nudges, report rendering
+    │   │   ├── presentation.js     # Host-local presentCall/presentResult cards (richToolPresentation, opt-in)
     │   │   ├── tool-matrix.js      # Role/preset-scoped dynamic tool pruning
     │   │   ├── tools.js            # Thin barrel facade aggregating lib/tools/*.js
     │   │   ├── tools/              # Domain tool submodules (shared, plan-and-gate, execution-and-review, git-tools, collab-tools, devkit-tools)

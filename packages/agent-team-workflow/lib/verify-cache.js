@@ -181,10 +181,14 @@ export async function verifyWithCache({
   treeSha = null,
   keyCwd = cwd,
   allowDirty = false,
+  signal = null,
 } = {}) {
   const entries = normalizeVerifyCommands(commands)
   if (entries.length === 0) {
     return { ok: false, error: 'no verify commands are configured', results: [], cacheHits: 0, treeSha: treeSha ?? null, cacheable: false }
+  }
+  if (signal?.aborted === true) {
+    return { ok: false, aborted: true, error: 'verify aborted', results: [], cacheHits: 0, treeSha: treeSha ?? null, cacheable: false }
   }
 
   let effectiveTreeSha = typeof treeSha === 'string' && treeSha.length > 0 ? treeSha : null
@@ -223,21 +227,28 @@ export async function verifyWithCache({
   })
 
   let executionError = null
+  let aborted = false
   if (misses.length > 0) {
-    const run = await gitVerify({ cwd, commands: misses.map((miss) => miss.entry), timeoutMs, concurrency, failFast })
+    const run = await gitVerify({ cwd, commands: misses.map((miss) => miss.entry), timeoutMs, concurrency, failFast, signal })
+    aborted = run.aborted === true || signal?.aborted === true
     if (typeof run.error === 'string' && run.error.length > 0) executionError = run.error
     const runResults = Array.isArray(run.results) ? run.results : []
     misses.forEach((miss, offset) => {
       const result = runResults[offset] ?? { command: miss.entry.command, exitCode: null, outputTail: '', skipped: true }
       results[miss.index] = result
-      if (miss.key !== null && result.skipped !== true && Number.isInteger(result.exitCode)) {
+      if (aborted !== true && miss.key !== null && result.skipped !== true && Number.isInteger(result.exitCode)) {
         storeCachedResult(cache, miss.key, result, { now: currentNow })
       }
     })
   }
 
-  if (cacheable) await writeCacheFile(cacheFile, cache, { maxEntries })
+  // A cancelled run must never persist a partial result: the next attempt has
+  // to execute for real instead of trusting a killed command's exit code.
+  if (cacheable && aborted !== true) await writeCacheFile(cacheFile, cache, { maxEntries })
 
+  if (aborted === true) {
+    return { ok: false, aborted: true, error: 'verify aborted', results, cacheHits, treeSha: effectiveTreeSha, cacheable }
+  }
   const failedEntry = results.find((result) => result.exitCode !== 0 && result.allowedFailure !== true)
   const ok = failedEntry === undefined
   return {

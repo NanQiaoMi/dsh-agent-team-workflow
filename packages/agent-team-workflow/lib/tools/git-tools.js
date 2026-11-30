@@ -23,6 +23,8 @@ export function buildDomainTools({ ctx, settings, store }) {
   return [
     {
       name: 'team_flow_git',
+      // status/diff/pr_inspect only read; commit/push/merge mutate the repo.
+      isConcurrencySafe: (args) => ['status', 'diff', 'pr_inspect'].includes(args?.action),
       description:
         'Git/PR workflow (when gitEnabled).',
       parameters: {
@@ -325,7 +327,12 @@ export function buildDomainTools({ ctx, settings, store }) {
           if (commands.length === 0) throw new Error('no verification commands configured; pass commands or set gitVerifyCommands')
           // Isolated items verify their own worktree copy, not the shared checkout.
           const verifyCwd = typeof item.git?.worktreePath === 'string' && item.git.worktreePath.length > 0 ? item.git.worktreePath : cwd
-          const result = await G.gitVerify({ cwd: verifyCwd, commands })
+          const result = await G.gitVerify({ cwd: verifyCwd, commands, signal: exec?.signal })
+          if (result.aborted === true) {
+            const error = new Error('git verify aborted')
+            error.code = 'ABORT_ERR'
+            throw error
+          }
           let next = null
           await store.mutateState(agent, (current) => {
             W.ensureCollaboration(current)
