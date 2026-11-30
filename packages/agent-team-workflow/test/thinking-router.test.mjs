@@ -16,6 +16,7 @@ import {
   selectThinkingPlan,
 } from '../lib/thinking-router.js'
 import * as W from '../lib/workflow.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 const NOW = '2026-11-21T00:00:00.000Z'
 
@@ -67,8 +68,18 @@ function makeState(items = [makeItem()], extra = {}) {
   return { ...state, ...extra }
 }
 
-function makeScopedAgent(id) {
+/**
+ * Faithful scoped-Agent double for the DSH ≥ 0.2.1-rc.2 model API:
+ * `agent.model.current()` is captured before `agent/pre-step`, so a selection
+ * recorded there applies from the following step; `agent/request` may observe
+ * but its proposal is discarded (the runtime rejects route/effort changes).
+ * @param id - Session id.
+ * @param initial - starting recorded selection.
+ * @returns the double.
+ */
+function makeScopedAgent(id, initial = { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'max' }) {
   const listeners = new Map()
+  let selection = { ...initial }
   return {
     id,
     session: { id },
@@ -84,18 +95,26 @@ function makeScopedAgent(id) {
         }
       },
     },
-    async runRequest(payload, baseConfig) {
-      const list = [...(listeners.get('agent/request') ?? [])]
-      let idx = 0
-      const next = async () => {
-        if (idx < list.length) {
-          const fn = list[idx]
-          idx += 1
-          return await fn({ ...payload, agent: this }, next)
-        }
-        return baseConfig
+    model: {
+      current() {
+        return { ...selection }
+      },
+      select(next) {
+        selection = { ...next }
+      },
+    },
+    /** Run one step exactly like the loop: capture, pre-step, request observers. */
+    async runStep(turn, step = 1) {
+      const captured = this.model.current()
+      const config = { ...captured }
+      const signal = new AbortController().signal
+      for (const fn of [...(listeners.get('agent/pre-step') ?? [])]) {
+        await fn({ agent: this, turn, step, signal, messages: [], modelSelection: captured }, async () => ({ kind: 'enter', messages: [] }))
       }
-      return await next()
+      for (const fn of [...(listeners.get('agent/request') ?? [])]) {
+        await fn({ agent: this, turn, step, signal }, async () => config)
+      }
+      return config
     },
     listenerCount(event) {
       return (listeners.get(event) ?? []).length
@@ -222,7 +241,7 @@ test('selectThinkingPlan covers Lead, Implementer, Reviewer, Verifier, and Archi
   assert.equal(selectThinkingPlan({ membership: { name: 'rev', role: 'teammate' }, state: makeState([rebuttalItem]), settings }).tier, 'high')
 })
 
-test('createThinkingRouter locks effort per turn, updates on next turn, and handles role model overrides & fail-open', async () => {
+test('createThinkingRouter records route and effort with agent.model.select and follows board changes', async () => {
   const lead = makeScopedAgent('session-lead')
   const impl = makeScopedAgent('session-impl')
   let currentState = makeState([makeItem({ owner: 'impl', complexity: 'normal' })])
@@ -240,6 +259,7 @@ test('createThinkingRouter locks effort per turn, updates on next turn, and hand
     },
     logger: { warn() {}, debug() {} },
   }
+  bridgeTeam(ctx)
   const store = {
     cachedState: () => currentState,
     teamIdOf: () => 'session-lead',
@@ -267,26 +287,26 @@ test('createThinkingRouter locks effort per turn, updates on next turn, and hand
 
   const disposeImpl = router.install(impl)
 
-  // Turn 1 Step 1: normal implementer -> mapped to 'low' on DeepSeek + role model override
-  const t1s1 = await impl.runRequest({ turn: 1, step: 1 }, { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'max' })
+  // The selection is recorded between steps: the role route plus 'low' for a
+  // normal implementer item.
+  await router.applyFor(impl)
+  assert.deepEqual(impl.model.current(), { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'low' })
+  const t1s1 = await impl.runStep(1, 1)
   assert.equal(t1s1.provider, 'deepseek')
   assert.equal(t1s1.model, 'deepseek-flash')
   assert.equal(t1s1.reasoningEffort, 'low')
-  assert.equal(t1s1.maxTokens, 8192)
 
-  // Mutate state mid-turn to changes_requested -> Turn 1 Step 2 must stay locked at 'low'
+  // A board commit re-decides the next step: rework escalates to 'high'.
   currentState = makeState([makeItem({ owner: 'impl', status: W.ITEM_STATUS.CHANGES_REQUESTED })])
-  const t1s2 = await impl.runRequest({ turn: 1, step: 2 }, { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'max' })
-  assert.equal(t1s2.reasoningEffort, 'low', 'same turn must keep locked reasoningEffort')
-
-  // Turn 2 Step 1: rework automatically upgrades to 'high'
-  const t2s1 = await impl.runRequest({ turn: 2, step: 1 }, { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'max' })
-  assert.equal(t2s1.reasoningEffort, 'high')
+  await router.applyFor(impl)
+  assert.equal(impl.model.current().reasoningEffort, 'high')
+  const t1s2 = await impl.runStep(1, 2)
+  assert.equal(t1s2.reasoningEffort, 'high')
 
   // Telemetry snapshot reflects calls and effort breakdown
   const snap = router.snapshot('session-lead')
-  assert.equal(snap.impl.calls, 3)
-  assert.deepEqual(snap.impl.byEffort, { low: 2, high: 1 })
+  assert.equal(snap.impl.calls, 2)
+  assert.deepEqual(snap.impl.byEffort, { low: 1, high: 1 })
   assert.equal(snap.impl.resolvedEffort, 'high')
 
   // Markdown report includes Model & thinking routing section
@@ -303,13 +323,14 @@ test('createThinkingRouter locks effort per turn, updates on next turn, and hand
     { pass: true, itemGates: [], teamFailures: [] },
   )
   assert.match(md, /## Model & thinking routing/)
-  assert.match(md, /\| impl \| implementer \| deepseek\/deepseek-flash \| high \| rework \| 3 \|/)
+  assert.match(md, /\| impl \| implementer \| deepseek\/deepseek-flash \| high \| rework \| 2 \|/)
 
   disposeImpl()
+  assert.equal(impl.listenerCount('agent/pre-step'), 0)
   assert.equal(impl.listenerCount('agent/request'), 0)
 
-  // Non-reasoning model strips inherited reasoningEffort cleanly
-  const noReasonAgent = makeScopedAgent('session-nr')
+  // A model without reasoning metadata records a selection without an effort.
+  const noReasonAgent = makeScopedAgent('session-nr', { provider: 'plain', model: 'no-reasoning', reasoningEffort: 'high' })
   members.push({ id: noReasonAgent.id, name: 'nr', role: 'teammate' })
   const plainRouter = createThinkingRouter({
     ctx,
@@ -318,10 +339,11 @@ test('createThinkingRouter locks effort per turn, updates on next turn, and hand
     resolveModelInfo: async () => ({ id: 'no-reasoning' }),
   })
   plainRouter.install(noReasonAgent)
-  const nrRes = await noReasonAgent.runRequest({ turn: 1, step: 1 }, { provider: 'plain', model: 'no-reasoning', reasoningEffort: 'high' })
-  assert.equal(Object.hasOwn(nrRes, 'reasoningEffort'), false, 'incompatible inherited effort must be stripped')
+  await plainRouter.applyFor(noReasonAgent)
+  const nrRes = await noReasonAgent.runStep(1, 1)
+  assert.equal(Object.hasOwn(nrRes, 'reasoningEffort'), false, 'incompatible inherited effort must be dropped')
 
-  // Failing probe fails open and preserves base config
+  // A failing capability probe fails open and keeps the Host's selection.
   const failAgent = makeScopedAgent('session-fail')
   members.push({ id: failAgent.id, name: 'fail', role: 'teammate' })
   const failRouter = createThinkingRouter({
@@ -333,8 +355,9 @@ test('createThinkingRouter locks effort per turn, updates on next turn, and hand
     },
   })
   failRouter.install(failAgent)
-  const failRes = await failAgent.runRequest({ turn: 1, step: 1 }, { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' })
-  assert.equal(failRes.reasoningEffort, 'high')
+  await failRouter.applyFor(failAgent)
+  const failRes = await failAgent.runStep(1, 1)
+  assert.equal(failRes.reasoningEffort, 'max')
   assert.equal(failRes.model, 'deepseek-v4-pro')
 })
 
@@ -512,6 +535,7 @@ test('createThinkingRouter dynamically downgrades reasoningEffort via live token
     },
     logger: { warn() {}, debug() {} },
   }
+  bridgeTeam(ctx)
   const store = {
     cachedState: () => state,
     teamIdOf: () => 'session-lead',
@@ -528,12 +552,14 @@ test('createThinkingRouter dynamically downgrades reasoningEffort via live token
   })
   router.install(impl)
 
-  // Turn 1 (40% used): complex item gets 'high'
-  const t1 = await impl.runRequest({ turn: 1, step: 1 }, { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' })
+  // 40% used: a complex item gets 'high'.
+  await router.applyFor(impl)
+  const t1 = await impl.runStep(1, 1)
   assert.equal(t1.reasoningEffort, 'high')
 
-  // Turn 2 (85% used): complex non-blocking item automatically downgrades to 'low'
+  // 85% used: the next decision downgrades the effort to 'low'.
   used = 850
-  const t2 = await impl.runRequest({ turn: 2, step: 1 }, { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' })
+  await router.applyFor(impl)
+  const t2 = await impl.runStep(2, 1)
   assert.equal(t2.reasoningEffort, 'low')
 })

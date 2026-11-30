@@ -5,7 +5,7 @@
 import * as W from '../workflow.js'
 import { jsonOutput, requireLead, requireWritableRun, resolveCaller, sendPeer } from './shared.js'
 
-export function buildDomainTools({ ctx, settings, store }) {
+export function buildDomainTools({ ctx, roster, settings, store }) {
   return [
     {
       name: 'team_flow_escalate',
@@ -34,7 +34,7 @@ export function buildDomainTools({ ctx, settings, store }) {
         },
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_escalate')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_escalate')
         const now = new Date().toISOString()
         const resolving = typeof args.escalation_id === 'string' && args.escalation_id.length > 0
         if (resolving) {
@@ -74,7 +74,7 @@ export function buildDomainTools({ ctx, settings, store }) {
         const notified = []
         if (membership.role !== 'lead') {
           const failure = await sendPeer(
-            ctx,
+            roster,
             agent,
             'lead',
             `[BLOCKER] Escalation ${escalation.id} (${kind})${escalation.itemId === null ? '' : ` on ${escalation.itemId}`}: ${subject}\n\n${detail}\n\nCall team_flow_status and resolve it with team_flow_escalate {escalation_id:"${escalation.id}", resolution:"..."}.`,

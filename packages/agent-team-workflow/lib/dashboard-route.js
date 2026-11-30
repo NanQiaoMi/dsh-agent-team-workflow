@@ -9,6 +9,7 @@
  * devkit lookup never writes to the workspace.
  */
 
+import { createRoster } from './roster.js'
 import { createHash } from 'node:crypto'
 
 import { SNAPSHOT_VERSION, buildSnapshot } from './dashboard.js'
@@ -91,10 +92,11 @@ function hasPendingProposals(state) {
 
 /**
  * Register the snapshot route on one Connection service instance.
- * @param options - `{ connection, ctx, store, settings }`.
+ * @param options - `{ connection, ctx, roster, store, settings }`.
  * @returns the route disposer.
  */
-export function registerDashboardRoute({ connection, ctx, store, settings, thinkingRouter = null }) {
+export function registerDashboardRoute({ connection, ctx, roster = null, store, settings, thinkingRouter = null }) {
+  roster = roster ?? createRoster({ ctx })
   // One serialized body per session+sections: an unchanged 1.2s poll becomes a
   // bodyless 304, and a cache hit reuses the exact bytes without parsing them.
   const cache = new Map()
@@ -102,7 +104,7 @@ export function registerDashboardRoute({ connection, ctx, store, settings, think
     path: SNAPSHOT_PATH,
     methods: ['GET'],
     requestBody: 'buffered',
-    fetch: (request) => handleSnapshotRequest({ request, ctx, store, settings, thinkingRouter, cache }),
+    fetch: (request) => handleSnapshotRequest({ request, ctx, roster, store, settings, thinkingRouter, cache }),
   })
 }
 
@@ -111,7 +113,7 @@ export function registerDashboardRoute({ connection, ctx, store, settings, think
  * @param options - request plus the plugin's context, store, and settings.
  * @returns a `Response` that never rejects.
  */
-async function handleSnapshotRequest({ request, ctx, store, settings, thinkingRouter = null, cache }) {
+async function handleSnapshotRequest({ request, ctx, roster, store, settings, thinkingRouter = null, cache }) {
   try {
     if (request.method !== 'GET') {
       return jsonResponse(405, { ok: false, error: 'the live board snapshot only supports GET' })
@@ -128,7 +130,7 @@ async function handleSnapshotRequest({ request, ctx, store, settings, thinkingRo
     const diagnostics = { boardSource: 'missing', warnings: [] }
     let membership = null
     try {
-      membership = ctx.agentTeams.tryMembership(agent) ?? null
+      membership = roster.tryMembership(agent) ?? null
     } catch (error) {
       diagnostics.warnings.push(`team membership unavailable: ${messageOf(error)}`)
     }
@@ -137,7 +139,7 @@ async function handleSnapshotRequest({ request, ctx, store, settings, thinkingRo
     const tasks = []
     if (membership !== null) {
       try {
-        for (const member of ctx.agentTeams.listMembers(agent)) {
+        for (const member of await roster.listMembers(agent)) {
           members.push({ name: member.name, role: member.role, status: member.status, context: member.context })
         }
       } catch (error) {

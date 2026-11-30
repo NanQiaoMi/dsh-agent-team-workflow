@@ -328,20 +328,27 @@ export function roleFromTeamState(state, memberName) {
  * `roleFromState(state, name)` extracts the role synchronously, so the kit
  * stays agnostic about the plugin's state shape.
  *
- * @param input - `{ ctx, stateFor, roleFromState? }`.
+ * @param input - `{ ctx, identify?, stateFor, roleFromState? }`. `identify(agent)`
+ *   returns `{ name, role }` for a Team member and null/undefined otherwise; when
+ *   omitted the legacy `ctx.agentTeams.tryMembership` probe is used.
  * @returns synchronous subject resolver.
  */
 export function createTeamSubjectResolver(input = {}) {
   const ctx = input.ctx
   const stateFor = typeof input.stateFor === 'function' ? input.stateFor : () => null
   const roleFromState = typeof input.roleFromState === 'function' ? input.roleFromState : roleFromTeamState
+  const identify = typeof input.identify === 'function'
+    ? input.identify
+    : (agent) => {
+        const teams = ctx?.agentTeams
+        if (teams === undefined || typeof teams.tryMembership !== 'function') return null
+        return teams.tryMembership(agent) ?? null
+      }
   return (exec) => {
     try {
       const agent = exec?.agent
       if (agent === undefined || agent === null) return null
-      const teams = ctx?.agentTeams
-      if (teams === undefined || typeof teams.tryMembership !== 'function') return null
-      const membership = teams.tryMembership(agent)
+      const membership = identify(agent)
       if (membership === null || membership === undefined || membership.role !== 'teammate') return null
       const state = stateFor(exec)
       const role = roleFromState(state, membership.name)

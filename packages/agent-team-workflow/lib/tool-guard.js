@@ -17,6 +17,7 @@ import {
   isMutatingTool,
   roleFromTeamState,
 } from '../../tool-guard-kit/index.js'
+import { asRoster } from './roster.js'
 
 /** Native tools that can change the workspace or run arbitrary commands. */
 export const NATIVE_MUTATING_TOOLS = DEFAULT_MUTATING_TOOLS
@@ -43,10 +44,10 @@ export function memberRoleOf(state, memberName) {
 }
 
 /** @returns a synchronous state getter bound to the run store for one exec. */
-export function teamStateGetter(ctx, store) {
+export function teamStateGetter(roster, store) {
   return (exec) => {
     try {
-      const membership = ctx.agentTeams.tryMembership(exec.agent)
+      const membership = asRoster(roster)?.tryMembership(exec.agent)
       if (membership === undefined) return null
       return typeof store.peekCachedState === 'function'
         ? store.peekCachedState(membership.root)
@@ -61,12 +62,16 @@ export function teamStateGetter(ctx, store) {
  * Build the reusable subject resolver for Agent Team Workflow.
  * Workflow tools (`team_flow_*`) resolve to `null` here so role `allow` lists
  * in `installToolSandbox` never block workflow coordination tools in production.
- * @param ctx - plugin context.
+ * @param roster - Team roster port (identity, Lead/teammate roles).
  * @param store - run store with `peekCachedState` / `cachedState`.
  * @returns synchronous subject resolver.
  */
-export function teamSubjectResolver(ctx, store) {
-  const baseResolver = createTeamSubjectResolver({ ctx, stateFor: teamStateGetter(ctx, store) })
+export function teamSubjectResolver(roster, store) {
+  const port = asRoster(roster)
+  const baseResolver = createTeamSubjectResolver({
+    identify: (agent) => port?.tryMembership(agent),
+    stateFor: teamStateGetter(port, store),
+  })
   return (exec) => {
     const toolName = typeof exec?.name === 'string' ? exec.name : ''
     if (toolName.startsWith(WORKFLOW_TOOL_PREFIX)) return null
@@ -81,18 +86,18 @@ export function teamSubjectResolver(ctx, store) {
  * builds an equivalent instance per call and is what the unit tests pin.
  *
  * @param exec - DSH tool execution: `{ name, agent, arguments }`.
- * @param ctx - plugin context (Agent Teams service).
+ * @param roster - Team roster port (identity, Lead/teammate roles).
  * @param store - run store with the synchronous `cachedState`.
  * @param settings - resolved plugin settings (roles table).
  * @returns a denial reason, or undefined to allow.
  */
-export function toolGuardReason(exec, ctx, store, settings) {
+export function toolGuardReason(exec, roster, store, settings) {
   try {
     const toolName = typeof exec?.name === 'string' ? exec.name : ''
     if (toolName.startsWith(WORKFLOW_TOOL_PREFIX)) return undefined
     const sandbox = createToolSandbox({
       policies: settings.roles,
-      resolveSubject: teamSubjectResolver(ctx, store),
+      resolveSubject: teamSubjectResolver(roster, store),
     })
     return sandbox.check(exec)
   } catch {

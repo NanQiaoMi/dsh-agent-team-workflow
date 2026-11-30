@@ -2,384 +2,38 @@
  * Adaptive Thinking / Reasoning Effort Router for Agent Teams.
  *
  * Maps workflow semantics (role × stage × item complexity) into concrete
- * provider-validated `reasoningEffort` values via DSH's `agent/request`
- * waterfall and `ctx.llm.resolveModelInfo`. Never invents unsupported efforts
- * and fails open when capability probing is unavailable.
+ * provider-validated `reasoningEffort` values via `agent.model.select()` and
+ * `ctx.llm.resolveModelInfo`.
+ *
+ * DSH ≥ 0.2.1-rc.2 fixed a step's provider/model/effort before
+ * `agent/request` runs and rejects any waterfall proposal that changes them
+ * (`use agent.model.select() before step preparation`). A selection can only be
+ * recorded between steps, so the router decides at step boundaries and whenever
+ * the run board is committed; `agent/request` is observed for telemetry only.
+ * Never invents unsupported efforts and fails open when capability probing is
+ * unavailable.
  */
 
+import { createRoster } from './roster.js'
 import { computeUsage } from './telemetry.js'
-import { ITEM_STATUS, pendingReviewFor, RUN_PHASE } from './workflow.js'
-import { computeBudgetPressure, mapTierToEffort } from './thinking-effort.js'
+import { mapTierToEffort } from './thinking-effort.js'
+import { selectThinkingPlan } from './thinking-plan.js'
 
 export { BUDGET_DOWNGRADE_RATIO, computeBudgetPressure, mapTierToEffort } from './thinking-effort.js'
-
-export const THINKING_TIERS = Object.freeze(['off', 'low', 'medium', 'high', 'max'])
-export const ITEM_COMPLEXITIES = Object.freeze(['trivial', 'normal', 'complex'])
-export const THINKING_MODES = Object.freeze(['auto', 'role', 'off'])
-
-const BUDGET_PROTECTED_STAGES = new Set([
-  'arbitration',
-  'rework',
-  'rework-deep',
-  're-review-rebuttal',
-  'stall-recovery',
-  'review-stall-recovery',
-  'implement-override',
-  'review-override',
-])
+export { ITEM_COMPLEXITIES, selectThinkingPlan, THINKING_MODES, THINKING_TIERS } from './thinking-plan.js'
 
 const MODEL_CACHE_TTL_MS = 5 * 60_000
 const MODEL_CACHE_MAX = 64
 
-
-function hasRecentStallNudge(state, memberName, itemId) {
-  if (!state || !Array.isArray(state.events) || !memberName || !itemId) return false
-  const exact = `${memberName} on ${itemId}`
-  return state.events.some((ev) => {
-    if (ev?.type !== 'member/stall-nudge' || typeof ev.detail !== 'string') return false
-    return ev.detail === exact || ev.detail.startsWith(`${exact} `) || ev.detail.startsWith(`${exact}(`)
-  })
-}
-
-function applyBudgetPressure(plan, pressure) {
-  if (!pressure?.active || !plan || BUDGET_PROTECTED_STAGES.has(plan.stage)) return plan
-  if (plan.tier === 'medium' || plan.tier === 'high' || plan.tier === 'max') {
-    return {
-      ...plan,
-      tier: 'low',
-      bias: 'low',
-      reason: `${plan.reason}:budget-downgrade`,
-      budgetDowngraded: true,
-    }
-  }
-  return plan
-}
-
 /**
- * Determine the semantic thinking tier and optional role model route for a
- * Team member given the current workflow run state (and optional live token usage).
- *
- * @param {object} input - `{ membership, state, settings, usage }`
- * @returns {{ tier: string, bias: 'low'|'high', llmProvider?: string, model?: string, maxTokens?: number, role: string, stage: string, itemId: string|null, reason: string, budgetDowngraded?: boolean }}
+ * Create the per-plugin thinking router instance that installs the model
+ * selection and telemetry hooks on Team members, caches model capabilities, and
+ * tracks telemetry per Team run.
  */
-export function selectThinkingPlan({ membership, state, settings, usage = null }) {
-  const basePlan = selectBasePlan({ membership, state, settings })
-  if (basePlan.stage === 'off') return basePlan
-  return applyBudgetPressure(basePlan, computeBudgetPressure(usage, settings))
-}
-
-function selectBasePlan({ membership, state, settings }) {
-  const memberName = membership?.name ?? ''
-  const items = Array.isArray(state?.items) ? state.items : []
-  const activeOwned = items.filter((it) => it.owner === memberName && it.status !== ITEM_STATUS.APPROVED)
-  const primaryOwned =
-    activeOwned.find((it) => it.status === ITEM_STATUS.CHANGES_REQUESTED) ??
-    activeOwned.find((it) => it.status === ITEM_STATUS.RUNNING) ??
-    activeOwned[0] ??
-    null
-  const pendingReviewItem = items.find((it) => pendingReviewFor(it, memberName) !== null) ?? null
-
-  const assignedRole = typeof state?.roleAssignments?.[memberName] === 'string' ? state.roleAssignments[memberName] : ''
-  const resolvedRole =
-    assignedRole ||
-    primaryOwned?.role ||
-    (pendingReviewItem !== null ? 'reviewer' : '') ||
-    membership?.role ||
-    'implementer'
-
-  const roleConfig = settings?.roles?.[resolvedRole] ?? {}
-  const explicitRoleTier =
-    typeof roleConfig.thinking === 'string' && roleConfig.thinking.length > 0 && roleConfig.thinking !== 'inherit'
-      ? roleConfig.thinking
-      : null
-
-  const modelMeta = {
-    llmProvider: roleConfig.llmProvider,
-    model: roleConfig.model,
-    maxTokens: roleConfig.maxTokens,
-  }
-
-  const mode = settings?.thinkingRouting ?? 'auto'
-  if (mode === 'off') {
-    return {
-      tier: 'inherit',
-      bias: 'low',
-      llmProvider: undefined,
-      model: undefined,
-      maxTokens: undefined,
-      role: resolvedRole,
-      stage: 'off',
-      itemId: null,
-      reason: 'routing-off',
-    }
-  }
-
-  if (mode === 'role') {
-    const tier = roleConfig.thinking ?? 'inherit'
-    return {
-      tier,
-      bias: tier === 'high' || tier === 'max' ? 'high' : 'low',
-      ...modelMeta,
-      role: resolvedRole,
-      stage: 'role',
-      itemId: primaryOwned?.id ?? pendingReviewItem?.id ?? null,
-      reason: 'role-config',
-    }
-  }
-
-  // 1. Team Lead routing
-  if (membership?.role === 'lead') {
-    const hasBlockingEscalation = Array.isArray(state?.escalations) && state.escalations.some((e) => e.blocking && !e.resolved)
-    const hasEscalatedItem = items.some((it) => it.status === ITEM_STATUS.ESCALATED)
-    const hasMergeConflict = items.some((it) => Boolean(it.git?.worktreeMergeError))
-    if (hasBlockingEscalation || hasEscalatedItem || hasMergeConflict) {
-      return { tier: 'high', bias: 'high', ...modelMeta, role: resolvedRole, stage: 'arbitration', itemId: null, reason: 'lead-arbitration' }
-    }
-    if (explicitRoleTier !== null) {
-      return {
-        tier: explicitRoleTier,
-        bias: explicitRoleTier === 'high' || explicitRoleTier === 'max' ? 'high' : 'low',
-        ...modelMeta,
-        role: resolvedRole,
-        stage: 'role-override',
-        itemId: null,
-        reason: 'role-override',
-      }
-    }
-    if (!state || state.phase === RUN_PHASE.PLANNED) {
-      return { tier: 'high', bias: 'high', ...modelMeta, role: resolvedRole, stage: 'plan', itemId: null, reason: 'lead-plan' }
-    }
-    if (state.phase === RUN_PHASE.CONVERGED || state.phase === RUN_PHASE.FINALIZED) {
-      return { tier: 'low', bias: 'low', ...modelMeta, role: resolvedRole, stage: 'finalize', itemId: null, reason: 'lead-finalize' }
-    }
-    return { tier: 'low', bias: 'low', ...modelMeta, role: resolvedRole, stage: 'coordinate', itemId: null, reason: 'lead-coordinate' }
-  }
-
-  // 2. Active pending review takes precedence when assigned
-  if (pendingReviewItem !== null) {
-    const itemTier =
-      typeof pendingReviewItem.thinkingTier === 'string' && pendingReviewItem.thinkingTier.length > 0 && pendingReviewItem.thinkingTier !== 'inherit'
-        ? pendingReviewItem.thinkingTier
-        : null
-    if (itemTier !== null) {
-      return {
-        tier: itemTier,
-        bias: itemTier === 'high' || itemTier === 'max' ? 'high' : 'low',
-        ...modelMeta,
-        role: resolvedRole,
-        stage: 'review-override',
-        itemId: pendingReviewItem.id,
-        reason: 'item-override',
-      }
-    }
-    const submitted = Array.isArray(pendingReviewItem.reviews)
-      ? pendingReviewItem.reviews.filter((r) => r.status === 'submitted')
-      : []
-    const hasRebuttal = submitted.length > 0 && submitted.at(-1)?.findings?.some((f) => f.resolution?.state === 'rebut')
-    if (hasRebuttal) {
-      return {
-        tier: 'high',
-        bias: 'high',
-        ...modelMeta,
-        role: resolvedRole,
-        stage: 're-review-rebuttal',
-        itemId: pendingReviewItem.id,
-        reason: 'rebuttal-escalation',
-      }
-    }
-    if (hasRecentStallNudge(state, memberName, pendingReviewItem.id)) {
-      return {
-        tier: 'high',
-        bias: 'high',
-        ...modelMeta,
-        role: resolvedRole,
-        stage: 'review-stall-recovery',
-        itemId: pendingReviewItem.id,
-        reason: 'stall-recovery-escalate',
-      }
-    }
-    if (submitted.length > 0) {
-      if (explicitRoleTier !== null) {
-        return {
-          tier: explicitRoleTier,
-          bias: explicitRoleTier === 'high' || explicitRoleTier === 'max' ? 'high' : 'low',
-          ...modelMeta,
-          role: resolvedRole,
-          stage: 're-review',
-          itemId: pendingReviewItem.id,
-          reason: 'role-override',
-        }
-      }
-      return {
-        tier: 'low',
-        bias: 'low',
-        ...modelMeta,
-        role: resolvedRole,
-        stage: 're-review',
-        itemId: pendingReviewItem.id,
-        reason: 'delta-re-review',
-      }
-    }
-    if (explicitRoleTier !== null) {
-      return {
-        tier: explicitRoleTier,
-        bias: explicitRoleTier === 'high' || explicitRoleTier === 'max' ? 'high' : 'low',
-        ...modelMeta,
-        role: resolvedRole,
-        stage: 'review-role-override',
-        itemId: pendingReviewItem.id,
-        reason: 'role-override',
-      }
-    }
-    const effectiveDepth = pendingReviewItem.resolvedReview?.depth ?? pendingReviewItem.reviewDepth
-    if (effectiveDepth === 'deep' || pendingReviewItem.complexity === 'complex') {
-      return {
-        tier: 'high',
-        bias: 'high',
-        ...modelMeta,
-        role: resolvedRole,
-        stage: 'review-deep',
-        itemId: pendingReviewItem.id,
-        reason: 'review-deep',
-      }
-    }
-    if (effectiveDepth === 'light' || pendingReviewItem.complexity === 'trivial') {
-      return {
-        tier: 'low',
-        bias: 'low',
-        ...modelMeta,
-        role: resolvedRole,
-        stage: 'review-light',
-        itemId: pendingReviewItem.id,
-        reason: 'review-light',
-      }
-    }
-    return {
-      tier: 'medium',
-      bias: 'high',
-      ...modelMeta,
-      role: resolvedRole,
-      stage: 'review-standard',
-      itemId: pendingReviewItem.id,
-      reason: 'review-standard',
-    }
-  }
-
-  // 3. Owned active work item
-  if (primaryOwned !== null) {
-    const itemTier =
-      typeof primaryOwned.thinkingTier === 'string' && primaryOwned.thinkingTier.length > 0 && primaryOwned.thinkingTier !== 'inherit'
-        ? primaryOwned.thinkingTier
-        : null
-    if (itemTier !== null) {
-      return {
-        tier: itemTier,
-        bias: itemTier === 'high' || itemTier === 'max' ? 'high' : 'low',
-        ...modelMeta,
-        role: resolvedRole,
-        stage: 'implement-override',
-        itemId: primaryOwned.id,
-        reason: 'item-override',
-      }
-    }
-    if (primaryOwned.status === ITEM_STATUS.CHANGES_REQUESTED) {
-      const submittedReviews = Array.isArray(primaryOwned.reviews)
-        ? primaryOwned.reviews.filter((r) => r.status === 'submitted')
-        : []
-      const hasBlocker = submittedReviews.at(-1)?.findings?.some((f) => f?.severity === 'blocker') === true
-      if (submittedReviews.length >= 2 || hasBlocker) {
-        return {
-          tier: 'max',
-          bias: 'high',
-          ...modelMeta,
-          role: resolvedRole,
-          stage: 'rework-deep',
-          itemId: primaryOwned.id,
-          reason: 'rework-max-escalate',
-        }
-      }
-      return {
-        tier: 'high',
-        bias: 'high',
-        ...modelMeta,
-        role: resolvedRole,
-        stage: 'rework',
-        itemId: primaryOwned.id,
-        reason: 'rework-escalate',
-      }
-    }
-    if (hasRecentStallNudge(state, memberName, primaryOwned.id)) {
-      return {
-        tier: 'high',
-        bias: 'high',
-        ...modelMeta,
-        role: resolvedRole,
-        stage: 'stall-recovery',
-        itemId: primaryOwned.id,
-        reason: 'stall-recovery-escalate',
-      }
-    }
-    if (explicitRoleTier !== null) {
-      return {
-        tier: explicitRoleTier,
-        bias: explicitRoleTier === 'high' || explicitRoleTier === 'max' ? 'high' : 'low',
-        ...modelMeta,
-        role: resolvedRole,
-        stage: 'implement-role-override',
-        itemId: primaryOwned.id,
-        reason: 'role-override',
-      }
-    }
-    if (primaryOwned.role === 'verifier') {
-      return { tier: 'low', bias: 'low', ...modelMeta, role: resolvedRole, stage: 'verify', itemId: primaryOwned.id, reason: 'role-verifier' }
-    }
-    if (primaryOwned.role === 'architect' || primaryOwned.role === 'researcher') {
-      return { tier: 'high', bias: 'high', ...modelMeta, role: resolvedRole, stage: 'design', itemId: primaryOwned.id, reason: `role-${primaryOwned.role}` }
-    }
-    if (primaryOwned.complexity === 'complex') {
-      return { tier: 'high', bias: 'high', ...modelMeta, role: resolvedRole, stage: 'implement-complex', itemId: primaryOwned.id, reason: 'item-complex' }
-    }
-    if (primaryOwned.complexity === 'trivial') {
-      return { tier: 'low', bias: 'low', ...modelMeta, role: resolvedRole, stage: 'implement-trivial', itemId: primaryOwned.id, reason: 'item-trivial' }
-    }
-    if (settings?.thinkingDefaultBias === 'high') {
-      return { tier: 'high', bias: 'high', ...modelMeta, role: resolvedRole, stage: 'implement-normal', itemId: primaryOwned.id, reason: 'default-bias-high' }
-    }
-    return { tier: 'medium', bias: 'low', ...modelMeta, role: resolvedRole, stage: 'implement-normal', itemId: primaryOwned.id, reason: 'default-normal' }
-  }
-
-  // 4. Idle / unassigned fallback by role
-  if (explicitRoleTier !== null) {
-    return {
-      tier: explicitRoleTier,
-      bias: explicitRoleTier === 'high' || explicitRoleTier === 'max' ? 'high' : 'low',
-      ...modelMeta,
-      role: resolvedRole,
-      stage: 'idle',
-      itemId: null,
-      reason: 'role-override',
-    }
-  }
-  if (resolvedRole === 'verifier') {
-    return { tier: 'low', bias: 'low', ...modelMeta, role: resolvedRole, stage: 'idle', itemId: null, reason: 'role-verifier' }
-  }
-  if (resolvedRole === 'reviewer') {
-    return { tier: 'medium', bias: 'high', ...modelMeta, role: resolvedRole, stage: 'idle', itemId: null, reason: 'role-reviewer' }
-  }
-  if (resolvedRole === 'architect' || resolvedRole === 'researcher') {
-    return { tier: 'high', bias: 'high', ...modelMeta, role: resolvedRole, stage: 'idle', itemId: null, reason: `role-${resolvedRole}` }
-  }
-  return { tier: 'low', bias: 'low', ...modelMeta, role: resolvedRole, stage: 'idle', itemId: null, reason: 'idle-default' }
-}
-
-/**
- * Create the per-plugin thinking router instance that installs `agent/request`
- * waterfall hooks on Team members, caches model capabilities, locks per-turn
- * routing, and tracks telemetry per Team run.
- */
-export function createThinkingRouter({ ctx, store, settings, resolveModelInfo = () => null, tokenUsage = () => null } = {}) {
+export function createThinkingRouter({ ctx, roster = null, store, settings, resolveModelInfo = () => null, tokenUsage = () => null } = {}) {
+  roster = roster ?? createRoster({ ctx })
   const modelCache = new Map() // `${provider}:${model}` -> { info, expiresAt }
-  const turnDecisions = new Map() // agentId -> { turn, baseKey, patch, meta }
+  const lastDecision = new Map() // agentId -> { teamId, meta } for the next request
   const telemetryByTeam = new Map() // teamId -> Map<memberName, record>
 
   async function probeModelInfo(provider, model, signal) {
@@ -492,182 +146,252 @@ export function createThinkingRouter({ ctx, store, settings, resolveModelInfo = 
   }
 
   function clearAgent(agentId) {
-    if (agentId) turnDecisions.delete(agentId)
+    if (agentId) lastDecision.delete(agentId)
   }
 
   function clearCache() {
     modelCache.clear()
-    turnDecisions.clear()
+    lastDecision.clear()
   }
 
-  function applyPatch(base, patch) {
-    const next = {
-      ...base,
-      provider: patch.provider ?? base.provider,
-      model: patch.model ?? base.model,
+  /** @returns the Host-recorded selection for one Agent, or null when unusable. */
+  function readSelection(agent) {
+    try {
+      const current = agent?.model?.current?.()
+      if (current === null || current === undefined) return null
+      if (typeof current.provider !== 'string' || current.provider.length === 0) return null
+      if (typeof current.model !== 'string' || current.model.length === 0) return null
+      return current
+    } catch {
+      return null
     }
-    if (patch.effort !== undefined) {
-      next.reasoningEffort = patch.effort
-    } else if (!patch.preserveInherited) {
-      delete next.reasoningEffort
+  }
+
+  /** @returns the token-budget usage sample the router reasons about, or null. */
+  async function usageFor({ membership, agent, state, effectiveSettings }) {
+    if (!(effectiveSettings?.tokenBudgetPerRun > 0) || typeof tokenUsage !== 'function') return null
+    try {
+      const inner = tokenUsage.length === 0 ? tokenUsage() : tokenUsage
+      if (inner && typeof inner === 'object') return inner
+      if (typeof inner !== 'function') return null
+      const rawMembers = (await roster?.listMembers?.(membership.root ?? agent)) ?? []
+      const members = rawMembers.length > 0
+        ? rawMembers.map((m) => ({ name: m.name, role: m.role, agent: m.agent ?? (m.session ? { session: m.session } : agent) }))
+        : [{ name: membership.name, role: membership.role, agent }]
+      return computeUsage({ members, read: inner, state })
+    } catch {
+      return null
     }
-    if (Number.isInteger(patch.maxTokens) && patch.maxTokens > 0) {
-      next.maxTokens = patch.maxTokens
-    }
-    return next
   }
 
   /**
-   * Install the `agent/request` waterfall interceptor on a single Team member.
-   * @param {object} agent - live Agent with `agent.ctx`.
-   * @returns {() => void} disposer
+   * Decide one member's selection for its next step and record it on the Agent
+   * when it differs from what the Host would use.
+   *
+   * Called at step boundaries and after every board commit; the new runtime
+   * fixes a step's selection before `agent/request`, so the choice applies from
+   * the following step on. Never throws: routing is an optimization, and a
+   * failure here must not break the member's turn.
+   *
+   * @param agent - live Team member.
+   * @param options - `{ state?, signal? }`; a supplied state skips the read.
+   * @returns `{ changed, selection, meta, teamId }`, or null when no decision applies.
    */
-  function install(agent) {
-    if (typeof agent?.ctx?.on !== 'function') return () => {}
-    const dispose = agent.ctx.on(
-      'agent/request',
-      async (payload, next) => {
-        const base = await next()
-        if (!base || typeof base !== 'object') return base
-        if (settings?.thinkingRouting === 'off') return base
+  async function applyFor(agent, { state: stateHint = null, signal } = {}) {
+    try {
+      if (settings?.thinkingRouting === 'off') return null
+      const membership = roster.tryMembership(agent)
+      if (!membership) return null
+      const current = readSelection(agent)
+      if (current === null) return null
 
-        const targetAgent = payload?.agent ?? agent
-        const membership = ctx?.agentTeams?.tryMembership?.(targetAgent)
-        if (!membership) return base
+      let state = stateHint
+      if (state === null) {
+        state = (typeof store?.peekCachedState === 'function'
+          ? store.peekCachedState(agent)
+          : store?.cachedState?.(agent)) ?? null
+        if (state === null && typeof store?.readState === 'function') state = await store.readState(agent)
+      }
 
-        const turn = Number.isInteger(payload?.turn) ? payload.turn : 0
-        const baseKey = `${base.provider ?? ''}:${base.model ?? ''}`
-        const cachedTurn = turnDecisions.get(targetAgent.id)
-        if (cachedTurn && cachedTurn.turn === turn && cachedTurn.baseKey === baseKey) {
-          record(cachedTurn.teamId, membership.name, cachedTurn.meta)
-          return applyPatch(base, cachedTurn.patch)
-        }
-
-        let state = null
-        try {
-          state = (typeof store?.peekCachedState === 'function'
-            ? store.peekCachedState(targetAgent)
-            : store?.cachedState?.(targetAgent)) ?? null
-          if (state === null && typeof store?.readState === 'function') {
-            state = await store.readState(targetAgent)
+      const teamId = state?.teamId ?? store?.teamIdOf?.(membership.root ?? agent) ?? membership.root?.id ?? agent.id
+      const effectiveSettings = state?.settings
+        ? {
+            ...settings,
+            ...state.settings,
+            roles: {
+              ...(settings?.roles ?? {}),
+              ...(state.settings.roles ?? {}),
+            },
           }
-        } catch {
-          state = null
+        : settings
+      const usage = await usageFor({ membership, agent, state, effectiveSettings })
+      const plan = selectThinkingPlan({ membership, state, settings: effectiveSettings, usage })
+
+      const namedModel =
+        typeof plan.llmProvider === 'string' && plan.llmProvider.length > 0 &&
+        typeof plan.model === 'string' && plan.model.length > 0
+      // "inherit" without a role model route means: leave the selection alone.
+      if (plan.tier === 'inherit' && !namedModel) return null
+
+      let provider = current.provider
+      let model = current.model
+      let modelInfo = null
+      if (namedModel) {
+        const overrideInfo = await getCachedModelInfo(plan.llmProvider, plan.model, signal)
+        if (overrideInfo !== null) {
+          provider = plan.llmProvider
+          model = plan.model
+          modelInfo = overrideInfo
+        } else {
+          ctx?.logger?.warn?.(
+            `[thinking-router] role "${plan.role}" model override ${plan.llmProvider}/${plan.model} unavailable; keeping ${current.provider}/${current.model}`,
+          )
         }
+      }
 
-        const teamId = state?.teamId ?? store?.teamIdOf?.(membership.root ?? targetAgent) ?? membership.root?.id ?? targetAgent.id
-        const effectiveSettings = state?.settings
-          ? {
-              ...settings,
-              ...state.settings,
-              roles: {
-                ...(settings?.roles ?? {}),
-                ...(state.settings.roles ?? {}),
-              },
-            }
-          : settings
-        let usage = null
-        if (effectiveSettings?.tokenBudgetPerRun > 0 && typeof tokenUsage === 'function') {
-          try {
-            const inner = tokenUsage.length === 0 ? tokenUsage() : tokenUsage
-            if (typeof inner === 'function') {
-              const rawMembers = ctx?.agentTeams?.listMembers?.(membership.root ?? targetAgent) ?? []
-              const members = rawMembers.length > 0
-                ? rawMembers.map((m) => ({ name: m.name, role: m.role, agent: m.agent ?? (m.session ? { session: m.session } : targetAgent) }))
-                : [{ name: membership.name, role: membership.role, agent: targetAgent }]
-              usage = computeUsage({ members, read: inner, state })
-            } else if (inner && typeof inner === 'object') {
-              usage = inner
-            }
-          } catch {
-            usage = null
-          }
-        }
-        const plan = selectThinkingPlan({ membership, state, settings: effectiveSettings, usage })
-
-        if (plan.tier === 'inherit' && (!plan.llmProvider || !plan.model) && !plan.maxTokens) {
-          return base
-        }
-
-        let targetProvider = base.provider
-        let targetModel = base.model
-        let modelInfo = null
-
-        if (typeof plan.llmProvider === 'string' && plan.llmProvider.length > 0 && typeof plan.model === 'string' && plan.model.length > 0) {
-          const overrideInfo = await getCachedModelInfo(plan.llmProvider, plan.model, payload?.signal)
-          if (overrideInfo !== null) {
-            targetProvider = plan.llmProvider
-            targetModel = plan.model
-            modelInfo = overrideInfo
-          } else {
-            ctx?.logger?.warn?.(
-              `[thinking-router] role "${plan.role}" model override ${plan.llmProvider}/${plan.model} unavailable; falling back to ${base.provider}/${base.model}`,
-            )
-          }
-        }
-
-        if (modelInfo === null && targetProvider && targetModel) {
-          modelInfo = await getCachedModelInfo(targetProvider, targetModel, payload?.signal)
-        }
-
-        // Fail-open when capability metadata cannot be probed
-        if (modelInfo === null && plan.tier !== 'inherit') {
-          const patch = {
-            provider: targetProvider,
-            model: targetModel,
-            effort: undefined,
-            preserveInherited: true,
-            maxTokens: plan.maxTokens,
-          }
+      let effort
+      if (plan.tier !== 'inherit') {
+        if (modelInfo === null) modelInfo = await getCachedModelInfo(provider, model, signal)
+        if (modelInfo === null) {
+          // Capability metadata is unavailable: fail open and keep the route and
+          // effort the Host already selected rather than guessing.
           const meta = {
             role: plan.role,
-            provider: targetProvider,
-            model: targetModel,
+            provider,
+            model,
             requestedTier: plan.tier,
-            resolvedEffort: base.reasoningEffort ?? null,
+            resolvedEffort: current.reasoningEffort ?? null,
             stage: plan.stage,
             reason: plan.reason ?? null,
             budgetDowngraded: plan.budgetDowngraded === true,
             itemId: plan.itemId,
           }
-          turnDecisions.set(targetAgent.id, { turn, baseKey, teamId, patch, meta })
-          record(teamId, membership.name, meta)
-          return applyPatch(base, patch)
+          lastDecision.set(agent.id, { teamId, meta })
+          return { changed: false, selection: current, meta, teamId }
         }
+        effort = mapTierToEffort(plan.tier, modelInfo.reasoning, { bias: plan.bias }).effort
+      }
 
-        const mapped = mapTierToEffort(plan.tier, modelInfo?.reasoning, { bias: plan.bias })
-        const patch = {
-          provider: targetProvider,
-          model: targetModel,
-          effort: mapped.effort,
-          preserveInherited: mapped.preserveInherited === true,
-          maxTokens: plan.maxTokens,
+      const selection = { provider, model, ...(effort === undefined ? {} : { reasoningEffort: effort }) }
+      const unchanged =
+        current.provider === provider &&
+        current.model === model &&
+        (current.reasoningEffort ?? undefined) === effort
+      if (!unchanged) {
+        try {
+          agent.model.select(selection)
+        } catch (error) {
+          ctx?.logger?.warn?.(`[thinking-router] model.select(${provider}/${model}) failed: ${error?.message ?? error}`)
         }
-        const resolvedEffort = mapped.effort !== undefined ? mapped.effort : (mapped.preserveInherited ? (base.reasoningEffort ?? null) : null)
-        const meta = {
-          role: plan.role,
-          provider: targetProvider,
-          model: targetModel,
-          requestedTier: plan.tier,
-          resolvedEffort,
-          stage: plan.stage,
-          reason: plan.reason ?? null,
-          budgetDowngraded: plan.budgetDowngraded === true,
-          itemId: plan.itemId,
-        }
-        turnDecisions.set(targetAgent.id, { turn, baseKey, teamId, patch, meta })
-        record(teamId, membership.name, meta)
-        return applyPatch(base, patch)
-      },
-      { prepend: true },
+      }
+      const meta = {
+        role: plan.role,
+        provider,
+        model,
+        requestedTier: plan.tier,
+        resolvedEffort: effort ?? null,
+        stage: plan.stage,
+        reason: plan.reason ?? null,
+        budgetDowngraded: plan.budgetDowngraded === true,
+        itemId: plan.itemId,
+      }
+      lastDecision.set(agent.id, { teamId, meta })
+      return { changed: !unchanged, selection, meta, teamId }
+    } catch (error) {
+      ctx?.logger?.debug?.(`[thinking-router] selection skipped: ${error?.message ?? error}`)
+      return null
+    }
+  }
+
+  /**
+   * Re-decide every live member of one Team after a board commit.
+   * @param agent - any member of the Team whose state was written.
+   * @param state - the committed state.
+   */
+  async function refreshTeam(agent, state) {
+    try {
+      const members = (await roster.listMembers(agent)) ?? []
+      for (const member of members) {
+        const target = member?.agent
+        if (target === null || target === undefined) continue
+        await applyFor(target, { state })
+      }
+    } catch {
+      /* best-effort refresh */
+    }
+  }
+
+  let unsubscribeStore = null
+  if (typeof store?.subscribe === 'function') {
+    unsubscribeStore = store.subscribe((agent, state) => {
+      void refreshTeam(agent, state)
+    })
+  }
+
+  /**
+   * Install routing on a single Team member.
+   *
+   * `agent/pre-step` decides for the following step; the board observer and the
+   * install-time decision cover the first step of a turn. `agent/request` is
+   * observed for telemetry only — the runtime rejects any route or effort it
+   * proposes.
+   * @param {object} agent - live Agent with `agent.ctx` and `agent.model`.
+   * @returns {() => void} disposer
+   */
+  function install(agent) {
+    if (typeof agent?.ctx?.on !== 'function') return () => {}
+    const disposers = []
+    disposers.push(
+      agent.ctx.on(
+        'agent/pre-step',
+        async (payload, next) => {
+          await applyFor(payload?.agent ?? agent, { signal: payload?.signal })
+          return next()
+        },
+        { prepend: true },
+      ),
     )
-    return typeof dispose === 'function' ? dispose : () => {}
+    disposers.push(
+      agent.ctx.on(
+        'agent/request',
+        (payload, next) => {
+          const target = payload?.agent ?? agent
+          const decision = lastDecision.get(target.id)
+          if (decision !== undefined) {
+            const membership = roster.tryMembership(target)
+            if (membership) record(decision.teamId, membership.name, decision.meta)
+          }
+          return next()
+        },
+        { prepend: true },
+      ),
+    )
+    void applyFor(agent)
+    return () => {
+      for (const dispose of disposers) {
+        try {
+          dispose()
+        } catch {
+          /* already disposed */
+        }
+      }
+      lastDecision.delete(agent.id)
+    }
+  }
+
+  /** Stop observing the board and drop cached decisions. */
+  function dispose() {
+    if (typeof unsubscribeStore === 'function') unsubscribeStore()
+    unsubscribeStore = null
+    clearCache()
   }
 
   return {
     install,
+    applyFor,
     snapshot,
     clearAgent,
     clearCache,
+    dispose,
   }
 }

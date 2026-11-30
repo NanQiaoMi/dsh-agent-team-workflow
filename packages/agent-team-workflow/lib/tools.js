@@ -5,6 +5,7 @@
  * keeping the public exports (`buildTools`, `REPEATED_FAILURE_THRESHOLD`) unchanged.
  */
 
+import { createRoster } from './roster.js'
 import { buildDomainTools as buildCollabTools } from './tools/collab-tools.js'
 import { buildDomainTools as buildDevkitTools } from './tools/devkit-tools.js'
 import { buildDomainTools as buildEscalateTools } from './tools/escalate-tool.js'
@@ -24,6 +25,7 @@ export { REPEATED_FAILURE_THRESHOLD }
  */
 export function buildTools({
   ctx,
+  roster = null,
   settings,
   store,
   version,
@@ -33,6 +35,7 @@ export function buildTools({
   refreshMemberTools = null,
   surfaceMetrics = null,
 }) {
+  roster = roster ?? createRoster({ ctx })
   function triggerOrchestrator(agent) {
     if (orchestrator && typeof orchestrator.reconcile === 'function') {
       void orchestrator.reconcile(agent).catch(() => {})
@@ -41,6 +44,7 @@ export function buildTools({
 
   const domainOptions = {
     ctx,
+    roster,
     settings,
     store,
     version,
@@ -56,11 +60,11 @@ export function buildTools({
     ...buildPlanTools(domainOptions),
     ...buildGateAndRepairTools(domainOptions),
     ...buildStaffAndStopTools(domainOptions),
-    ...buildExecutionAndReviewTools({ ctx, settings, store, orchestrator, triggerOrchestrator }),
-    ...buildEscalateTools({ ctx, settings, store }),
-    ...buildGitTools({ ctx, settings, store }),
-    ...buildCollabTools({ ctx, settings, store, refreshMemberTools, triggerOrchestrator }),
-    ...buildDevkitTools({ ctx, store, version }),
+    ...buildExecutionAndReviewTools({ ctx, roster, settings, store, orchestrator, triggerOrchestrator }),
+    ...buildEscalateTools({ ctx, roster, settings, store }),
+    ...buildGitTools({ ctx, roster, settings, store }),
+    ...buildCollabTools({ ctx, roster, settings, store, refreshMemberTools, triggerOrchestrator }),
+    ...buildDevkitTools({ ctx, roster, store, version }),
   ]
 
   return wrapToolDefinitions(definitions, {

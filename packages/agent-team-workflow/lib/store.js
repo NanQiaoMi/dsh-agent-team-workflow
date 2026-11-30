@@ -11,6 +11,8 @@
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 
+import { createRoster } from './roster.js'
+
 /** Pending tail promise per state file, so mutations serialize in arrival order. */
 const locks = new Map()
 
@@ -45,10 +47,11 @@ export class RunStateError extends Error {
 
 /**
  * Build the persistence layer bound to one plugin instance.
- * @param options - `{ ctx, settings }` from the plugin.
+ * @param options - `{ ctx, roster, settings }` from the plugin.
  * @returns state accessors used by tool implementations.
  */
-export function createStore({ ctx, settings }) {
+export function createStore({ ctx, roster = null, settings }) {
+  roster = roster ?? createRoster({ ctx })
   /** Last summary per state path, used by the synchronous prompt-context hook. */
   const summaries = new Map()
   /**
@@ -61,6 +64,34 @@ export function createStore({ ctx, settings }) {
   const fileStamps = new Map()
   /** Memory cache for archived item details. */
   const memoryArchives = new Map()
+  /** Listeners notified after every persisted mutation (`(agent, state) => void`). */
+  const stateListeners = new Set()
+
+  /**
+   * Observe committed run state. The thinking router uses this to re-decide
+   * members' next model selection as soon as the board changes; a listener
+   * error never blocks or fails a write.
+   * @param listener - `(agent, state) => void`, called synchronously after commit.
+   * @returns disposer removing the listener.
+   */
+  function subscribe(listener) {
+    if (typeof listener !== 'function') return () => {}
+    stateListeners.add(listener)
+    return () => {
+      stateListeners.delete(listener)
+    }
+  }
+
+  /** Notify every observer about one committed state. */
+  function notifyState(agent, state) {
+    for (const listener of stateListeners) {
+      try {
+        listener(agent, state)
+      } catch {
+        /* observers are advisory; a failing one must not break persistence */
+      }
+    }
+  }
 
   /** Deep-clone one JSON value so callers can never mutate cached state. */
   function cloneJson(value) {
@@ -84,7 +115,7 @@ export function createStore({ ctx, settings }) {
    * @returns absolute working directory.
    */
   function workingDir(agent) {
-    const membership = ctx.agentTeams.tryMembership(agent)
+    const membership = roster.tryMembership(agent)
     const owner = membership?.root ?? agent
     const session = owner.session
     try {
@@ -110,7 +141,7 @@ export function createStore({ ctx, settings }) {
   * @returns a filesystem-safe Team id.
   */
   function teamIdOf(agent) {
-    const membership = ctx.agentTeams.tryMembership(agent)
+    const membership = roster.tryMembership(agent)
     const owner = membership?.root ?? agent
     return String(owner.id ?? 'unknown').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80)
   }
@@ -204,6 +235,7 @@ export function createStore({ ctx, settings }) {
       memoryStates.set(path, cloneJson(state))
       summaries.set(path, summarize(state))
       fileStamps.delete(path)
+      notifyState(agent, state)
       return
     }
     await mkdir(dirname(path), { recursive: true })
@@ -219,6 +251,7 @@ export function createStore({ ctx, settings }) {
       if (stamp === null) fileStamps.delete(path)
       else fileStamps.set(path, stamp)
     }
+    notifyState(agent, state)
   }
 
   /**
@@ -381,6 +414,7 @@ export function createStore({ ctx, settings }) {
     cachedSummary,
     describeRoot,
     lock,
+    subscribe,
   }
 }
 

@@ -16,6 +16,7 @@ import { createStore } from '../lib/store.js'
 import { buildTools } from '../lib/tools.js'
 import * as W from '../lib/workflow.js'
 import { autoMergeApprovedWorktree, createApprovalMergeContext, provisionWorktrees } from '../lib/worktree-manager.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 const NOW = '2026-11-29T00:00:00.000Z'
 
@@ -127,7 +128,7 @@ function createHarness(cwd) {
     workingDirectory: { get: () => cwd },
     logger: { warn: () => {}, debug: () => {} },
   }
-  return { ctx, lead, members, messages, tasks }
+  return { ctx: bridgeTeam(ctx), lead, members, messages, tasks }
 }
 
 function makeItem(id, owner, overrides = {}) {

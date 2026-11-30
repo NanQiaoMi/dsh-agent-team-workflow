@@ -3,6 +3,7 @@
 一个 **DeepSeek Harness** 插件（bundle），把「注入式标准工作流」叠加在原生 Agent Teams 之上：
 计划 → 并行独立执行 → 相互审阅 → 质量门禁 → 收敛。
 
+- **要求 DSH ≥ 0.2.1-rc.2**（Agent Team 已迁移到 subagent 运行时：成员即 Lead 的 subagent，身份/消息/生成/中断走 `ctx.subagents`）；
 - 零外部依赖（纯 ESM，只 import `node:*`），可安装为本地链接包；
 - 工具与提示段落按 **Agent 作用域**安装，只对 Team 成员生效；
 - 运行态落在工作目录 `.agentteam/teams/<teamId>/state.json`（黑板）+ 同目录 `report.md`（报告）；每支 Team 独立目录。
@@ -17,7 +18,7 @@
 
 - **实时监控看板（Web 端）**：`lib/dashboard.js`（零 import 聚合）+ `lib/dashboard-route.js` + `client.js`（`conversation.view` 团队看板），包含执行波次图、协作拓扑、事件流、门禁、阶段耗时指标、模型与思考路由面板及详情抽屉（含审阅标准/复杂度元数据）。
 - **场景预设（`team_flow_plan { preset }`）**：内置 `fast-fix`、`feature`、`pr-review`、`deep-audit` 四类工作流预设，自动配置返修预算、思考默认偏向、审阅深度与 DoD 严格度，并允许单工作项显式覆盖。
-- **自适应思考与模型路由（`lib/thinking-router.js`）**：拦截 `agent/request` 并结合 `ctx.llm.resolveModelInfo` 与同轮 `turn` 锁定，按成员角色（Lead 规划/仲裁/协调）、工作项复杂度（`complexity` / `thinking_tier`）、返工与审阅深度自动选择思考档位与可选角色模型。
+- **自适应思考与模型路由（`lib/thinking-router.js` + `lib/thinking-plan.js`）**：通过 `agent.model.select()` 在步与步之间（`agent/pre-step`、看板每次提交后、安装时）记录思考档位与可选角色模型，并结合 `ctx.llm.resolveModelInfo` 只选用模型声明过的档位；按成员角色（Lead 规划/仲裁/协调）、工作项复杂度（`complexity` / `thinking_tier`）、返工与审阅深度自动选档。DSH ≥ 0.2.1-rc.2 在 `agent/request` 之前已固定本步模型与档位，因此该瀑布仅用于遥测观测。
 - **分级 Review 与 PR 体系（`lib/review-policy.js`）**：按修改文件与 diff 行数自动分级 `light | standard | deep` 并匹配 6 类域 Rubric（`code | security | api | docs | tests | refactor`）；支持并行多审阅者通知与乱序提交、`dod_checks` 校验、`team_flow_git { action: "pr_inspect" }` PR 风险预检与结构化 Markdown PR Review 提交。
 - **事件驱动编排与动态补齐**：订阅 `agent/status` 空闲事件，单飞防重入与同成员消息合并，支持 `lazyStaffing` 与 `take_review` / `claim` 等职责变更后的增量工具动态补齐。
 - **v2.1 可靠性与效率加固**：Wave 1+ 懒建 Worktree（基于最新 `runBranch` 切出）与汇报范围内安全自动提交；沉默卡死分级轻推（`maxStallNudges`）及超限升级 Lead；合后集成验证门禁（`integrationVerifyCommands`）；计划静态预检（`preflightPlan`）、工具结构化纠偏提示与主机 `hostVerified` 实测快照（支撑 `light` 审阅免重复跑慢测）；`fast-fix` 场景化工具瘦身（`presetToolPruning`）及看板/报告可靠性归因指标。
@@ -140,9 +141,11 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 index.js            Cordis 插件入口（inject / apply / per-Agent 安装、按 toolSurfaceStrategy 维护工具面）
 lib/config.js       配置解析、默认值与场景预设（fast-fix / feature / pr-review / deep-audit）
 lib/store.js        黑板持久化：原子写 + 进程内锁 + 路径解析
+lib/roster.js       Team 花名册端口：基于 ctx.subagents 的身份 / 成员 / 消息 / 生成 / 中断
 lib/workflow.js     纯状态机：计划校验、版本绑定、并行返修轮、门禁、next_actions
 lib/protocol.js     注入文本：按角色协议、worker/reviewer 简报、Rubric 通知、最终报告
-lib/thinking-router.js  agent/request 自适应思考档位/模型路由器与按 turn 锁定
+lib/thinking-router.js  agent.model.select() 思考档位/模型选择记录、能力探测缓存与路由遥测
+lib/thinking-plan.js    纯函数：角色 × 阶段 × 复杂度 → 档位 + 可选角色模型
 lib/review-policy.js    Diff 风险分级器、6 类 Rubric 清单、DoD 校验与 PR Review Markdown 格式化
 lib/orchestrator.js     事件驱动编排器、同成员摘要合并与自适应 watchdog（策略循环）
 lib/orchestrator/       单次编排内部件：notifications / stall / dispatch / convergence / scheduler
@@ -164,7 +167,7 @@ NODE=~/.dsh/dsh-runtimes/dsh-plugin-desktop-primary-runtime/dependencies/node/bi
 "$NODE" --test test/engine.test.mjs test/tools.integration.test.mjs test/plugin.test.mjs
 ```
 
-213 个用例：计划校验与波次、批准绑定报告版本、累计返修预算与 nits 早停、多 reviewer、门禁六类、override/waived 与 finalize 参数回显、卡点修复、双重角色只 spawn 一次、Team 隔离、内存模式、工具权限、提示注入与拆除、真实 JSON Schema 校验；对等协作（认领/释放、评审邀请与接受、交接、提案投票与平票仲裁、阻断提案、频道与摘要、v1 板升级）；看板快照 v2（协作块/截断/防御降级）、路由状态码与降级、客户端模块契约与 v1/v2 快照渲染。
+449 个用例：计划校验与波次、批准绑定报告版本、累计返修预算与 nits 早停、多 reviewer、门禁六类、override/waived 与 finalize 参数回显、卡点修复、双重角色只 spawn 一次、Team 隔离、内存模式、工具权限、提示注入与拆除、真实 JSON Schema 校验；对等协作（认领/释放、评审邀请与接受、交接、提案投票与平票仲裁、阻断提案、频道与摘要、v1 板升级）；看板快照 v2（协作块/截断/防御降级）、路由状态码与降级、客户端模块契约与 v1/v2 快照渲染。
 
 ## 真机 A/B 验收
 

@@ -16,6 +16,7 @@ import { hostVerifyReuseHint, renderReportMarkdown, reviewRequestMessageWithHead
 import { createStore } from '../lib/store.js'
 import { buildTools } from '../lib/tools.js'
 import * as W from '../lib/workflow.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 function createHarness(cwd, workers) {
   const lead = { id: 'session-lead', session: { id: 'session-lead' } }
@@ -69,7 +70,7 @@ function createHarness(cwd, workers) {
     workingDirectory: { get: () => cwd },
     logger: { warn: () => {}, debug: () => {} },
   }
-  return { ctx, lead, members, messages }
+  return { ctx: bridgeTeam(ctx), lead, members, messages }
 }
 
 function workerItems(workers) {

@@ -19,7 +19,7 @@ import {
   resolveCaller,
 } from './shared.js'
 
-export function buildDomainTools({ ctx, settings, store }) {
+export function buildDomainTools({ ctx, roster, settings, store }) {
   return [
     {
       name: 'team_flow_git',
@@ -62,7 +62,7 @@ export function buildDomainTools({ ctx, settings, store }) {
         required: ['action'],
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_git')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_git')
         if (settings.gitEnabled !== true) {
           throw new Error('the git workflow is disabled; enable it in the plugin config with gitEnabled: true')
         }

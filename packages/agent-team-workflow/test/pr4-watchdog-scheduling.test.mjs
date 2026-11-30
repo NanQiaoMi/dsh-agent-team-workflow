@@ -14,6 +14,7 @@ import { createOrchestrator } from '../lib/orchestrator.js'
 import { createStore } from '../lib/store.js'
 import { buildTools } from '../lib/tools.js'
 import { computeWatchdogDelayMs, WATCHDOG_MIN_DELAY_MS } from '../lib/watchdog-scheduler.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 function createHarness(cwd) {
   const lead = { id: 'session-lead', session: { id: 'session-lead' } }
@@ -76,7 +77,7 @@ function createHarness(cwd) {
     workingDirectory: { get: () => cwd },
     logger: { warn: () => {}, debug: () => {} },
   }
-  return { ctx, lead, members, messages, tasks }
+  return { ctx: bridgeTeam(ctx), lead, members, messages, tasks }
 }
 
 async function withWorkspace(run) {

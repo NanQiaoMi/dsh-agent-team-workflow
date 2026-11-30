@@ -82,7 +82,7 @@
         integrationVerifyTimeoutSeconds: 900
         # How many verification commands may run at once (1 keeps the old behavior).
         verifyCommandConcurrency: 1
-        # DSH providers used for auto-spawned teammates (native defaults).
+        # Subagent providers used for auto-spawned teammates (DSH >= 0.2.1-rc.2).
         freshProvider: spawn
         forkProvider: fork
         # Reusable roles: `provider` selects the subagent transport ('spawn'/'fork');

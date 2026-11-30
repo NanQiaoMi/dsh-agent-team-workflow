@@ -13,6 +13,7 @@
  * command strings.
  */
 
+import { asRoster } from './roster.js'
 import { isAbsolute, normalize, relative, resolve } from 'node:path'
 
 /** Native tools whose arguments carry a single `file_path`. */
@@ -97,18 +98,18 @@ export function activeScopesOf(state, memberName) {
 /**
  * Decide one native tool call against the caller's declared write scope.
  * @param exec - DSH tool execution (`{ name, agent, arguments }`).
- * @param ctx - plugin context (needs `agentTeams.tryMembership`).
+ * @param roster - Team roster port (identity, Lead/teammate roles).
  * @param store - run store (`peekCachedState` / `cachedState`, `workingDir`).
  * @param settings - resolved plugin settings (`enforceWriteScopes`).
  * @returns a denial reason, or undefined to allow.
  */
-export function scopeGuardReason(exec, ctx, store, settings) {
+export function scopeGuardReason(exec, roster, store, settings) {
   try {
     const toolName = typeof exec?.name === 'string' ? exec.name : ''
     if (!isScopedWriteTool(toolName)) return undefined
     const agent = exec?.agent
     if (agent === undefined || agent === null) return undefined
-    const membership = ctx?.agentTeams?.tryMembership?.(agent)
+    const membership = asRoster(roster)?.tryMembership?.(agent)
     if (membership === undefined || membership === null || membership.role !== 'teammate') return undefined
     const state = typeof store.peekCachedState === 'function'
       ? store.peekCachedState(membership.root)

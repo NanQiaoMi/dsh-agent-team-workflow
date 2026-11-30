@@ -32,6 +32,7 @@ export async function autoClaimTask({ ctx, root, item }) {
  */
 export function createLazySpawner({
   ctx,
+  roster,
   settings,
   root,
   teamId,
@@ -48,7 +49,7 @@ export function createLazySpawner({
   force,
 }) {
   return async function tryLazySpawn({ name, kind, item, description, promptText, context = 'fresh', role = '' }) {
-    if (!lazyEnabled || typeof ctx.agentTeams?.spawnTeammate !== 'function') return false
+    if (!lazyEnabled || typeof roster?.spawnTeammate !== 'function') return false
     if (members.length >= TEAM_MEMBER_LIMIT || memberMap.has(name)) return false
     const stateRev = getStateRev()
     if (!force && (isThrottled(teamId, kind, name, item.id) || alreadySentForRev(teamId, kind, name, item.id, stateRev))) {
@@ -63,7 +64,7 @@ export function createLazySpawner({
         ? (settings.forkProvider ?? 'fork')
         : (settings.freshProvider ?? 'spawn')
     try {
-      await ctx.agentTeams.spawnTeammate(root, {
+      await roster.spawnTeammate(root, {
         name,
         description: String(description ?? `${kind} for ${item.id}`).slice(0, 200),
         prompt: [{ type: 'text', text: String(promptText ?? '') }],

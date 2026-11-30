@@ -20,6 +20,7 @@
 
 import { ITEM_STATUS, pendingReview, pendingReviews, RUN_PHASE } from './workflow.js'
 import { createWorkerDispatchGovernor } from './dispatch-governor.js'
+import { createRoster } from './roster.js'
 import { buildWorkspaceQuickMap } from './workspace-map.js'
 import { classifyDiffRisk } from './review-policy.js'
 import {
@@ -43,7 +44,8 @@ import { runConvergencePhase } from './orchestrator/convergence.js'
  * @param options - `{ ctx, store, settings, tokenUsage }`
  * @returns orchestrator interface.
  */
-export function createOrchestrator({ ctx, store, settings, tokenUsage = () => null, thinkingRouter = null, surfaceMetrics = null, now = () => Date.now() }) {
+export function createOrchestrator({ ctx, roster = null, store, settings, tokenUsage = () => null, thinkingRouter = null, surfaceMetrics = null, now = () => Date.now() }) {
+  roster = roster ?? createRoster({ ctx })
   if (!settings?.autoOrchestrate) {
     return {
       reconcile: async () => ({ actionsTaken: [], converged: false }),
@@ -93,7 +95,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
 
   async function sendNotice(root, target, message) {
     try {
-      await ctx.agentTeams.sendMessage(root, {
+      await roster.sendMessage(root, {
         target,
         content: [{ type: 'text', text: message }],
         signal: AbortSignal.timeout(10_000),
@@ -124,7 +126,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
     const actionsTaken = []
     let members = []
     try {
-      members = ctx.agentTeams.listMembers(root).map((member) => ({
+      members = (await roster.listMembers(root)).map((member) => ({
         ...member,
         agent: (() => {
           try {
@@ -240,6 +242,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
 
     const tryLazySpawn = createLazySpawner({
       ctx,
+      roster,
       settings,
       root,
       teamId,
@@ -527,6 +530,7 @@ export function createOrchestrator({ ctx, store, settings, tokenUsage = () => nu
 
   const scheduler = createOrchestratorScheduler({
     ctx,
+    roster,
     store,
     settings,
     now,

@@ -24,6 +24,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as W from '../lib/workflow.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 const SETTINGS = resolveSettings({})
 const NOW = '2026-11-01T00:00:00.000Z'
@@ -124,6 +125,7 @@ test('every persisted mutation bumps state.rev exactly once', async () => {
     agentTeams: { tryMembership: () => ({ root: lead, id: lead.id, name: 'lead', role: 'lead' }) },
     workingDirectory: { get: () => cwd, defaultDirectory: cwd },
   }
+  bridgeTeam(ctx)
   const settings = resolveSettings({ writeArtifacts: false })
   const store = createStore({ ctx, settings })
   const state = makeState()
@@ -200,6 +202,7 @@ test('pre-report gate rejects non-zero exit codes fail-fast unless deviation exp
       },
       workingDirectory: { get: () => cwd, defaultDirectory: cwd },
     }
+    bridgeTeam(ctx)
     const settings = resolveSettings({ writeArtifacts: false, preReportCheck: true })
     const store = createStore({ ctx, settings })
     const tools = buildTools({ ctx, settings, store, version: '1.25.0', orchestrator: {} })
@@ -285,6 +288,7 @@ test('nit tolerance rejects request_changes with pure nits to prevent wasted rew
       },
       workingDirectory: { get: () => cwd, defaultDirectory: cwd },
     }
+    bridgeTeam(ctx)
     const settings = resolveSettings({ writeArtifacts: false, nitTolerance: true })
     const store = createStore({ ctx, settings })
     const tools = buildTools({ ctx, settings, store, version: '1.25.1', orchestrator: {} })
@@ -367,6 +371,7 @@ test('archiveApprovedItems evicts heavy evidence and reviews to cold storage and
       },
       workingDirectory: { get: () => cwd, defaultDirectory: cwd },
     }
+    bridgeTeam(ctx)
     const settings = resolveSettings({ writeArtifacts: true, archiveApprovedItems: true })
     const store = createStore({ ctx, settings })
     const tools = buildTools({ ctx, settings, store, version: '1.26.0', orchestrator: {} })
@@ -557,6 +562,7 @@ test('buildTools appends repeated-failure guidance on 3rd consecutive error and 
       workingDirectory: { get: () => cwd, defaultDirectory: cwd },
       artifactsDir: () => join(cwd, '.dsh-artifacts'),
     }
+    bridgeTeam(ctx)
     const settings = resolveSettings({ gitEnabled: false, autoStaff: false, preReportCheck: true })
     const store = createStore({ ctx, settings })
     const tools = buildTools({ ctx, settings, store, version: '2.3.0' })

@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { isNativeMutatingTool, memberRoleOf, NATIVE_MUTATING_TOOLS, toolGuardReason } from '../lib/tool-guard.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 const LEAD = { id: 'session-lead' }
 const WORKER = { id: 'session-worker' }
@@ -22,7 +23,7 @@ function harness({ state = { roleAssignments: { worker: 'worker' }, items: [] },
   ])
   const ctx = { agentTeams: { tryMembership: (agent) => memberships.get(agent.id) } }
   const store = { cachedState: () => state }
-  return { ctx, store, settings: { roles } }
+  return { ctx: bridgeTeam(ctx), store, settings: { roles } }
 }
 
 test('memberRoleOf prefers an explicit assignment and falls back to the unique owned role', () => {

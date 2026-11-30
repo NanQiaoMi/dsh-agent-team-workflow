@@ -27,6 +27,7 @@ import { filterToolsByRole, resolveAllowedToolNames } from '../lib/tool-matrix.j
 import { createOrchestrator } from '../lib/orchestrator.js'
 import { buildSnapshot } from '../lib/dashboard.js'
 import * as W from '../lib/workflow.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 function createSimulationHarness(cwd) {
   const leadAgent = { id: 'session-lead', session: { id: 'session-lead' } }
@@ -119,7 +120,7 @@ function createSimulationHarness(cwd) {
     logger: { info() {}, warn() {}, error() {} },
   }
 
-  return { ctx, lead: leadAgent, alice: aliceAgent, bob: bobAgent, carol: carolAgent, messages, tasks }
+  return { ctx: bridgeTeam(ctx), lead: leadAgent, alice: aliceAgent, bob: bobAgent, carol: carolAgent, messages, tasks }
 }
 
 test('real-world path simulation: plan, collaborate, propose, pre-gate, nit-tolerance, cold-archive, unblock, telemetry, and finalize', async () => {

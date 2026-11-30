@@ -14,6 +14,7 @@ import { resolveSettings } from '../lib/config.js'
 import { createOrchestrator } from '../lib/orchestrator.js'
 import { createStore } from '../lib/store.js'
 import { buildTools } from '../lib/tools.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 function realExec(file, args, options = {}) {
   return new Promise((resolvePromise) => {
@@ -135,7 +136,7 @@ function createHarness(cwd, customMembers = []) {
   }
 
   return {
-    ctx,
+    ctx: bridgeTeam(ctx),
     lead,
     worker1: { id: 'session-w1', session: { id: 'session-w1' } },
     worker2: { id: 'session-w2', session: { id: 'session-w2' } },

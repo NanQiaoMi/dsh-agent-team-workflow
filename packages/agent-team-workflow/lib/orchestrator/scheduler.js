@@ -8,7 +8,8 @@ import { RUN_PHASE } from '../workflow.js'
 import { computeWatchdogDelayMs } from '../watchdog-scheduler.js'
 
 /**
- * @param options.ctx - Cordis context (agentTeams / agents / logger).
+ * @param options.ctx - Cordis context (agents / logger).
+ * @param options.roster - Team roster port (identity, Lead/teammate roles).
  * @param options.store - state store.
  * @param options.settings - resolved plugin settings.
  * @param options.now - clock.
@@ -17,7 +18,7 @@ import { computeWatchdogDelayMs } from '../watchdog-scheduler.js'
  * @param options.stallTracker - shared stall map (watchdog liveness input).
  * @param options.runPass - `(root, teamKey, options) => Promise<passResult>`.
  */
-export function createOrchestratorScheduler({ ctx, store, settings, now, metrics, lastRevByTeam, stallTracker, runPass }) {
+export function createOrchestratorScheduler({ ctx, roster, store, settings, now, metrics, lastRevByTeam, stallTracker, runPass }) {
   // Single-flight concurrency guards per team
   const inFlight = new Set()
   const inFlightPromises = new Map()
@@ -36,7 +37,7 @@ export function createOrchestratorScheduler({ ctx, store, settings, now, metrics
   async function reconcile(agent, options = {}) {
     const run = (async () => {
       if (!ctx.agentTeams) return { actionsTaken: [], converged: false }
-      const membership = ctx.agentTeams.tryMembership?.(agent)
+      const membership = roster.tryMembership?.(agent)
       const root = membership?.root ?? agent
       if (!root) return { actionsTaken: [], converged: false }
       const flightKey = store.teamIdOf?.(root) ?? root.id ?? 'default'
@@ -101,7 +102,7 @@ export function createOrchestratorScheduler({ ctx, store, settings, now, metrics
    */
   function scheduleReconcile(agent, delayMs = 200) {
     if (!ctx.agentTeams) return
-    const membership = ctx.agentTeams.tryMembership?.(agent)
+    const membership = roster.tryMembership?.(agent)
     const root = membership?.root ?? agent
     if (!root) return
     const teamKey = store.teamIdOf?.(root) ?? root.id ?? 'default'
@@ -136,7 +137,7 @@ export function createOrchestratorScheduler({ ctx, store, settings, now, metrics
       try {
         if (ctx.agents) {
           for (const agent of ctx.agents.list()) {
-            const membership = ctx.agentTeams?.tryMembership?.(agent)
+            const membership = roster?.tryMembership?.(agent)
             if (membership?.role !== 'lead') continue
             const teamKey = store.teamIdOf?.(agent) ?? agent.id
             const cached = (typeof store.peekCachedState === 'function' ? store.peekCachedState : store.cachedState)?.(agent)

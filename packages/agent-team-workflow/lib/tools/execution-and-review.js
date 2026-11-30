@@ -30,7 +30,7 @@ import {
   syncTaskReopen,
 } from './shared.js'
 
-export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOrchestrator }) {
+export function buildDomainTools({ ctx, roster, settings, store, orchestrator, triggerOrchestrator }) {
   return [
     {
       name: 'team_flow_report',
@@ -91,7 +91,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
         },
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_report')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_report')
         let outcome = null
         const now = new Date().toISOString()
         const commands = (Array.isArray(args.commands) ? args.commands : []).map((command) => ({
@@ -257,7 +257,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
         if (item.status === W.ITEM_STATUS.ESCALATED) {
           const escalation = state.escalations.at(-1)
           const failure = await sendPeer(
-            ctx,
+            roster,
             agent,
             'lead',
             `[BLOCKER] ${item.id} "${item.subject}" needs arbitration after reporting (escalation ${escalation?.id ?? 'unknown'}).\n${escalation?.detail ?? ''}\nCall team_flow_status, then resolve it with team_flow_escalate or record a gate override.`,
@@ -287,12 +287,12 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
               })
             }
             for (const targetReviewer of reviewTargets) {
-              if (!isLiveMember(ctx, agent, targetReviewer)) {
+              if (!(await isLiveMember(roster, agent, targetReviewer))) {
                 if (!settings.lazyStaffing) {
                   syncWarnings.push(`reviewer "${targetReviewer}" is not in the roster; spawn it with the reviewer prompt from team_flow_plan, then the author can re-report or the Lead can re-notify.`)
                 }
               } else if (settings.autoNotify) {
-                const failure = await sendPeer(ctx, agent, targetReviewer, await reviewRequestMessageWithHead(state, item, diff, risk, { readHead: worktreeHeadReader(cwd) }), exec.signal)
+                const failure = await sendPeer(roster, agent, targetReviewer, await reviewRequestMessageWithHead(state, item, diff, risk, { readHead: worktreeHeadReader(cwd) }), exec.signal)
                 if (failure === null) {
                   notified.push(targetReviewer)
                   orchestrator?.markNotified?.(teamKey, 'wake-reviewer', targetReviewer, item.id, state.rev)
@@ -385,7 +385,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
         },
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_review_submit')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_review_submit')
         const now = new Date().toISOString()
         const findings = (Array.isArray(args.findings) ? args.findings : []).map((finding, index) => ({
           id: finding?.id === undefined ? `F${index + 1}` : String(finding.id),
@@ -491,26 +491,26 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
         const item = outcome.item
         const syncWarnings = []
         if (item.status === W.ITEM_STATUS.CHANGES_REQUESTED) {
-          const reopened = await syncTaskReopen(ctx, agent, item.taskId)
+          const reopened = await syncTaskReopen(roster, ctx, agent, item.taskId)
           if (reopened !== null) syncWarnings.push(reopened)
         }
         const notified = []
         const wakeSuppressed = []
         const teamKey = state.teamId ?? store.teamIdOf?.(agent) ?? agent.id
         await notifyOwnerAfterVerdict({
-          send: (target, text) => sendPeer(ctx, agent, target, text, exec.signal),
+          send: (target, text) => sendPeer(roster, agent, target, text, exec.signal),
           settings, state, item, review: outcome.review, teamKey, notified, wakeSuppressed, syncWarnings, orchestrator,
         })
         if (item.status === W.ITEM_STATUS.APPROVED) {
           state = await mergeAndProvisionAfterApproval({ cwd: store.workingDir(agent), state, itemId: item.id, agent, store, orchestrator })
         }
         if (outcome.nextReviewOpened === true && outcome.nextReviewer !== null && outcome.nextReviewer !== undefined) {
-          if (!isLiveMember(ctx, agent, outcome.nextReviewer)) {
+          if (!(await isLiveMember(roster, agent, outcome.nextReviewer))) {
             if (!settings.lazyStaffing) syncWarnings.push(`next reviewer "${outcome.nextReviewer}" is not in the roster`)
           } else if (settings.autoNotify) {
             const cwd = store.workingDir(agent)
             const diff = await reviewDiffFor({ ctx, cwd, state, item, settings })
-            const failure = await sendPeer(ctx, agent, outcome.nextReviewer, await reviewRequestMessageWithHead(state, item, diff, item.resolvedReview, { readHead: worktreeHeadReader(cwd) }), exec.signal)
+            const failure = await sendPeer(roster, agent, outcome.nextReviewer, await reviewRequestMessageWithHead(state, item, diff, item.resolvedReview, { readHead: worktreeHeadReader(cwd) }), exec.signal)
             if (failure === null) {
               notified.push(outcome.nextReviewer)
               orchestrator?.markNotified?.(teamKey, 'wake-reviewer', outcome.nextReviewer, item.id, state.rev)
@@ -577,7 +577,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
         },
       }),
       async execute(args, exec) {
-        const { agent, membership } = resolveCaller(ctx, exec, 'team_flow_review_respond')
+        const { agent, membership } = resolveCaller(roster, exec, 'team_flow_review_respond')
         const now = new Date().toISOString()
         const responses = (Array.isArray(args.responses) ? args.responses : []).map((response) => ({
           findingId: String(response?.finding_id ?? ''),
@@ -672,7 +672,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
         if (outcome.escalated) {
           const escalation = state.escalations.at(-1)
           const failure = await sendPeer(
-            ctx,
+            roster,
             agent,
             'lead',
             `[BLOCKER] ${item.id} "${item.subject}" needs arbitration (escalation ${escalation?.id ?? 'unknown'}).\n${escalation?.detail ?? ''}\nCall team_flow_status, then resolve it with team_flow_escalate or record a gate override.`,
@@ -687,7 +687,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
             ? outcome.nextReviewers
             : (outcome.nextReviewer !== null && outcome.nextReviewer !== undefined ? [outcome.nextReviewer] : [])
           for (const targetReviewer of targets) {
-            if (!isLiveMember(ctx, agent, targetReviewer)) {
+            if (!(await isLiveMember(roster, agent, targetReviewer))) {
               if (!settings.lazyStaffing) syncWarnings.push(`reviewer "${targetReviewer}" is not in the roster`)
             } else if (settings.autoNotify) {
               const previousReview = item.reviews.filter((r) => r.status === 'submitted' && r.reviewer === targetReviewer).at(-1) ??
@@ -696,7 +696,7 @@ export function buildDomainTools({ ctx, settings, store, orchestrator, triggerOr
               const msg = previousReview !== null
                 ? reReviewRequestMessage(state, item, previousReview, diff)
                 : await reviewRequestMessageWithHead(state, item, diff, item.resolvedReview, { readHead: worktreeHeadReader(cwd) })
-              const failure = await sendPeer(ctx, agent, targetReviewer, msg, exec.signal)
+              const failure = await sendPeer(roster, agent, targetReviewer, msg, exec.signal)
               if (failure === null) {
                 notified.push(targetReviewer)
                 orchestrator?.markNotified?.(teamKey, 'wake-reviewer', targetReviewer, item.id, state.rev)
