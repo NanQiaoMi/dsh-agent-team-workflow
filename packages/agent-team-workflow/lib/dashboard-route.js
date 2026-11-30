@@ -3,12 +3,16 @@
  *
  * The route is registered inside Connection's Fetch fence, so only the
  * application's own browser principal can read it; the Web view then polls it
- * to render the live board. This module performs no caching and stores nothing:
- * every response is derived from the Team board and the native roster.
+ * to render the live board. Responses are derived from the Team board and the
+ * native roster; with `routeCaching` on, an unchanged board is answered from
+ * the zero-copy state cache or a serialized body cache (ETag/304), and the
+ * devkit lookup never writes to the workspace.
  */
 
+import { createHash } from 'node:crypto'
+
 import { SNAPSHOT_VERSION, buildSnapshot } from './dashboard.js'
-import { listContracts, lookupStructure } from './devkit.js'
+import { readDevkitSummaryReadOnly } from './devkit.js'
 import { settleExpiredProposals } from './workflow.js'
 
 /** Exact Fetch path the Web view polls. Connection requires the `/api/` channel. */
@@ -21,9 +25,68 @@ function jsonResponse(status, payload, etag = null) {
   return Response.json(payload, { status, headers })
 }
 
+/** Build one response from an already serialized body (no re-encoding). */
+function bodyResponse(body, etag = null) {
+  const headers = { 'cache-control': 'no-store', 'content-type': 'application/json' }
+  if (typeof etag === 'string') headers.etag = etag
+  return new Response(body, { status: 200, headers })
+}
+
 /** @returns a 400 response for one malformed request. */
 function badRequest(message) {
   return jsonResponse(400, { ok: false, error: message })
+}
+
+/** @returns a 304 response that reuses the entity tag. */
+function notModified(etag) {
+  return new Response(null, { status: 304, headers: { etag, 'cache-control': 'no-store' } })
+}
+
+/** @returns whether an `If-None-Match` header matches the current strong ETag. */
+function etagMatches(header, etag) {
+  if (typeof header !== 'string' || header.length === 0) return false
+  return header
+    .split(',')
+    .map((entry) => entry.trim().replace(/^W\//, ''))
+    .some((entry) => entry === etag)
+}
+
+/** @returns a digest of everything the board response depends on besides `rev`. */
+function signatureFor({ sessionId, sections, rev, members, tasks, routing, devkitDigest }) {
+  const memberText = members.map((m) => `${m.name}\u0001${m.role}\u0001${m.status}\u0001${m.context ?? ''}`).join('\u0002')
+  const taskText = tasks.map((t) => `${t.id}\u0001${t.revision}\u0001${t.status}\u0001${t.ownerName ?? ''}`).join('\u0002')
+  const routingText =
+    routing === null
+      ? ''
+      : Object.keys(routing)
+          .sort()
+          .map((name) => `${name}\u0001${routing[name]?.calls ?? 0}`)
+          .join('\u0002')
+  return createHash('sha1')
+    .update([sessionId, sections, String(rev), memberText, taskText, routingText, devkitDigest].join('\u0003'))
+    .digest('hex')
+    .slice(0, 12)
+}
+
+/** @returns an ETag that changes when the revision or any live input changes. */
+function etagFor(sessionId, rev, signature) {
+  return `"atw-${sessionId}-${rev}-${signature}"`
+}
+
+/** @returns a digest of the read-only devkit summary (or 'none'). */
+function devkitDigestOf(summary) {
+  if (summary === null || summary === undefined || summary.found !== true) return 'none'
+  const modules = Object.keys(summary.modules)
+    .sort()
+    .map((name) => `${name}:${summary.modules[name]?.entry ?? ''}`)
+    .join(',')
+  const contracts = summary.contracts.map((contract) => `${contract.id}:${contract.version}`).join(',')
+  return `${modules}\u0001${contracts}`
+}
+
+/** @returns whether proposal settlement could change this state on read. */
+function hasPendingProposals(state) {
+  return Array.isArray(state?.proposals) && state.proposals.length > 0
 }
 
 /**
@@ -32,9 +95,8 @@ function badRequest(message) {
  * @returns the route disposer.
  */
 export function registerDashboardRoute({ connection, ctx, store, settings, thinkingRouter = null }) {
-  // One-entry-per-session response cache: a 1.2s poll on an unchanged board
-  // should not re-serialize the whole snapshot, and If-None-Match turns it
-  // into a bodyless 304.
+  // One serialized body per session+sections: an unchanged 1.2s poll becomes a
+  // bodyless 304, and a cache hit reuses the exact bytes without parsing them.
   const cache = new Map()
   return connection.fetch.register({
     path: SNAPSHOT_PATH,
@@ -42,16 +104,6 @@ export function registerDashboardRoute({ connection, ctx, store, settings, think
     requestBody: 'buffered',
     fetch: (request) => handleSnapshotRequest({ request, ctx, store, settings, thinkingRouter, cache }),
   })
-}
-
-/** @returns an ETag for one session at one revision. */
-function etagFor(sessionId, rev) {
-  return `"atw-${sessionId}-${rev}"`
-}
-
-/** @returns a 304 response that reuses the entity tag. */
-function notModified(etag) {
-  return new Response(null, { status: 304, headers: { etag, 'cache-control': 'no-store' } })
 }
 
 /**
@@ -100,6 +152,33 @@ async function handleSnapshotRequest({ request, ctx, store, settings, thinkingRo
       }
     }
 
+    const routeCaching = settings.routeCaching !== false
+    const ifNoneMatch = request.headers?.get?.('if-none-match') ?? null
+    const cacheKey = `${sessionId}:${sections}`
+    const cwd = safeWorkingDir(store, agent)
+    const devkitSummary = cwd === null ? null : await readDevkitSummaryReadOnly(cwd).catch(() => null)
+    const devkit = devkitSummary !== null && devkitSummary.found === true ? devkitSummary : null
+    const devkitDigest = devkitDigestOf(devkitSummary)
+
+    // Zero-copy precheck: the write-through cache holds the last state this
+    // process read/wrote. Unless proposals may need settling on read, answer an
+    // unchanged board without cloning 300 KB of state.
+    const peeked = routeCaching && typeof store.peekCachedState === 'function' ? store.peekCachedState(agent) : null
+    if (peeked !== null && !hasPendingProposals(peeked)) {
+      const rev = revOf(peeked)
+      const routing = thinkingRouter?.snapshot?.(peeked.teamId ?? membership?.root?.id ?? sessionId) ?? null
+      const signature = signatureFor({ sessionId, sections, rev, members, tasks, routing, devkitDigest })
+      const etag = etagFor(sessionId, rev, signature)
+      if (etagMatches(ifNoneMatch, etag)) return notModified(etag)
+      const cached = cache.get(cacheKey)
+      if (cached !== undefined && cached.signature === signature) {
+        // Delta fast path: the caller already saw this revision and nothing
+        // else that feeds the board changed; answer without a body.
+        if (sinceRev !== null && sinceRev === rev) return jsonResponse(200, { ok: true, rev, unchanged: true, sessionId }, etag)
+        return bodyResponse(cached.body, etag)
+      }
+    }
+
     let state = null
     try {
       state = await store.readState(agent)
@@ -119,49 +198,21 @@ async function handleSnapshotRequest({ request, ctx, store, settings, thinkingRo
     }
     diagnostics.boardSource = state === null ? 'missing' : settings.writeArtifacts ? 'file' : 'memory'
 
-    const artifacts = artifactPaths({ agent, store, settings, state })
-    const rev = state !== null && Number.isInteger(state.rev) ? state.rev : 0
-    const etag = etagFor(sessionId, rev)
-    const ifNoneMatch = request.headers?.get?.('if-none-match') ?? null
-    if (ifNoneMatch !== null && ifNoneMatch.split(',').map((part) => part.trim()).includes(etag)) {
-      return notModified(etag)
-    }
-    // Delta fast path: the caller already saw this revision. This is the
-    // lowest-cost answer for long-poll style clients; no snapshot is built.
-    if (sinceRev !== null && sinceRev === rev) {
-      return jsonResponse(200, { ok: true, rev, unchanged: true, sessionId }, etag)
-    }
-    const cacheKey = `${sessionId}:${sections}`
-    if (cache instanceof Map) {
-      const cached = cache.get(cacheKey)
-      if (cached !== undefined && cached.rev === rev) {
-        return jsonResponse(200, JSON.parse(cached.body), etag)
-      }
-    }
-
-    let devkit = null
-    try {
-      const cwd = store.workingDir(agent)
-      if (cwd) {
-        const [manifestRes, contractsList] = await Promise.all([
-          lookupStructure(cwd, { action: 'modules' }).catch(() => null),
-          listContracts(cwd).catch(() => []),
-        ])
-        if (manifestRes?.found || (Array.isArray(contractsList) && contractsList.length > 0)) {
-          devkit = {
-            project: manifestRes?.project ?? null,
-            runtime: manifestRes?.runtime ?? null,
-            modules: manifestRes?.modules ?? {},
-            contracts: contractsList ?? [],
-          }
-        }
-      }
-    } catch {
-      /* devkit lookup is best effort */
-    }
-
+    const rev = revOf(state)
     const routingTeamId = state?.teamId ?? membership?.root?.id ?? sessionId
     const liveRouting = thinkingRouter?.snapshot?.(routingTeamId) ?? null
+    const signature = signatureFor({ sessionId, sections, rev, members, tasks, routing: liveRouting, devkitDigest })
+    const etag = routeCaching ? etagFor(sessionId, rev, signature) : null
+    if (routeCaching && etagMatches(ifNoneMatch, etag)) return notModified(etag)
+    const cached = routeCaching ? cache.get(cacheKey) : undefined
+    if (cached !== undefined && cached.signature === signature) {
+      // Delta fast path: the caller already saw this revision and nothing else
+      // that feeds the board changed; answer without a body.
+      if (sinceRev !== null && sinceRev === rev) return jsonResponse(200, { ok: true, rev, unchanged: true, sessionId }, etag)
+      return bodyResponse(cached.body, etag)
+    }
+
+    const artifacts = artifactPaths({ agent, store, settings, state })
     const snapshot = buildSnapshot({
       state,
       sessionId,
@@ -184,17 +235,32 @@ async function handleSnapshotRequest({ request, ctx, store, settings, thinkingRo
     if (sections === 'core' && payload.run !== null && typeof payload.run === 'object') {
       payload.run = { ...payload.run, events: [], collaboration: { open_queue: [], review_invites: [], handoffs_to_me: [], proposals_awaiting_vote: [], questions_to_me: [], proposals_open: [], channel_tail: [] } }
     }
-    if (cache instanceof Map) {
-      cache.set(cacheKey, { rev, body: JSON.stringify(payload) })
+    const body = JSON.stringify(payload)
+    if (routeCaching) {
+      cache.set(cacheKey, { rev, signature, etag, body })
       if (cache.size > 32) {
         const first = cache.keys().next().value
         if (first !== undefined) cache.delete(first)
       }
     }
-    return jsonResponse(200, payload, etag)
+    return bodyResponse(body, etag)
   } catch (error) {
     ctx.logger?.warn?.(`agent-team-workflow: live board snapshot failed: ${messageOf(error)}`)
     return jsonResponse(500, { ok: false, error: 'the live board snapshot failed; retry after the next change' })
+  }
+}
+
+/** @returns the board revision, or 0 when no run exists. */
+function revOf(state) {
+  return state !== null && Number.isInteger(state.rev) ? state.rev : 0
+}
+
+/** @returns the Team working directory, or null when it cannot be resolved. */
+function safeWorkingDir(store, agent) {
+  try {
+    return store.workingDir(agent) || null
+  } catch {
+    return null
   }
 }
 

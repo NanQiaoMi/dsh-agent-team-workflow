@@ -11,6 +11,8 @@
         artifactsDir: .agentteam
         # Persist state.json + report.md; false keeps the run in memory only.
         writeArtifacts: true
+        # ETag/304, zero-copy body reuse and read-only devkit reads for board routes.
+        routeCaching: true
         # Inject the workflow protocol into every Team member system prompt.
         injectPolicy: true
         # Maximum review rounds per work item before mandatory Lead arbitration.

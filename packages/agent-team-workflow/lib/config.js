@@ -121,6 +121,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   writeArtifacts: true,
   /** Reuse the in-memory state when the state file's mtime and size are unchanged. */
   stateReadCache: true,
+  /** ETag/304, zero-copy body reuse and read-only devkit reads for the board/member routes. */
+  routeCaching: true,
   /** Treat reported files outside declared write scopes as a hard gate failure. */
   strictScopes: false,
   /** Treat contract mismatches in handoff packets as a hard gate failure. */
@@ -414,6 +416,7 @@ export function resolveSettings(raw = {}) {
     injectPolicy: readBool(config.injectPolicy, DEFAULT_SETTINGS.injectPolicy),
     writeArtifacts: readBool(config.writeArtifacts, DEFAULT_SETTINGS.writeArtifacts),
     stateReadCache: readBool(config.stateReadCache, DEFAULT_SETTINGS.stateReadCache),
+    routeCaching: readBool(config.routeCaching, DEFAULT_SETTINGS.routeCaching),
     strictScopes: readBool(config.strictScopes, DEFAULT_SETTINGS.strictScopes),
     strictContracts: readBool(config.strictContracts, DEFAULT_SETTINGS.strictContracts),
     enforceWriteScopes: readBool(config.enforceWriteScopes, DEFAULT_SETTINGS.enforceWriteScopes),

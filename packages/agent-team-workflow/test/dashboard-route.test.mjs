@@ -9,7 +9,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -272,7 +272,7 @@ test('revalidates with ETag/304 and re-fetches after a revision change', () => {
     const first = await route.fetch(new Request(`http://localhost${SNAPSHOT_PATH}?session=session-lead`))
     assert.equal(first.status, 200)
     const etag = first.headers.get('etag')
-    assert.match(etag, /^"atw-session-lead-\d+"$/)
+    assert.match(etag, /^"atw-session-lead-\d+-[0-9a-f]{12}"$/)
     const firstPayload = await first.json()
     assert.equal(typeof firstPayload.rev, 'number')
 
@@ -314,5 +314,93 @@ test('supports sections=core and the since_rev delta fast path', () => {
     const delta = await (await route.fetch(new Request(`http://localhost${SNAPSHOT_PATH}?session=session-lead&since_rev=${state.rev}`))).json()
     assert.equal(delta.unchanged, true)
     assert.equal(delta.rev, state.rev)
+  })
+})
+
+test('routeCaching resolves on by default and can be disabled', () => {
+  assert.equal(resolveSettings({}).routeCaching, true)
+  assert.equal(resolveSettings({ routeCaching: false }).routeCaching, false)
+})
+
+test('a clean-board GET never creates .agentteam/devkit', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createHarness(cwd)
+    const store = createStore({ ctx: harness.ctx, settings: SETTINGS })
+    const connection = createConnectionDouble()
+    registerDashboardRoute({ connection, ctx: harness.ctx, store, settings: SETTINGS })
+    const response = await connection.registered[0].fetch(new Request(`http://localhost${SNAPSHOT_PATH}?session=session-lead`))
+    assert.equal(response.status, 200)
+    await assert.rejects(access(join(cwd, '.agentteam', 'devkit')), /ENOENT/, 'a read-only GET must not seed the devkit')
+  })
+})
+
+test('member status changes invalidate the ETag even when rev is unchanged', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createHarness(cwd)
+    const store = createStore({ ctx: harness.ctx, settings: SETTINGS })
+    await seedRun(harness, store)
+    const connection = createConnectionDouble()
+    registerDashboardRoute({ connection, ctx: harness.ctx, store, settings: SETTINGS })
+    const route = connection.registered[0]
+    const url = `http://localhost${SNAPSHOT_PATH}?session=session-lead`
+
+    const first = await route.fetch(new Request(url))
+    assert.equal(first.status, 200)
+    const etag = first.headers.get('etag')
+    const rev = (await first.json()).rev
+
+    harness.members[1].status = 'running'
+    const changed = await route.fetch(new Request(url, { headers: { 'if-none-match': etag } }))
+    assert.equal(changed.status, 200, 'roster changes must not be hidden by a revision-only 304')
+    assert.notEqual(changed.headers.get('etag'), etag)
+    const payload = await changed.json()
+    assert.equal(payload.rev, rev, 'the state revision itself did not change')
+    assert.equal(payload.team.members.find((member) => member.name === 'impl').status, 'running')
+  })
+})
+
+test('an unchanged cache hit reuses the serialized body without JSON parse/stringify', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createHarness(cwd)
+    const store = createStore({ ctx: harness.ctx, settings: SETTINGS })
+    await seedRun(harness, store)
+    const connection = createConnectionDouble()
+    registerDashboardRoute({ connection, ctx: harness.ctx, store, settings: SETTINGS })
+    const route = connection.registered[0]
+    const url = `http://localhost${SNAPSHOT_PATH}?session=session-lead`
+
+    const first = await route.fetch(new Request(url))
+    assert.equal(first.status, 200)
+    const etag = first.headers.get('etag')
+
+    const originalParse = JSON.parse
+    const originalStringify = JSON.stringify
+    let parses = 0
+    let stringifies = 0
+    JSON.parse = (...args) => {
+      parses += 1
+      return originalParse(...args)
+    }
+    JSON.stringify = (...args) => {
+      stringifies += 1
+      return originalStringify(...args)
+    }
+    let status
+    let nextEtag
+    let text
+    try {
+      const second = await route.fetch(new Request(url))
+      status = second.status
+      nextEtag = second.headers.get('etag')
+      text = await second.text()
+    } finally {
+      JSON.parse = originalParse
+      JSON.stringify = originalStringify
+    }
+    assert.equal(status, 200)
+    assert.equal(nextEtag, etag)
+    assert.equal(parses, 0, 'a body-cache hit must not parse JSON')
+    assert.equal(stringifies, 0, 'a body-cache hit must not re-serialize the board')
+    assert.equal(JSON.parse(text).ok, true)
   })
 })
