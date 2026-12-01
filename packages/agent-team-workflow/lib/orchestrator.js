@@ -18,7 +18,15 @@
  * `orchestrator/dispatch.js` (ADR-019).
  */
 
-import { ITEM_STATUS, pendingReview, pendingReviews, RUN_PHASE } from './workflow.js'
+import {
+  evaluateExternalCheckpoint,
+  isItemBlockedByExternalReview,
+  ITEM_STATUS,
+  pendingReview,
+  pendingReviews,
+  requestExternalCheckpoint,
+  RUN_PHASE,
+} from './workflow.js'
 import { createWorkerDispatchGovernor } from './dispatch-governor.js'
 import { createRoster } from './roster.js'
 import { buildWorkspaceQuickMap } from './workspace-map.js'
@@ -198,6 +206,35 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
 
     const lazyEnabled = Boolean(settings.lazyStaffing ?? state.settings?.lazyStaffing)
 
+    // External review checkpoint (wave boundary): pause before provisioning or
+    // dispatching the next wave so an external reviewer can inspect and approve
+    // or reject completed wave items. `scope === 'finalize'` is handled inside
+    // `runConvergencePhase` after approved worktrees have merged cleanly.
+    const extCheck = evaluateExternalCheckpoint(state, { settings })
+    if (extCheck.required && extCheck.checkpoint?.scope === 'wave') {
+      let checkpoint = extCheck.checkpoint
+      if (!extCheck.awaiting) {
+        const updated = await store.mutateState(root, (current) => {
+          if (current === null) return current
+          checkpoint = requestExternalCheckpoint(current, checkpoint, { actor: 'orchestrator' })
+          return current
+        })
+        if (updated) {
+          state = updated
+          stateRev = Number.isInteger(state.rev) ? state.rev : stateRev
+          lastRevByTeam.set(teamId, stateRev)
+        }
+      }
+      const leadMember = members.find((m) => m.role === 'lead') ?? { name: 'lead' }
+      if (!alreadySentForRev(teamId, 'external-review-pause', leadMember.name, checkpoint.checkpointKey, stateRev)) {
+        const msg = `[EXTERNAL_REVIEW_PAUSED] Wave ${checkpoint.wave} completed (${(checkpoint.itemIds ?? []).join(', ')}). Next-wave dispatch is paused awaiting external review (checkpoint: ${checkpoint.checkpointKey}). Stop dispatching further work and report this pause point so the external reviewer can approve or reject.`
+        const ok = await sendNotice(root, leadMember.name, msg)
+        if (ok) markNotified(teamId, 'external-review-pause', leadMember.name, checkpoint.checkpointKey, stateRev)
+      }
+      actionsTaken.push({ type: 'external-review-paused', scope: checkpoint.scope, wave: checkpoint.wave, itemIds: checkpoint.itemIds })
+      return { actionsTaken, converged: false, awaitingExternalReview: true }
+    }
+
     // Set of approved item IDs
     const approvedIds = new Set(
       state.items.filter((it) => it.status === ITEM_STATUS.APPROVED).map((it) => it.id),
@@ -215,6 +252,7 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
       const needsWorktree = []
       for (const item of state.items) {
         if (item.status !== ITEM_STATUS.PENDING && item.status !== ITEM_STATUS.CHANGES_REQUESTED) continue
+        if (isItemBlockedByExternalReview(state, item, { settings })) continue
         if (typeof item.owner !== 'string' || item.owner.length === 0) continue
         if (item.git?.worktreePath) continue
         const blockers = Array.isArray(item.blockedBy) ? item.blockedBy : []
@@ -277,6 +315,7 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
         const isUnblocked = blockers.every((bid) => approvedIds.has(bid))
 
         if ((item.status === ITEM_STATUS.PENDING || item.status === ITEM_STATUS.CHANGES_REQUESTED) && isUnblocked) {
+          if (isItemBlockedByExternalReview(state, item, { settings })) continue
           if (item.owner && typeof item.owner === 'string' && item.owner.length > 0) {
             const m = memberMap.get(item.owner)
             const scopes = Array.isArray(item.writeScopes) && item.writeScopes.length > 0

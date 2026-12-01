@@ -4,12 +4,14 @@
 
 import {
   ensureCollaboration,
+  EXTERNAL_REVIEW_STATUS,
   ITEM_STATUS,
   openBlockingProposals,
   pathInScope,
   planPending,
   RUN_PHASE,
 } from './constants.js'
+import { evaluateExternalCheckpoint } from './external-review.js'
 import {
   currentReportSeq,
   isApproving,
@@ -153,6 +155,10 @@ export function evaluateGates(state, input) {
   const teamFailures = []
   if (blockingEscalations.length > 0) teamFailures.push(`unresolved blocking escalation(s): ${blockingEscalations.map((escalation) => escalation.id).join(', ')}`)
   if (state.phase === RUN_PHASE.FINALIZED) teamFailures.push('run is already finalized')
+  const externalCheck = evaluateExternalCheckpoint(state, { settings: input.settings })
+  if (externalCheck.required && externalCheck.checkpoint) {
+    teamFailures.push(`awaiting external review (${externalCheck.checkpoint.scope} wave=${externalCheck.checkpoint.wave}: ${(externalCheck.checkpoint.itemIds ?? []).join(', ')})`)
+  }
   const pass = itemGates.every((gate) => gate.pass) && teamFailures.length === 0
   return {
     pass,
@@ -228,6 +234,10 @@ export function nextActions(state, input) {
   settleExpiredProposals(state, { now: input.now, settings: input.settings, members: input.members })
   const actions = []
   const me = typeof input.me === 'string' ? input.me : (input.me?.name ?? '')
+  if (state.externalReview?.status === EXTERNAL_REVIEW_STATUS.AWAITING) {
+    const ext = state.externalReview
+    actions.push(`External review checkpoint awaiting (${ext.scope} wave=${ext.wave}, items=${(ext.itemIds ?? []).join(', ')}); pause further wave dispatch and wait for external approve/reject via team_flow_gate { external_review: ... } or external-review CLI.`)
+  }
   const isLead = input.role === 'lead'
   const openBlocking = state.escalations.filter((escalation) => escalation.blocking && !escalation.resolved)
 
@@ -441,6 +451,7 @@ export function buildStatus(state, input) {
     })),
     git: state.git ?? null,
     usage: state.usage ?? null,
+    ...(state.externalReview ? { external_review: state.externalReview } : {}),
     team: members,
     collaboration: (() => {
       const summary = collaborationSummary(state, { me: me.name, role: input.role, members: input.members ?? [] })
@@ -583,6 +594,17 @@ export function buildBriefStatus(state, input, options = {}) {
     ...(usage === null || usage === undefined
       ? {}
       : { usage_totals: usage.totals ?? null }),
+    ...(state.externalReview
+      ? {
+          external_review: {
+            status: state.externalReview.status,
+            scope: state.externalReview.scope,
+            wave: state.externalReview.wave,
+            item_ids: state.externalReview.itemIds,
+            checkpoint_key: state.externalReview.checkpointKey,
+          },
+        }
+      : {}),
     collaboration: {
       open_queue: summary.open_queue,
       review_invites: summary.review_invites,
