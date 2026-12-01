@@ -60,6 +60,17 @@ export const PLAN_STATUS = Object.freeze({ pending: 'pending', approved: 'approv
 /** Stop-request states (workflow v1.4). */
 export const STOP_STATUS = Object.freeze({ pending: 'pending', accepted: 'accepted', rejected: 'rejected', interrupted: 'interrupted' })
 
+/** Supported external review checkpoint modes. */
+export const EXTERNAL_REVIEW_MODES = Object.freeze(['off', 'wave', 'pre_finalize'])
+
+/** External review checkpoint statuses. */
+export const EXTERNAL_REVIEW_STATUS = Object.freeze({
+  IDLE: 'idle',
+  AWAITING: 'awaiting',
+  APPROVED: 'approved',
+  REJECTED: 'rejected',
+})
+
 /** Default claim lease in minutes (advisory; the engine never force-releases). */
 export const DEFAULT_LEASE_MINUTES = 30
 
@@ -102,6 +113,7 @@ export function ensureCollaboration(state) {
   if (!Number.isInteger(state.messageSeq)) state.messageSeq = 0
   if (!Number.isInteger(state.proposalSeq)) state.proposalSeq = 0
   if (state.preset === undefined) state.preset = null
+  if (state.externalReview === undefined) state.externalReview = null
   if (Array.isArray(state.items)) {
     for (const item of state.items) {
       if (item.assignment !== 'open' && item.assignment !== 'lead') item.assignment = 'lead'

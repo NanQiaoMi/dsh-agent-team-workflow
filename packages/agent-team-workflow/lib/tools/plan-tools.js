@@ -325,12 +325,13 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
             }
           })
         const autoSpawn = args.auto_spawn === undefined ? settings.autoStaff === true : args.auto_spawn === true
+        const effectiveLazy = settings.lazyStaffing || settings.externalReviewGate === 'wave'
         const wave1Ids = new Set(validation.waves[0] ?? [])
         const wave1Workers = new Set(assignedItems.filter((item) => wave1Ids.has(item.id)).map((item) => item.owner))
-        const immediateWorkers = settings.lazyStaffing
+        const immediateWorkers = effectiveLazy
           ? workerSpawn.filter((entry) => wave1Workers.has(entry.name))
           : workerSpawn
-        const deferredEntries = settings.lazyStaffing
+        const deferredEntries = effectiveLazy
           ? [
               ...workerSpawn.filter((entry) => !wave1Workers.has(entry.name)).map((entry) => ({ name: entry.name, kind: 'worker' })),
               ...reviewerSpawn.map((entry) => ({ name: entry.name, kind: 'reviewer' })),
@@ -346,12 +347,12 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
         const staffInputs = [
           ...immediateWorkers.map((entry) => ({ ...entry, kind: 'worker' })),
           ...queueSpawn.map((entry) => ({ ...entry, kind: 'worker-pool' })),
-          ...(settings.lazyStaffing ? [] : reviewerSpawn.map((entry) => ({ ...entry, kind: 'reviewer' }))),
+          ...(effectiveLazy ? [] : reviewerSpawn.map((entry) => ({ ...entry, kind: 'reviewer' }))),
         ]
         const staffed = autoSpawn
           ? await staffEntries({ ctx, roster, agent, entries: staffInputs, settings, signal: exec.signal })
           : { spawned: [], woken: [], skipped: [], failed: [], needs_spawn: staffInputs.map((entry) => ({ name: entry.name, kind: entry.kind, reason: 'auto_staff disabled' })) }
-        if (settings.lazyStaffing) {
+        if (effectiveLazy) {
           staffed.deferred = deferred
         }
         const teamKey = state.teamId ?? store.teamIdOf?.(agent) ?? agent.id
@@ -375,7 +376,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
           ...(staffed.spawned.length > 0 || staffed.woken.length > 0
             ? [`Team staffed automatically: spawned ${staffed.spawned.map((entry) => `${entry.name}(${entry.kind})`).join(', ') || '(none)'}; woke ${staffed.woken.join(', ') || '(none)'}.`]
             : []),
-          ...(settings.lazyStaffing && deferred.length > 0
+          ...(effectiveLazy && deferred.length > 0
             ? [`Lazy staffing active: deferred ${deferred.map((entry) => `${entry.name}(${entry.kind})`).join(', ')} until unblocked or awaiting review.`]
             : []),
           ...(staffed.needs_spawn.length > 0

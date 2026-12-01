@@ -103,6 +103,12 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         const cwd = store.workingDir(agent)
         const snapshot = await store.readState(agent)
         const targetItem = snapshot?.items?.find((it) => it.id === String(args.item_id ?? ''))
+        if (targetItem && W.isItemBlockedByExternalReview(snapshot, targetItem, { settings: snapshot?.settings ?? settings })) {
+          const ext = snapshot.externalReview
+          throw new Error(
+            `team_flow_report blocked: external review checkpoint is awaiting on wave ${ext?.wave ?? 0} (${(ext?.itemIds ?? []).join(', ')}); downstream item "${targetItem.id}" cannot report until the external reviewer approves.`,
+          )
+        }
         let autoCommit = null
         let hostVerified = null
         if (targetItem && targetItem.owner === membership.name && targetItem.status !== W.ITEM_STATUS.APPROVED) {
@@ -610,6 +616,12 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         const cwd = store.workingDir(agent)
         const snapshot = await store.readState(agent)
         const targetItem = snapshot?.items?.find((it) => it.id === String(args.item_id ?? ''))
+        if (targetItem && W.isItemBlockedByExternalReview(snapshot, targetItem, { settings: snapshot?.settings ?? settings })) {
+          const ext = snapshot.externalReview
+          throw new Error(
+            `team_flow_report blocked: external review checkpoint is awaiting on wave ${ext?.wave ?? 0} (${(ext?.itemIds ?? []).join(', ')}); downstream item "${targetItem.id}" cannot report until the external reviewer approves.`,
+          )
+        }
         let autoCommit = null
         let hostVerified = null
         if (targetItem && targetItem.owner === membership.name && targetItem.status !== W.ITEM_STATUS.APPROVED) {

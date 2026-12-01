@@ -120,7 +120,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
             counts: { total: 0, approved: 0, pending: 0, in_review: 0, changes_requested: 0, escalated: 0 },
             items: [],
             escalations: [],
-            team: members,
+            team: members.map(({ name, role, status, context }) => ({ name, role, status, context })),
             next_actions:
               membership.role === 'lead'
                 ? [`No workflow run exists. Call team_flow_plan to create one; keep the team at 1 implementation + 1 review + 1 verification item unless parallelism is justified.`]
@@ -164,6 +164,16 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
             },
             description: 'Explicit Lead risk acceptances.',
           },
+          external_review: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', enum: ['approve', 'reject'] },
+              summary: { type: 'string' },
+              item_ids: { type: 'array', items: { type: 'string' } },
+              findings: { type: 'array', items: { type: 'object' } },
+            },
+            required: ['action'],
+          },
         },
       },
       output: jsonOutput({
@@ -181,6 +191,47 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
         const { agent, membership } = resolveCaller(roster, exec, 'team_flow_gate')
         requireLead(membership, 'team_flow_gate')
         const now = new Date().toISOString()
+
+        if (args.external_review && typeof args.external_review === 'object') {
+          const ext = args.external_review
+          let decisionResult = null
+          const updatedState = await store.mutateState(agent, (current) => {
+            if (current === null) throw new Error('no workflow run exists yet')
+            if (ext.action === 'approve') {
+              decisionResult = W.approveExternalCheckpoint(current, {
+                reviewer: ext.reviewer ?? 'external',
+                summary: ext.summary ?? '',
+                settings: current.settings,
+                now,
+              })
+            } else if (ext.action === 'reject') {
+              decisionResult = W.rejectExternalCheckpoint(current, {
+                reviewer: ext.reviewer ?? 'external',
+                summary: ext.summary ?? '',
+                itemIds: Array.isArray(ext.item_ids) ? ext.item_ids : [],
+                findings: Array.isArray(ext.findings) ? ext.findings : [],
+                settings: current.settings,
+                now,
+              })
+            } else {
+              throw new Error(`unsupported external_review action "${ext.action}"`)
+            }
+            return current
+          })
+          triggerOrchestrator?.(agent, { force: true })
+          return {
+            pass: true,
+            finalized: false,
+            item_gates: [],
+            team_failures: [],
+            report_path: null,
+            external_review: decisionResult?.externalReview ?? updatedState?.externalReview ?? null,
+            next_actions:
+              ext.action === 'approve'
+                ? ['External checkpoint approved; orchestrator resumed for next wave or finalization.']
+                : [`External review rejected items [${(decisionResult?.reopenedItems ?? []).join(', ')}]; orchestrator woke workers for rework.`],
+          }
+        }
         const overrides = (Array.isArray(args.overrides) ? args.overrides : []).map((override) => ({
           itemId: String(override?.item_id ?? ''),
           reason: String(override?.reason ?? '').trim(),

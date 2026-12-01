@@ -254,6 +254,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoNotifyConverged: true,
   /** Automatically evaluate quality gates and finalize run when all items are approved without manual Lead command. */
   autoFinalize: false,
+  /**
+   * External review checkpoint mode:
+   * - `off` (default): autonomous progression without external pause points.
+   * - `wave`: pause after each completed dependency wave (and before finalize) for an external reviewer.
+   * - `pre_finalize`: run all waves autonomously, then pause once before finalization for an external reviewer.
+   */
+  externalReviewGate: 'off',
   /** Maximum workers awake on unfinished items at once; 0 disables the governor. */
   maxActiveWorkers: 0,
   /** Interval in seconds for the liveness watchdog timer (0 disables the timer). */
@@ -503,6 +510,10 @@ export function resolveSettings(raw = {}) {
     autoWakeReviewers: readBool(config.autoWakeReviewers, DEFAULT_SETTINGS.autoWakeReviewers),
     autoNotifyConverged: readBool(config.autoNotifyConverged, DEFAULT_SETTINGS.autoNotifyConverged),
     autoFinalize: readBool(config.autoFinalize, DEFAULT_SETTINGS.autoFinalize),
+    externalReviewGate: (() => {
+      const mode = readString(config.externalReviewGate, DEFAULT_SETTINGS.externalReviewGate, 24).toLowerCase()
+      return mode === 'wave' || mode === 'pre_finalize' ? mode : 'off'
+    })(),
     maxActiveWorkers: clampInt(config.maxActiveWorkers, DEFAULT_SETTINGS.maxActiveWorkers, 0, 8),
     watchdogIntervalSeconds: clampInt(config.watchdogIntervalSeconds, DEFAULT_SETTINGS.watchdogIntervalSeconds, 0, 3600),
     watchdogMaxIntervalSeconds: clampInt(config.watchdogMaxIntervalSeconds, DEFAULT_SETTINGS.watchdogMaxIntervalSeconds, 30, 3600),
@@ -596,6 +607,7 @@ export function runSettings(settings) {
     autoWakeReviewers: settings.autoWakeReviewers,
     autoNotifyConverged: settings.autoNotifyConverged,
     autoFinalize: settings.autoFinalize,
+    externalReviewGate: settings.externalReviewGate,
     maxActiveWorkers: settings.maxActiveWorkers,
     watchdogIntervalSeconds: settings.watchdogIntervalSeconds,
     watchdogMaxIntervalSeconds: settings.watchdogMaxIntervalSeconds,

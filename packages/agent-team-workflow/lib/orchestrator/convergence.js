@@ -7,7 +7,7 @@
  * worktree cleanup) and the "converged, please finalize" notice.
  */
 
-import { appendEvent, evaluateGates, ITEM_STATUS, RUN_PHASE } from '../workflow.js'
+import { appendEvent, evaluateExternalCheckpoint, evaluateGates, ITEM_STATUS, requestExternalCheckpoint, RUN_PHASE } from '../workflow.js'
 import { renderReportMarkdown } from '../protocol.js'
 import {
   autoCleanupRunWorktrees,
@@ -88,6 +88,36 @@ export async function runConvergencePhase({
   const converged = allApproved || state.phase === RUN_PHASE.CONVERGED
 
   if (!converged || state.phase === RUN_PHASE.FINALIZED) return { converged, terminal: null }
+
+  // External review checkpoint (pre-finalize / final wave): pause after all
+  // approved worktrees have merged so the external reviewer can inspect the
+  // unified branch before finalization and worktree cleanup.
+  const extCheck = evaluateExternalCheckpoint(state, { settings })
+  if (extCheck.required && extCheck.checkpoint) {
+    let checkpoint = extCheck.checkpoint
+    if (!extCheck.awaiting) {
+      const updated = await store.mutateState(root, (current) => {
+        if (current === null) return current
+        checkpoint = requestExternalCheckpoint(current, checkpoint, { actor: 'orchestrator' })
+        return current
+      })
+      if (updated) {
+        state = updated
+        stateRev = Number.isInteger(state.rev) ? state.rev : stateRev
+      }
+    }
+    const leadMember = members.find((m) => m.role === 'lead') ?? { name: 'lead' }
+    if (!alreadySentForRev(teamId, 'external-review-pause', leadMember.name, checkpoint.checkpointKey, stateRev)) {
+      const msg = `[EXTERNAL_REVIEW_PAUSED] All items are approved (${(checkpoint.itemIds ?? []).join(', ')}). Finalization is paused awaiting external review (checkpoint: ${checkpoint.checkpointKey}). Report completion of the current wave and wait for external approve/reject.`
+      const ok = await sendNotice(root, leadMember.name, msg)
+      if (ok) markNotified(teamId, 'external-review-pause', leadMember.name, checkpoint.checkpointKey, stateRev)
+    }
+    actionsTaken.push({ type: 'external-review-paused', scope: checkpoint.scope, wave: checkpoint.wave, itemIds: checkpoint.itemIds })
+    return {
+      converged: true,
+      terminal: { actionsTaken, converged: true, finalized: false, awaitingExternalReview: true },
+    }
+  }
 
   // Auto-finalize if configured and all items are approved and merged cleanly
   if (settings.autoFinalize && allApprovedAndMerged) {
