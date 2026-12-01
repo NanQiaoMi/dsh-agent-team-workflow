@@ -10,6 +10,7 @@ import { resolveSettings, runSettings } from '../lib/config.js'
 import * as W from '../lib/workflow.js'
 import { createOrchestrator } from '../lib/orchestrator.js'
 import { buildPolicy } from '../lib/protocol.js'
+import { classifyDiffRisk } from '../lib/review-policy.js'
 import { createStore } from '../lib/store.js'
 import { buildTools } from '../lib/tools.js'
 import { bridgeTeam } from './support/team-bridge.mjs'
@@ -470,5 +471,159 @@ describe('external review regression fixes & protocol injection', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('dual-system efficiency switches (maxReviewDepth & externalReviewReplacesInternalReview)', () => {
+  it('resolveSettings validates maxReviewDepth and externalReviewReplacesInternalReview', () => {
+    const defaults = resolveSettings({})
+    assert.equal(defaults.maxReviewDepth, 'auto')
+    assert.equal(defaults.externalReviewReplacesInternalReview, false)
+
+    const custom = resolveSettings({
+      maxReviewDepth: 'LIGHT',
+      externalReviewReplacesInternalReview: true,
+    })
+    assert.equal(custom.maxReviewDepth, 'light')
+    assert.equal(custom.externalReviewReplacesInternalReview, true)
+    assert.equal(resolveSettings({ maxReviewDepth: 'bogus' }).maxReviewDepth, 'auto')
+  })
+
+  it('classifyDiffRisk caps explicit and auto-escalated review depths at maxReviewDepth', () => {
+    const cappedExplicit = classifyDiffRisk({
+      files: ['src/core.js'],
+      item: { reviewDepth: 'deep', complexity: 'complex' },
+      settings: { maxReviewDepth: 'light' },
+    })
+    assert.equal(cappedExplicit.depth, 'light')
+    assert.ok(cappedExplicit.reasons.includes('capped-by-maxReviewDepth(light)'))
+
+    const cappedAuto = classifyDiffRisk({
+      files: ['src/auth/token.js'],
+      item: { complexity: 'complex' },
+      settings: { maxReviewDepth: 'standard' },
+    })
+    assert.equal(cappedAuto.depth, 'standard')
+    assert.ok(cappedAuto.reasons.includes('capped-by-maxReviewDepth(standard)'))
+  })
+
+  it('team_flow_plan strips internal reviewers and completes full external-only rework loop without hanging in_review', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-dual-sys-'))
+    try {
+      const settings = resolveSettings({
+        externalReviewGate: 'wave',
+        externalReviewReplacesInternalReview: true,
+        autoStaff: false,
+        writeArtifacts: true,
+      })
+      const lead = { id: 'lead-1', session: { id: 'lead-1' } }
+      const dev1 = { id: 'dev1-1' }
+      const dev2 = { id: 'dev2-1' }
+      let taskSeq = 0
+      const tasks = new Map()
+      const ctx = bridgeTeam({
+        workingDirectory: { get: () => dir },
+        agents: { get: () => undefined },
+        agentTeams: {
+          tryMembership(agent) {
+            if (agent === lead) return { id: 'lead-1', name: 'lead', role: 'lead', root: lead }
+            if (agent === dev1) return { id: 'dev1-1', name: 'dev1', role: 'implementer', root: lead }
+            if (agent === dev2) return { id: 'dev2-1', name: 'dev2', role: 'implementer', root: lead }
+            return undefined
+          },
+          listMembers: () => [
+            { id: 'lead-1', name: 'lead', role: 'lead', status: 'running' },
+            { id: 'dev1-1', name: 'dev1', role: 'implementer', status: 'inactive' },
+            { id: 'dev2-1', name: 'dev2', role: 'implementer', status: 'inactive' },
+          ],
+          listTasks: () => [...tasks.values()],
+          createTask: async (_a, data) => {
+            taskSeq += 1
+            const t = { id: `task-${taskSeq}`, revision: 1, status: 'pending', ...data }
+            tasks.set(t.id, t)
+            return t
+          },
+          getTask: (_a, id) => tasks.get(id),
+          updateTask: async (_a, data) => {
+            const t = tasks.get(data.taskId)
+            t.revision += 1
+            if (data.action === 'complete') t.status = 'completed'
+            return t
+          },
+        },
+      })
+      const store = createStore({ ctx, settings })
+      const tools = new Map(buildTools({ ctx, settings, store, version: '2.0.0', tokenUsage: () => null, orchestrator: null }).map((t) => [t.name, t]))
+
+      const planOut = await tools.get('team_flow_plan').execute({
+        objective: 'External-only wave flow',
+        acceptance_criteria: ['passes external review'],
+        items: [
+          { id: 'W0', subject: 'Wave 0', owner: 'dev1', reviewers: ['rev1'], write_scopes: ['a.js'], definition_of_done: ['ok'] },
+          { id: 'W1', subject: 'Wave 1', owner: 'dev2', reviewers: ['rev1'], blocked_by: ['W0'], write_scopes: ['b.js'], definition_of_done: ['ok'] },
+        ],
+      }, { agent: lead })
+      assert.deepEqual(planOut.reviewer_spawn, [])
+      assert.deepEqual(planOut.items[0].reviewers, [])
+      assert.deepEqual(planOut.items[1].reviewers, [])
+
+      // Worker reports W0 -> immediately APPROVED (no internal rev1), triggering Wave 0 external checkpoint
+      await tools.get('team_flow_report').execute({
+        item_id: 'W0',
+        summary: 'done W0',
+        files: ['a.js'],
+        commands: [{ command: 'node --test', exit_code: 0 }],
+        evidence: ['1 pass'],
+      }, { agent: dev1 })
+
+      let state = await store.readState(lead)
+      assert.equal(state.items[0].needsReview, false)
+      assert.equal(state.items[0].status, W.ITEM_STATUS.APPROVED)
+
+      const cp1 = W.evaluateExternalCheckpoint(state, { settings })
+      assert.equal(cp1.required, true)
+      assert.equal(cp1.checkpoint.scope, 'wave')
+      assert.equal(cp1.checkpoint.wave, 0)
+      W.requestExternalCheckpoint(state, cp1.checkpoint, { now: NOW })
+
+      // External rejection reopens W0 to changes_requested
+      W.rejectExternalCheckpoint(state, {
+        reviewer: 'antigravity',
+        summary: 'handle NaN',
+        findings: [{ id: 'EXT-1', item_id: 'W0', severity: 'major', file: 'a.js', line: 5, claim: 'reject NaN' }],
+        now: '2026-12-01T12:01:00.000Z',
+      })
+      assert.equal(state.items[0].status, W.ITEM_STATUS.CHANGES_REQUESTED)
+
+      // Worker resolves external finding -> must return directly to APPROVED (not stuck in_review) with bumped reportSeq
+      const res = W.applyReviewRespond(state, {
+        itemId: 'W0',
+        author: 'dev1',
+        responses: [{ findingId: 'EXT-1', state: 'fixed', evidence: 'added math guard' }],
+        settings,
+        now: '2026-12-01T12:02:00.000Z',
+      })
+      assert.equal(res.escalated, false)
+      assert.equal(res.nextReviewer, null)
+      assert.equal(state.items[0].status, W.ITEM_STATUS.APPROVED)
+      assert.equal(state.items[0].reportSeq, 2)
+
+      // New checkpointKey triggers fresh external re-review
+      const cp2 = W.evaluateExternalCheckpoint(state, { settings })
+      assert.equal(cp2.required, true)
+      assert.notEqual(cp2.checkpoint.checkpointKey, cp1.checkpoint.checkpointKey)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('buildPolicy adds slim Lead guidance and skip-internal-review hint only when externalReviewGate is active', () => {
+    const offPolicy = buildPolicy(resolveSettings({ externalReviewGate: 'off', externalReviewReplacesInternalReview: true }))
+    assert.equal(offPolicy.includes('External review gate'), false)
+    assert.equal(offPolicy.includes('Internal peer reviewers are skipped'), false)
+
+    const collabPolicy = buildPolicy(resolveSettings({ externalReviewGate: 'wave', externalReviewReplacesInternalReview: true }))
+    assert.equal(collabPolicy.includes('view:"brief"'), true)
+    assert.equal(collabPolicy.includes('Internal peer reviewers are skipped'), true)
   })
 })
