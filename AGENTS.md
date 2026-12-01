@@ -16,7 +16,8 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     ├── agent-team-workflow/        # Core multi-agent workflow plugin (@local/dsh-agent-team-workflow)
     │   ├── index.js                # Cordis plugin entrypoint, lifecycle, tool/prompt/sandbox wiring
     │   ├── client.js               # Live dashboard webview bundle (must obey zero-require sandbox)
-    │   ├── cordis.patch.yml        # Default deployment patch overrides
+    │   ├── cordis.patch.yml        # Default deployment patch overrides (standalone DSH autonomy)
+    │   ├── cordis.agy-collab.patch.yml # Antigravity x DSH cross-model collaboration config template
     │   ├── bench/
     │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check)
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
