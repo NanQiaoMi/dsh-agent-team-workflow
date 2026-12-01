@@ -88,9 +88,9 @@ export function outstandingReviewers(item) {
   })
 }
 
-/** @returns count of reviews actually submitted (pending and superseded excluded). */
+/** @returns count of internal reviews actually submitted (pending, superseded, and external excluded). */
 export function submittedRounds(item) {
-  return item.reviews.filter((review) => review.status === 'submitted').length
+  return item.reviews.filter((review) => review.status === 'submitted' && review.external !== true).length
 }
 
 /**
@@ -447,13 +447,15 @@ export function applyReviewRespond(state, input) {
   const nonApprovingReviewers = [
     ...new Set(
       currentReviews
-        .filter((review) => !isApproving(review.verdict))
+        .filter((review) => !isApproving(review.verdict) && review.external !== true)
         .map((review) => review.reviewer)
         .filter(Boolean),
     ),
   ]
-  const fallbackReviewer = lastReview?.reviewer ?? outstandingReviewers(item)[0] ?? item.reviewers[0]
-  const candidateReviewers = nonApprovingReviewers.length > 0 ? nonApprovingReviewers : (fallbackReviewer ? [fallbackReviewer] : [])
+  const internalFallback = (lastReview?.external !== true ? lastReview?.reviewer : null)
+    ?? outstandingReviewers(item)[0]
+    ?? item.reviewers[0]
+  const candidateReviewers = nonApprovingReviewers.length > 0 ? nonApprovingReviewers : (internalFallback ? [internalFallback] : [])
   const parallel = input.settings?.parallelReviews !== false
   const targetReviewers = parallel ? candidateReviewers : candidateReviewers.slice(0, 1)
 

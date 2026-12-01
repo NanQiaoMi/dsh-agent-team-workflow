@@ -548,7 +548,7 @@ export function buildBriefStatus(state, input, options = {}) {
       // Rework needs the exact findings; only include them when they matter.
       findings:
         item.status === ITEM_STATUS.CHANGES_REQUESTED || item.status === ITEM_STATUS.ESCALATED
-          ? openFindings.slice(0, 6).map((finding) => ({
+          ? openFindings.slice(0, 6).map(({ finding }) => ({
               id: finding.id,
               severity: finding.severity,
               file: finding.file ?? null,

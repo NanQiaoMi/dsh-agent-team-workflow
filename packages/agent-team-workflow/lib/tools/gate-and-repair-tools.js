@@ -120,7 +120,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
             counts: { total: 0, approved: 0, pending: 0, in_review: 0, changes_requested: 0, escalated: 0 },
             items: [],
             escalations: [],
-            team: members,
+            team: members.map(({ name, role, status, context }) => ({ name, role, status, context })),
             next_actions:
               membership.role === 'lead'
                 ? [`No workflow run exists. Call team_flow_plan to create one; keep the team at 1 implementation + 1 review + 1 verification item unless parallelism is justified.`]
