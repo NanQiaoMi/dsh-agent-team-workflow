@@ -9,6 +9,10 @@ import { fileURLToPath } from 'node:url'
 import { resolveSettings, runSettings } from '../lib/config.js'
 import * as W from '../lib/workflow.js'
 import { createOrchestrator } from '../lib/orchestrator.js'
+import { buildPolicy } from '../lib/protocol.js'
+import { createStore } from '../lib/store.js'
+import { buildTools } from '../lib/tools.js'
+import { bridgeTeam } from './support/team-bridge.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const CLI_PATH = path.resolve(__dirname, '..', 'bin', 'external-review.mjs')
@@ -307,6 +311,162 @@ describe('external-review CLI helper', () => {
       ], { encoding: 'utf8' }))
       assert.equal(approveOut.ok, true)
       assert.equal(approveOut.externalReview.status, W.EXTERNAL_REVIEW_STATUS.APPROVED)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('external review regression fixes & protocol injection', () => {
+  it('buildBriefStatus unpacks unresolved finding fields accurately after external rejection', () => {
+    const { state, settings } = makeTwoWaveRun('wave')
+    const check = W.evaluateExternalCheckpoint(state, { settings })
+    W.requestExternalCheckpoint(state, check.checkpoint, { now: NOW })
+    W.rejectExternalCheckpoint(state, {
+      reviewer: 'antigravity',
+      summary: 'bad edge case',
+      findings: [{ id: 'EXT-9', item_id: 'W0A', severity: 'blocker', file: 'src/w0a.js', line: 77, claim: 'stack overflow on 200k array' }],
+      now: NOW,
+    })
+
+    const brief = W.buildBriefStatus(state, {
+      me: { name: 'lead', role: 'lead' },
+      role: 'lead',
+      settings,
+      members: [],
+      now: NOW,
+    })
+    const w0a = brief.items.find((it) => it.id === 'W0A')
+    assert.equal(w0a.open_findings, 1)
+    assert.deepEqual(w0a.findings, [{
+      id: 'EXT-9',
+      severity: 'blocker',
+      file: 'src/w0a.js',
+      line: 77,
+      claim: 'stack overflow on 200k array',
+    }])
+  })
+
+  it('submittedRounds ignores external reviews and applyReviewRespond routes back to internal reviewers', () => {
+    const { state, settings } = makeTwoWaveRun('wave')
+    const check = W.evaluateExternalCheckpoint(state, { settings })
+    W.requestExternalCheckpoint(state, check.checkpoint, { now: NOW })
+    W.rejectExternalCheckpoint(state, {
+      reviewer: 'antigravity',
+      summary: 'fix edge case',
+      findings: [{ id: 'EXT-1', item_id: 'W0A', severity: 'major', claim: 'missing guard' }],
+      now: NOW,
+    })
+
+    const item = state.items[0]
+    assert.equal(W.submittedRounds(item), 1)
+    assert.equal(item.reviews.at(-1).external, true)
+
+    const responded = W.applyReviewRespond(state, {
+      itemId: 'W0A',
+      author: 'dev1',
+      responses: [{ findingId: 'EXT-1', state: 'fixed', evidence: 'added guard' }],
+      settings: { ...settings, maxReviewRounds: 2 },
+      now: NOW,
+    })
+    assert.equal(responded.escalated, false)
+    assert.equal(responded.nextReviewer, 'rev')
+    assert.deepEqual(responded.nextReviewers, ['rev'])
+  })
+
+  it('buildPolicy injects external review pause rule only when externalReviewGate is enabled', () => {
+    const offPolicy = buildPolicy(resolveSettings({ externalReviewGate: 'off' }))
+    assert.equal(offPolicy.includes('EXTERNAL_REVIEW_PAUSED'), false)
+
+    const wavePolicy = buildPolicy(resolveSettings({ externalReviewGate: 'wave' }))
+    assert.equal(wavePolicy.includes('EXTERNAL_REVIEW_PAUSED'), true)
+    assert.equal(wavePolicy.includes('External review gate (wave)'), true)
+  })
+
+  it('team_flow_status with state===null strips Cordis proxy agents, team_flow_report blocks downstream items while awaiting, and team_flow_plan auto-defers Wave 1+ in wave mode', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ext-tools-'))
+    try {
+      const settings = resolveSettings({ externalReviewGate: 'wave', lazyStaffing: false, autoStaff: false, writeArtifacts: true })
+      const lead = { id: 'lead-1', session: { id: 'lead-1' } }
+      const dev1 = { id: 'dev1-1' }
+      const dev2 = { id: 'dev2-1' }
+      const proxyAgent = new Proxy({}, {
+        get(_t, prop) {
+          if (prop === 'toJSON') throw new Error('cannot get property "toJSON" without inject')
+          return undefined
+        },
+      })
+      let taskSeq = 0
+      const tasks = new Map()
+      const ctx = bridgeTeam({
+        workingDirectory: { get: () => dir },
+        agents: { get: () => proxyAgent },
+        agentTeams: {
+          tryMembership(agent) {
+            if (agent === lead) return { id: 'lead-1', name: 'lead', role: 'lead', root: lead }
+            if (agent === dev1) return { id: 'dev1-1', name: 'dev1', role: 'implementer', root: lead }
+            if (agent === dev2) return { id: 'dev2-1', name: 'dev2', role: 'implementer', root: lead }
+            return undefined
+          },
+          listMembers: () => [
+            { id: 'lead-1', name: 'lead', role: 'lead', status: 'running' },
+            { id: 'dev1-1', name: 'dev1', role: 'implementer', status: 'inactive' },
+            { id: 'dev2-1', name: 'dev2', role: 'implementer', status: 'inactive' },
+          ],
+          listTasks: () => [...tasks.values()],
+          createTask: async (_a, data) => {
+            taskSeq += 1
+            const t = { id: `task-${taskSeq}`, revision: 1, status: 'pending', ...data }
+            tasks.set(t.id, t)
+            return t
+          },
+          getTask: (_a, id) => tasks.get(id),
+          updateTask: async (_a, data) => {
+            const t = tasks.get(data.taskId)
+            t.revision += 1
+            if (data.action === 'complete') t.status = 'completed'
+            return t
+          },
+        },
+      })
+      const store = createStore({ ctx, settings })
+      const tools = new Map(buildTools({ ctx, settings, store, version: '2.0.0', tokenUsage: () => null, orchestrator: null }).map((t) => [t.name, t]))
+
+      // 1. team_flow_status when state === null must serialize cleanly even with proxy agents
+      const emptyStatus = await tools.get('team_flow_status').execute({ view: 'brief' }, { agent: lead })
+      assert.doesNotThrow(() => JSON.stringify(emptyStatus))
+      assert.equal(emptyStatus.team.every((m) => !('agent' in m)), true)
+
+      // 2. team_flow_plan with externalReviewGate='wave' & lazyStaffing=false defers Wave 1 workers
+      const planOut = await tools.get('team_flow_plan').execute({
+        objective: 'Two-wave check',
+        acceptance_criteria: ['both waves complete'],
+        items: [
+          { id: 'W0', subject: 'Wave 0', owner: 'dev1', reviewers: ['rev1'], write_scopes: ['a.js'], definition_of_done: ['ok'] },
+          { id: 'W1', subject: 'Wave 1', owner: 'dev2', reviewers: ['rev1'], blocked_by: ['W0'], write_scopes: ['b.js'], definition_of_done: ['ok'] },
+        ],
+      }, { agent: lead })
+      assert.ok(Array.isArray(planOut.staffed.deferred))
+      assert.ok(planOut.staffed.deferred.some((d) => d.name === 'dev2' && d.kind === 'worker'))
+
+      // 3. Approve W0 and set awaiting checkpoint -> team_flow_report on W1 must throw
+      await store.mutateState(lead, (current) => {
+        current.items[0].status = W.ITEM_STATUS.APPROVED
+        current.items[0].approvedAt = NOW
+        const c = W.evaluateExternalCheckpoint(current, { settings })
+        W.requestExternalCheckpoint(current, c.checkpoint, { now: NOW })
+        return current
+      })
+      await assert.rejects(
+        () => tools.get('team_flow_report').execute({
+          item_id: 'W1',
+          summary: 'tried early report',
+          files: ['b.js'],
+          commands: [{ command: 'node --test', exit_code: 0 }],
+          evidence: ['ok'],
+        }, { agent: dev2 }),
+        /team_flow_report blocked: external review checkpoint is awaiting/,
+      )
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
