@@ -184,6 +184,12 @@ export function classifyDiffRisk({ files = [], diff = null, item = null, setting
     }
   }
 
+  const maxDepth = typeof settings?.maxReviewDepth === 'string' ? settings.maxReviewDepth.trim().toLowerCase() : ''
+  if (REVIEW_DEPTHS.includes(maxDepth) && REVIEW_DEPTHS.indexOf(depth) > REVIEW_DEPTHS.indexOf(maxDepth)) {
+    depth = maxDepth
+    reasons.push(`capped-by-maxReviewDepth(${maxDepth})`)
+  }
+
   const explicitProfile = typeof item?.reviewProfile === 'string' ? item.reviewProfile.trim().toLowerCase() : ''
   let profile = 'code'
   if (REVIEW_PROFILES.includes(explicitProfile)) {

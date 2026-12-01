@@ -261,6 +261,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
    * - `pre_finalize`: run all waves autonomously, then pause once before finalization for an external reviewer.
    */
   externalReviewGate: 'off',
+  /** Skip internal peer reviewers when externalReviewGate is active (rely on host verify + external reviewer). */
+  externalReviewReplacesInternalReview: false,
   /** Maximum workers awake on unfinished items at once; 0 disables the governor. */
   maxActiveWorkers: 0,
   /** Interval in seconds for the liveness watchdog timer (0 disables the timer). */
@@ -307,6 +309,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   parallelReviews: true,
   /** Default review depth when not specified or auto-escalated: 'auto' | 'light' | 'standard' | 'deep'. */
   defaultReviewDepth: 'auto',
+  /** Hard upper bound on resolved review depth: 'auto' (unbounded) | 'light' | 'standard' | 'deep'. */
+  maxReviewDepth: 'auto',
   /** Require explicit dod_checks on deep-depth approvals. */
   strictReviewRubric: false,
   /** Let standard-depth reviewers reuse a matching host-verified snapshot after sampling one check. */
@@ -514,6 +518,7 @@ export function resolveSettings(raw = {}) {
       const mode = readString(config.externalReviewGate, DEFAULT_SETTINGS.externalReviewGate, 24).toLowerCase()
       return mode === 'wave' || mode === 'pre_finalize' ? mode : 'off'
     })(),
+    externalReviewReplacesInternalReview: readBool(config.externalReviewReplacesInternalReview, DEFAULT_SETTINGS.externalReviewReplacesInternalReview),
     maxActiveWorkers: clampInt(config.maxActiveWorkers, DEFAULT_SETTINGS.maxActiveWorkers, 0, 8),
     watchdogIntervalSeconds: clampInt(config.watchdogIntervalSeconds, DEFAULT_SETTINGS.watchdogIntervalSeconds, 0, 3600),
     watchdogMaxIntervalSeconds: clampInt(config.watchdogMaxIntervalSeconds, DEFAULT_SETTINGS.watchdogMaxIntervalSeconds, 30, 3600),
@@ -541,6 +546,10 @@ export function resolveSettings(raw = {}) {
     parallelReviews: readBool(config.parallelReviews, DEFAULT_SETTINGS.parallelReviews),
     defaultReviewDepth: (() => {
       const d = readString(config.defaultReviewDepth, DEFAULT_SETTINGS.defaultReviewDepth, 16).toLowerCase()
+      return d === 'light' || d === 'standard' || d === 'deep' ? d : 'auto'
+    })(),
+    maxReviewDepth: (() => {
+      const d = readString(config.maxReviewDepth, DEFAULT_SETTINGS.maxReviewDepth, 16).toLowerCase()
       return d === 'light' || d === 'standard' || d === 'deep' ? d : 'auto'
     })(),
     strictReviewRubric: readBool(config.strictReviewRubric, DEFAULT_SETTINGS.strictReviewRubric),
@@ -608,6 +617,7 @@ export function runSettings(settings) {
     autoNotifyConverged: settings.autoNotifyConverged,
     autoFinalize: settings.autoFinalize,
     externalReviewGate: settings.externalReviewGate,
+    externalReviewReplacesInternalReview: settings.externalReviewReplacesInternalReview,
     maxActiveWorkers: settings.maxActiveWorkers,
     watchdogIntervalSeconds: settings.watchdogIntervalSeconds,
     watchdogMaxIntervalSeconds: settings.watchdogMaxIntervalSeconds,
@@ -628,6 +638,7 @@ export function runSettings(settings) {
     thinkingDefaultBias: settings.thinkingDefaultBias,
     parallelReviews: settings.parallelReviews,
     defaultReviewDepth: settings.defaultReviewDepth,
+    maxReviewDepth: settings.maxReviewDepth,
     strictReviewRubric: settings.strictReviewRubric,
     reviewReuseHostVerify: settings.reviewReuseHostVerify,
   }

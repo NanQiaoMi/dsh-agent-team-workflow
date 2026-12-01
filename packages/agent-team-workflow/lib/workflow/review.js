@@ -444,6 +444,25 @@ export function applyReviewRespond(state, input) {
     return { item, nextReview: null, nextReviewer: null, nextReviewers: [], escalated: true }
   }
 
+  if (item.needsReview === false) {
+    item.reportSeq = currentReportSeq(item) + 1
+    item.status = ITEM_STATUS.APPROVED
+    item.approvedAt = input.now
+    item.approvedBy = 'self'
+    item.pendingReviewer = null
+    item.pendingReviewers = []
+    state.phase = state.items.every((candidate) => candidate.status === ITEM_STATUS.APPROVED) ? RUN_PHASE.CONVERGED : RUN_PHASE.EXECUTING
+    appendEvent(state, { at: input.now, type: 'item/responded', actor: input.author, detail: `${item.id}: responded to ${input.responses.length} external finding(s)` })
+    state.updatedAt = input.now
+    return {
+      item,
+      nextReview: null,
+      nextReviewer: null,
+      nextReviewers: [],
+      escalated: false,
+    }
+  }
+
   const nonApprovingReviewers = [
     ...new Set(
       currentReviews

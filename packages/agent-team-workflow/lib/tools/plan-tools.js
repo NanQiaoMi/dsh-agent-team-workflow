@@ -107,6 +107,13 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
         const presetApplied = applyWorkflowPreset(runSettings(settings), normalizedItems, rawItems, args.preset)
         const effective = presetApplied.settings
         const items = presetApplied.items
+        const skipInternalReview = effective.externalReviewGate !== 'off' && effective.externalReviewReplacesInternalReview === true
+        if (skipInternalReview) {
+          for (const item of items) {
+            item.needsReview = false
+            item.reviewers = []
+          }
+        }
         const roleAssignments = {}
         const poolNames = []
         const poolEntries = (Array.isArray(args.workers) ? args.workers : []).map((entry) => {
