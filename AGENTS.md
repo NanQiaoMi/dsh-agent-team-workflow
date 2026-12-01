@@ -22,12 +22,12 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
     │   │   ├── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, transcript tail-scan & git-graph subprocess bench (--check)
     │   │   └── summarize-ab-runs.mjs  # Real DSH Live Run A/B summarizer (before/after state.json → median/min–max, ADR-008)
-    │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, scan-devkit.mjs)
+    │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, external-review.mjs, scan-devkit.mjs)
     │   ├── lib/
     │   │   ├── config.js           # Settings resolution, presets, reversible feature switches
     │   │   ├── store.js            # Per-team atomic JSON blackboard (<cwd>/.agentteam/) + locking
     │   │   ├── workflow.js         # Thin barrel facade aggregating lib/workflow/*.js
-    │   │   ├── workflow/           # Domain workflow submodules (constants, plan, review, collaboration, status-and-gates)
+    │   │   ├── workflow/           # Domain workflow submodules (constants, plan, review, collaboration, external-review, status-and-gates)
     │   │   ├── orchestrator.js     # Event-driven dispatcher, stall watchdog, auto-finalize
     │   │   ├── orchestrator/       # Pass internals: notifications, stall, dispatch, convergence, scheduler
     │   │   ├── dispatch-governor.js # Worker dispatch concurrency cap (maxActiveWorkers)
