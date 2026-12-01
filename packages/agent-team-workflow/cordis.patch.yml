@@ -173,4 +173,10 @@
         # Parallel multi-reviewer dispatch & rubric-based review depth (auto | light | standard | deep).
         parallelReviews: true
         defaultReviewDepth: auto
+        # Hard upper bound on resolved review depth: auto (unbounded) | light | standard | deep.
+        maxReviewDepth: auto
+        # External review checkpoint mode: off (standalone DSH autonomy) | wave | pre_finalize.
+        externalReviewGate: off
+        # Skip internal peer reviewers when externalReviewGate is active (rely on host verify + external reviewer).
+        externalReviewReplacesInternalReview: false
         strictReviewRubric: false

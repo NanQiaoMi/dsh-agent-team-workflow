@@ -1,0 +1,60 @@
+# Agent Team Workflow — Antigravity x DSH Cross-Model Collaboration Template.
+#
+# Use this template for `headless-team` when an external chief architect /
+# reviewer (e.g. Antigravity) governs wave boundaries via `external-review.mjs`
+# and performs deep cross-model reviews, while DSH focuses on fast execution.
+- insert:
+    - id: agent-team-workflow
+      name: '@local/dsh-agent-team-workflow'
+      config:
+        artifactsDir: .agentteam
+        writeArtifacts: true
+        stateReadCache: true
+        routeCaching: true
+        richToolPresentation: false
+        suppressNoOpWakeups: true
+        autoConcludeTerminalTools: true
+        toolSurfaceStrategy: stable
+        compactToolHistory: true
+        briefContextDigest: true
+        structuredFailureDiagnostics: true
+        orphanWorktreeGc: true
+        injectPolicy: true
+        maxReviewRounds: 2
+        maxParallelItems: 4
+        maxItems: 12
+        workerContext: fresh
+        strictScopes: false
+        strictContracts: false
+        enforceWriteScopes: true
+        allowScopeOverlap: false
+        autoNotify: true
+        requireReviewEvidence: true
+        proposalTimeoutMinutes: 15
+        autoStaff: true
+        hostVerifyOnReport: true
+        verifyCache: true
+        autoOrchestrate: true
+        autoWakeUnblocked: true
+        autoWakeReviewers: true
+        autoNotifyConverged: true
+        autoFinalize: true
+        eventDrivenOrchestrator: true
+        lazyStaffing: true
+        statusView: brief
+        archiveApprovedItems: true
+        presetToolPruning: true
+        legacyAllTools: false
+        roleToolScoping: true
+        leadStageToolPruning: true
+        preReportCheck: true
+        nitTolerance: true
+        reviewReuseHostVerify: true
+        thinkingRouting: auto
+        thinkingDefaultBias: low
+        parallelReviews: true
+        defaultReviewDepth: light
+        maxReviewDepth: light
+        externalReviewGate: wave
+        externalReviewReplacesInternalReview: true
+        strictReviewRubric: false

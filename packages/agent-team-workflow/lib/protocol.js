@@ -87,8 +87,11 @@ Peer & communication rules:
   const planFirstNote = settings?.planFirst === true
     ? '\n- **Plan-first.** Require `team_flow_plan_approval` sign-off before execution unless `autoApprovePlan` is enabled.'
     : ''
+  const skipInternalHint = settings?.externalReviewReplacesInternalReview === true
+    ? ' Internal peer reviewers are skipped; rely on host/worker verification plus the external gate.'
+    : ''
   const externalReviewNote = settings?.externalReviewGate && settings.externalReviewGate !== 'off'
-    ? `\n- **External review gate (${settings.externalReviewGate}).** When paused (\`[EXTERNAL_REVIEW_PAUSED]\` or \`external_review.status==="awaiting"\`), stop dispatching downstream waves, report the paused items and checkpoint, and end your turn.`
+    ? `\n- **External review gate (${settings.externalReviewGate}).** Use \`team_flow_status {view:"brief", since_rev}\`; do not re-read full source files or re-run tests workers already verified.${skipInternalHint} When paused (\`[EXTERNAL_REVIEW_PAUSED]\` or \`external_review.status==="awaiting"\`), stop dispatching downstream waves, report paused items and checkpoint, and end your turn.`
     : ''
 
   return `## Agent Team Workflow

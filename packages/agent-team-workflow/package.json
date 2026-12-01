@@ -26,6 +26,7 @@
     "lib/**/*.js",
     "lib/templates/*.json",
     "cordis.patch.yml",
+    "cordis.agy-collab.patch.yml",
     "locale/*.json",
     "icon.svg",
     "README.md"
