@@ -208,16 +208,16 @@ Lead 会 `team_flow_plan` → 用返回的 spawn 简报 spawn 队友 → worker 
       <sub><b>计划审批与收敛状态</b> · Plan-First 审批徽章（待批/已批）与全波次收尾概览</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/worktree-member-drawer.png" alt="Worktree 隔离与成员详情" />
+      <img src="docs/images/graceful-shutdown-interrupt.png" alt="优雅关闭与成员中断轨迹" />
       <br />
-      <sub><b>Worktree 隔离与成员详情</b> · 独立分支提交哈希、验证记录与最近活动时间线</sub>
+      <sub><b>优雅关闭与成员中断</b> · <code>[SHUTDOWN]</code> 指令下发、成员中断状态与工具调用轨迹</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/images/sandbox-denial-detail.png" alt="只读角色工具沙箱拦截详情" />
+      <img src="docs/images/sandbox-observer-probe.png" alt="只读角色沙箱探针验证" />
       <br />
-      <sub><b>沙箱拦截与工具审计</b> · 只读角色调用 <code>write</code> 被拒的原始返回与对话工具轨迹</sub>
+      <sub><b>只读角色沙箱探针</b> · <code>observer</code> 角色调用 <code>write</code> 被工具层拦截并记录探针结论</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/images/review-findings-gate.png" alt="评审发现分级处置" />
