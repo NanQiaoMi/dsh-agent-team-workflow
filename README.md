@@ -177,6 +177,61 @@ Lead 会 `team_flow_plan` → 用返回的 spawn 简报 spawn 队友 → worker 
       <sub><b>原生工具沙箱拦截</b> · 只读角色尝试写操作时被 <code>ctx.tools.guard()</code> 实时阻断</sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/active-agents.png" alt="并行活跃成员与依赖流" />
+      <br />
+      <sub><b>并行活跃成员与依赖流</b> · 多名执行者并发推进，<code>blockedBy</code> 依赖状态实时联动</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/topology-6members.png" alt="6 成员大规模协作拓扑" />
+      <br />
+      <sub><b>大规模团队协作拓扑</b> · 6 成员 / 8 工作项并发分工与交叉评审角标映射</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/item-detail-drawer.png" alt="工作项详情抽屉" />
+      <br />
+      <sub><b>工作项详情抽屉</b> · 完整展示 DoD 完成定义、写范围边界、交付摘要与评审记录</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/collab-channel-proposals.png" alt="协作频道与提案投票" />
+      <br />
+      <sub><b>对等协作与提案投票</b> · 成员直连问答、DoD 提案法定人数表决与六类门禁通过</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/plan-badges-final.png" alt="计划审批徽章与收敛状态" />
+      <br />
+      <sub><b>计划审批与收敛状态</b> · Plan-First 审批徽章（待批/已批）与全波次收尾概览</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/worktree-member-drawer.png" alt="Worktree 隔离与成员详情" />
+      <br />
+      <sub><b>Worktree 隔离与成员详情</b> · 独立分支提交哈希、验证记录与最近活动时间线</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/sandbox-denial-detail.png" alt="只读角色工具沙箱拦截详情" />
+      <br />
+      <sub><b>沙箱拦截与工具审计</b> · 只读角色调用 <code>write</code> 被拒的原始返回与对话工具轨迹</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/review-findings-gate.png" alt="评审发现分级处置" />
+      <br />
+      <sub><b>评审 Findings 分级处置</b> · <code>minor</code> / <code>nit</code> 缺陷结构化记录、作者回应与门禁确认</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/images/events-timeline.png" alt="黑板事件流与状态筛选" />
+      <br />
+      <sub><b>黑板事件流与筛选</b> · 按全部 / 评审 / 升级 / 修复 / 交付分类回放团队运行全生命周期</sub>
+    </td>
+  </tr>
 </table>
 
 ## 插件配置（`cordis.patch.yml` 的 `config`）
