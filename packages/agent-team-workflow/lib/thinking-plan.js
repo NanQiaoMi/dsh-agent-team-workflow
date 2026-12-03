@@ -9,6 +9,7 @@
 
 import { ITEM_STATUS, pendingReviewFor, RUN_PHASE } from "./workflow.js"
 import { computeBudgetPressure } from "./thinking-effort.js"
+import { resolveMemberRole } from "./member-role.js"
 
 export const THINKING_TIERS = Object.freeze(['off', 'low', 'medium', 'high', 'max'])
 export const ITEM_COMPLEXITIES = Object.freeze(['trivial', 'normal', 'complex'])
@@ -73,12 +74,14 @@ function selectBasePlan({ membership, state, settings }) {
   const pendingReviewItem = items.find((it) => pendingReviewFor(it, memberName) !== null) ?? null
 
   const assignedRole = typeof state?.roleAssignments?.[memberName] === 'string' ? state.roleAssignments[memberName] : ''
+  // The active item decides first; otherwise the board-level role (shared with
+  // the prompt policy and tool matrix) keeps an idle reviewer a reviewer and a
+  // finished owner an implementer instead of the runtime's generic `teammate`.
   const resolvedRole =
     assignedRole ||
     primaryOwned?.role ||
     (pendingReviewItem !== null ? 'reviewer' : '') ||
-    membership?.role ||
-    'implementer'
+    resolveMemberRole(membership, state, { fallback: 'implementer' })
 
   const roleConfig = settings?.roles?.[resolvedRole] ?? {}
   const explicitRoleTier =
@@ -140,6 +143,12 @@ function selectBasePlan({ membership, state, settings }) {
       }
     }
     if (!state || state.phase === RUN_PHASE.PLANNED) {
+      // A committed run with items means planning is done: until the first
+      // report moves the phase on, the Lead only staffs and waits.
+      const planned = state !== null && state !== undefined && Array.isArray(state.items) && state.items.length > 0
+      if (planned && settings?.leadDowngradeAfterPlan !== false) {
+        return { tier: 'low', bias: 'low', ...modelMeta, role: resolvedRole, stage: 'coordinate', itemId: null, reason: 'lead-coordinate-after-plan' }
+      }
       return { tier: 'high', bias: 'high', ...modelMeta, role: resolvedRole, stage: 'plan', itemId: null, reason: 'lead-plan' }
     }
     if (state.phase === RUN_PHASE.CONVERGED || state.phase === RUN_PHASE.FINALIZED) {

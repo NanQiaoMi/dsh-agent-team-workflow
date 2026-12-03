@@ -21,6 +21,9 @@
         suppressNoOpWakeups: true
         # Let report/review end the caller's turn when nothing else needs them; opt-in until live-verified.
         autoConcludeTerminalTools: false
+        # Lead quiescence: with autoOrchestrate on, tell the Lead to end its turn
+        # instead of polling, and end its turn after an auto-staffed plan / finalize.
+        leadQuiescence: true
         # Tool surface: stable (full role matrix once), dynamic (stage-pruned), defer (cold tools via deferLoading).
         toolSurfaceStrategy: stable
         # Replace over-threshold read-only results with a compact stub at creation time.
@@ -167,9 +170,17 @@
         # Require at least one minor/major finding for request_changes (pure nit requests are rejected).
         nitTolerance: true
         # Let standard-depth reviewers reuse a matching host-verified snapshot after sampling one check.
-        reviewReuseHostVerify: false
+        reviewReuseHostVerify: true
+        # Start a downstream item once its unapproved dependencies are in review with a passing host verify (reporting still waits for approval).
+        earlyDownstreamStart: false
+        # Approve auto-classified light items (no high-risk file, host verify passed) without a peer review.
+        autoApproveLowRisk: false
+        # Split one reviewer's same-wave items across up to N reviewers at plan time (1 = no split).
+        reviewerFanout: 1
         thinkingRouting: auto
         thinkingDefaultBias: low
+        # Lead plans at the high tier only until a run exists, then coordinates at low (escalations still raise it).
+        leadDowngradeAfterPlan: true
         # Parallel multi-reviewer dispatch & rubric-based review depth (auto | light | standard | deep).
         # Single-worker fast path: one worker owns every item and a passing host verify replaces peer review (preset "fast-path" turns it on per run).
         fastPath: false

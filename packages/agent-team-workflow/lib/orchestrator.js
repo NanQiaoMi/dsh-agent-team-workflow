@@ -19,6 +19,8 @@
  */
 
 import {
+  dependenciesAllowStart,
+  earlyStartDependencies,
   evaluateExternalCheckpoint,
   isItemBlockedByExternalReview,
   ITEM_STATUS,
@@ -52,7 +54,7 @@ import { runConvergencePhase } from './orchestrator/convergence.js'
  * @param options - `{ ctx, store, settings, tokenUsage }`
  * @returns orchestrator interface.
  */
-export function createOrchestrator({ ctx, roster = null, store, settings, tokenUsage = () => null, thinkingRouter = null, surfaceMetrics = null, now = () => Date.now() }) {
+export function createOrchestrator({ ctx, roster = null, store, settings, tokenUsage = () => null, thinkingRouter = null, surfaceMetrics = null, usageLedger = null, now = () => Date.now() }) {
   roster = roster ?? createRoster({ ctx })
   if (!settings?.autoOrchestrate) {
     return {
@@ -72,6 +74,9 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
   // time so reliability metrics can report orchestrator pressure without
   // writing an event on every pass.
   const metrics = { reconcilePasses: 0, reconcileDurationMs: 0, dispatchSuppressed: 0 }
+  // `${teamId}:${itemId}` of items dispatched under earlyDownstreamStart; the
+  // first pass that sees all their dependencies approved sends a release notice.
+  const earlyStarted = new Set()
 
   /** @returns a defensive copy of the process-level orchestrator counters. */
   function metricsSnapshot() {
@@ -98,7 +103,9 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
   function readUsage(members, state = null, extras = {}) {
     const read = typeof tokenUsage === 'function' ? tokenUsage() : null
     if (typeof read !== 'function') return null
-    return computeUsage({ members, read, state, metrics: surfaceMetrics, ...extras })
+    const teamId = extras.teamId ?? state?.teamId ?? null
+    const ledger = teamId === null ? null : (usageLedger?.entries?.(teamId, state?.runId) ?? null)
+    return computeUsage({ members, read, state, metrics: surfaceMetrics, ledger, ...extras })
   }
 
   async function sendNotice(root, target, message) {
@@ -235,11 +242,6 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
       return { actionsTaken, converged: false, awaitingExternalReview: true }
     }
 
-    // Set of approved item IDs
-    const approvedIds = new Set(
-      state.items.filter((it) => it.status === ITEM_STATUS.APPROVED).map((it) => it.id),
-    )
-
     // Provision every newly unblocked worktree in one batch before dispatch.
     // This keeps one state mutation for the whole wave instead of one per item
     // and avoids re-reading the state after each add.
@@ -255,8 +257,7 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
         if (isItemBlockedByExternalReview(state, item, { settings })) continue
         if (typeof item.owner !== 'string' || item.owner.length === 0) continue
         if (item.git?.worktreePath) continue
-        const blockers = Array.isArray(item.blockedBy) ? item.blockedBy : []
-        if (!blockers.every((bid) => approvedIds.has(bid))) continue
+        if (!dependenciesAllowStart(state, item)) continue
         needsWorktree.push(item.id)
       }
       if (needsWorktree.length > 0) {
@@ -302,22 +303,47 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
     // Per-member queue so multiple unblocked/review assignments coalesce into 1 digest
     const queuedDispatches = new Map()
     const enqueueDispatch = (targetName, entry) => {
-      if (entry.kind === 'wake-worker' && !workerGovernor.acquire(targetName)) return
+      if (entry.kind === 'wake-worker' && !workerGovernor.acquire(targetName)) return false
       const list = queuedDispatches.get(targetName) ?? []
       list.push(entry)
       queuedDispatches.set(targetName, list)
+      return true
     }
 
     // 1. Check unblocked tasks and wake or lazy-spawn assigned workers
     if (settings.autoWakeUnblocked) {
       for (const item of state.items) {
         const blockers = Array.isArray(item.blockedBy) ? item.blockedBy : []
-        const isUnblocked = blockers.every((bid) => approvedIds.has(bid))
+        const isUnblocked = dependenciesAllowStart(state, item)
+        const earlyFrom = isUnblocked ? earlyStartDependencies(state, item).map((dependency) => dependency.id) : []
+        const earlyKey = `${teamId}:${item.id}`
+        const earlyNote = earlyFrom.length > 0
+          ? `\n\nEarly start: upstream ${earlyFrom.join(', ')} is still in review (host verify passed)${item.git?.worktreePath ? ' and its branch is merged into your worktree' : ''}. Build on it now; team_flow_report is accepted only after ${earlyFrom.join(', ')} is approved. If you finish first, end your turn: you will be told when to report.`
+          : ''
 
         if ((item.status === ITEM_STATUS.PENDING || item.status === ITEM_STATUS.CHANGES_REQUESTED) && isUnblocked) {
           if (isItemBlockedByExternalReview(state, item, { settings })) continue
           if (item.owner && typeof item.owner === 'string' && item.owner.length > 0) {
             const m = memberMap.get(item.owner)
+            // An early-started worker waits for its upstream approval; do not
+            // re-wake it on unrelated revisions, and tell it once to report.
+            if (earlyFrom.length > 0 && earlyStarted.has(earlyKey)) continue
+            if (earlyFrom.length === 0 && earlyStarted.has(earlyKey) && item.status === ITEM_STATUS.PENDING && item.report === null) {
+              if (m && m.status === 'inactive' && !alreadySentForRev(teamId, 'release-worker', item.owner, item.id, stateRev)) {
+                enqueueDispatch(item.owner, {
+                  kind: 'release-worker',
+                  itemId: item.id,
+                  progress: itemProgressFingerprint(item),
+                  message: `[DEPENDENCY_APPROVED] Every dependency of ${item.id} "${item.subject}" is now approved. Finish or re-check your work${item.git?.worktreePath ? ' in your worktree (the host merges the latest run branch before your merge)' : ''} and call team_flow_report now. Do NOT call team_flow_status.`,
+                  shortLine: `[REPORT] ${item.id} dependencies approved`,
+                  detailSnippet: `Dependencies approved: ${blockers.join(', ')}`,
+                  actionRecord: { type: 'release-worker', target: item.owner, itemId: item.id },
+                })
+              }
+              earlyStarted.delete(earlyKey)
+              continue
+            }
+
             const scopes = Array.isArray(item.writeScopes) && item.writeScopes.length > 0
               ? item.writeScopes.join(', ')
               : '(entire workspace)'
@@ -347,7 +373,7 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
                   ? ''
                   : await buildWorkspaceQuickMap({ cwd: store.workingDir(root), item }).catch(() => '')
                 const brief = renderWorkerBrief(state, item, reviewing, state.settings?.workerContext ?? settings.workerContext, { workspaceMap })
-                const handoffNote = upstreamHandoffs.length > 0 ? `\n\nUpstream handoffs:\n${upstreamHandoffs.map((h) => `  - ${h}`).join('\n')}` : ''
+                const handoffNote = `${upstreamHandoffs.length > 0 ? `\n\nUpstream handoffs:\n${upstreamHandoffs.map((h) => `  - ${h}`).join('\n')}` : ''}${earlyNote}`
                 await tryLazySpawn({
                   name: item.owner,
                   kind: 'lazy-spawn-worker',
@@ -357,6 +383,7 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
                   context: brief.context,
                   role,
                 })
+                if (earlyFrom.length > 0) earlyStarted.add(earlyKey)
               }
               continue
             }
@@ -385,12 +412,12 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
                   const handoffInfo = upstreamHandoffs.length > 0
                     ? `\nUpstream handoffs:\n${upstreamHandoffs.map((h) => `  - ${h}`).join('\n')}`
                     : ''
-                  msg = `[AUTO_DISPATCH] Task ${item.id} "${item.subject}" is ready and unblocked.${wt} The backing task has been automatically claimed for you. Declared write scopes: ${scopes}.${dod}${handoffInfo}\n\nDo NOT call team_flow_status or claim again. Start work directly inside your worktree, verify with real commands, and call team_flow_report when done.`
+                  msg = `[AUTO_DISPATCH] Task ${item.id} "${item.subject}" is ready and unblocked.${wt} The backing task has been automatically claimed for you. Declared write scopes: ${scopes}.${dod}${handoffInfo}\n\nDo NOT call team_flow_status or claim again. Start work directly inside your worktree, verify with real commands, and call team_flow_report when done.${earlyNote}`
                   shortLine = `[TASK] ${item.id} "${item.subject}" (scope: ${scopes})${wt}`
                   detailSnippet = `${dod.trim()}${handoffInfo}`.slice(0, 600) || `Scope: ${scopes}`
                 }
 
-                enqueueDispatch(item.owner, {
+                const queued = enqueueDispatch(item.owner, {
                   kind: 'wake-worker',
                   itemId: item.id,
                   progress: itemProgressFingerprint(item),
@@ -399,6 +426,7 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
                   detailSnippet,
                   actionRecord: { type: 'wake-worker', target: item.owner, itemId: item.id, isRework },
                 })
+                if (queued && earlyFrom.length > 0) earlyStarted.add(earlyKey)
               } else if (alreadySentForRev(teamId, 'wake-worker', item.owner, item.id, stateRev)) {
                 await maybeHandleStall({
                   action: 'wake-worker',

@@ -32,7 +32,9 @@ import { scopeGuardReason } from './lib/scope-guard.js'
 import { createOrchestrator } from './lib/orchestrator.js'
 import { filterToolsByRole, resolveAllowedToolNames, resolveFullRoleToolNames } from './lib/tool-matrix.js'
 import { createThinkingRouter } from './lib/thinking-router.js'
+import { createUsageLedger } from './lib/telemetry.js'
 import { pendingReviewFor } from './lib/workflow.js'
+import { resolveMemberRole } from './lib/member-role.js'
 
 export const name = 'agent-team-workflow'
 
@@ -63,6 +65,34 @@ export function apply(ctx, config = {}) {
   const surfaceStrategy = settings.toolSurfaceStrategy
   const surfaceMetrics = { toolSurfaceMutations: 0, surfaceStrategy }
 
+  // Per-member token ledger: the Host projection is only readable while a
+  // session is live, so members are sampled on every status transition and
+  // right before disposal; usage capture merges these samples (P0).
+  const usageLedger = createUsageLedger()
+  const ledgerKeys = new Map()
+  const sampleUsage = (agent) => {
+    if (agent === null || agent === undefined) return
+    let key = null
+    try {
+      const membership = roster.tryMembership(agent)
+      if (membership !== undefined) {
+        let runId = null
+        try {
+          runId = store.peekCachedState?.(agent)?.runId ?? null
+        } catch {
+          runId = null
+        }
+        key = { teamId: store.teamIdOf(agent), runId, member: { name: membership.name, role: membership.role } }
+        ledgerKeys.set(agent.id, key)
+      }
+    } catch {
+      key = null
+    }
+    key = key ?? ledgerKeys.get(agent.id) ?? null
+    if (key === null) return
+    usageLedger.sample(key.teamId, key.runId, key.member, agent, tokenUsage)
+  }
+
   const thinkingRouter = createThinkingRouter({
     ctx,
     roster,
@@ -70,8 +100,9 @@ export function apply(ctx, config = {}) {
     settings,
     resolveModelInfo: () => resolveModelInfoFn,
     tokenUsage: () => tokenUsage,
+    usageLedger,
   })
-  const orchestrator = createOrchestrator({ ctx, roster, store, settings, tokenUsage: () => tokenUsage, thinkingRouter, surfaceMetrics })
+  const orchestrator = createOrchestrator({ ctx, roster, store, settings, tokenUsage: () => tokenUsage, thinkingRouter, surfaceMetrics, usageLedger })
   const installed = new Map()
 
   const computeDuties = (membership, state) => {
@@ -89,17 +120,14 @@ export function apply(ctx, config = {}) {
   }
 
   /**
-   * The role used for protocol text and the tool matrix: a run-level
-   * assignment wins over the runtime's member role, so `team_flow_plan`'s
-   * `entries[].role` still shapes a member's surface on this runtime.
+   * The role used for protocol text and the tool matrix. The runtime reports
+   * every member as `teammate`, so the board decides (lib/member-role.js):
+   * explicit assignment, then owned items, then reviewer duty.
    * @param membership - Team identity `{ name, role }`.
    * @param state - cached run state, or null.
    * @returns the effective role name.
    */
-  const roleOf = (membership, state) => {
-    const assigned = state?.roleAssignments?.[membership.name]
-    return typeof assigned === 'string' && assigned.length > 0 ? assigned : membership.role
-  }
+  const roleOf = (membership, state) => resolveMemberRole(membership, state)
 
   let tools = []
 
@@ -123,7 +151,9 @@ export function apply(ctx, config = {}) {
       }
     }
     const duties = computeDuties(membership, state)
-    const memberRole = roleOf(membership, state)
+    // The role is fixed at install (it also chose the prompt policy); duties
+    // picked up later only add tools, they never switch the base matrix.
+    const memberRole = entry.role ?? roleOf(membership, state)
     const allowedNames = resolveAllowedToolNames({
       role: memberRole,
       duties,
@@ -202,6 +232,7 @@ export function apply(ctx, config = {}) {
     thinkingRouter,
     refreshMemberTools,
     surfaceMetrics,
+    usageLedger,
   })
 
   // Start autonomous watchdog timer
@@ -216,6 +247,7 @@ export function apply(ctx, config = {}) {
   if (typeof ctx.on === 'function') {
     ctx.on('agent/status', ({ agent, status }) => {
       if (!installed.has(agent)) maybeInstall(agent)
+      sampleUsage(agent)
       if (status !== 'idle') return
       if (roster.tryMembership(agent) === undefined) return
       orchestrator.scheduleReconcile(agent)
@@ -277,7 +309,7 @@ export function apply(ctx, config = {}) {
     )
 
     const { dispose, toolDisposers } = install(agent, ctx, { settings, tools: scopedTools, store, policy, thinkingRouter })
-    installed.set(agent, { dispose, toolDisposers })
+    installed.set(agent, { dispose, toolDisposers, role: memberRole })
     // Warm the prompt-context summary so the first step already sees the run
     // instead of waiting for the member to call a tool. Best effort: a missing
     // or unreadable board is not an installation failure.
@@ -292,6 +324,9 @@ export function apply(ctx, config = {}) {
   for (const agent of ctx.agents.list()) maybeInstall(agent)
   ctx.on('agent/created', ({ agent }) => maybeInstall(agent))
   ctx.on('agent/disposed', ({ agent }) => {
+    // Disposal fires before the session detaches: last chance to read usage.
+    sampleUsage(agent)
+    ledgerKeys.delete(agent?.id)
     disposeEntry(installed.get(agent))
     installed.delete(agent)
     thinkingRouter.clearAgent(agent.id)

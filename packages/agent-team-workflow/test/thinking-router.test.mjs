@@ -458,7 +458,8 @@ test('selectThinkingPlan downgrades non-blocking turns at >= 80% token budget wh
   const downgradedLeadPlan = selectThinkingPlan({
     membership: { name: 'lead', role: 'lead' },
     state: makeState([complexItem], { phase: W.RUN_PHASE.PLANNED }),
-    settings,
+    // Keep the planning tier after the plan so budget pressure is what lowers it.
+    settings: { ...settings, leadDowngradeAfterPlan: false },
     usage: usage80,
   })
   assert.equal(downgradedLeadPlan.tier, 'low')

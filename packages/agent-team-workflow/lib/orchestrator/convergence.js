@@ -7,7 +7,7 @@
  * worktree cleanup) and the "converged, please finalize" notice.
  */
 
-import { appendEvent, evaluateExternalCheckpoint, evaluateGates, ITEM_STATUS, requestExternalCheckpoint, RUN_PHASE } from '../workflow.js'
+import { appendEvent, evaluateExternalCheckpoint, evaluateGates, isLeadQuiescent, ITEM_STATUS, requestExternalCheckpoint, RUN_PHASE } from '../workflow.js'
 import { renderReportMarkdown } from '../protocol.js'
 import {
   autoCleanupRunWorktrees,
@@ -263,7 +263,10 @@ export async function runConvergencePhase({
 
       const leadMember = members.find((m) => m.role === 'lead') ?? { name: 'lead' }
       const reportNotice = reportPath ? ` Final report written to ${reportPath}.` : ''
-      const msg = `[TEAM_FINALIZED] All ${state.items.length} work items in run "${state.runId}" are approved and all quality gates have passed! The run has been automatically finalized.${reportNotice}`
+      const quietTail = isLeadQuiescent(state.settings ?? settings)
+        ? ' No reply or tool call is needed: do not call team_flow_gate again. Summarize the deliverable for the user and end your turn.'
+        : ''
+      const msg = `[TEAM_FINALIZED] All ${state.items.length} work items in run "${state.runId}" are approved and all quality gates have passed! The run has been automatically finalized.${reportNotice}${quietTail}`
       await sendNotice(root, leadMember.name, msg)
 
       return { converged: true, terminal: { actionsTaken, converged: true, finalized: true } }

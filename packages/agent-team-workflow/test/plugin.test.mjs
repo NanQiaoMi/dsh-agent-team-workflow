@@ -963,3 +963,91 @@ test('slimmed tool schemas meet v2.2 budgets for lead and worker', () => {
   assert.ok(leadBytes <= 19000, `expected tools.lead <= 19000 bytes, got ${leadBytes}`)
   assert.ok(workerBytes <= 11000, `expected tools.worker <= 11000 bytes, got ${workerBytes}`)
 })
+
+test('P1: members spawned after the plan get the Worker or Reviewer protocol, not the generic one', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createContext(cwd)
+    apply(harness.ctx, { watchdogIntervalSeconds: 0 })
+    try {
+      const planTool = harness.tools.find((entry) => entry.agent === harness.lead.id && entry.name === 'team_flow_plan')
+      await planTool.definition.execute(
+        {
+          objective: 'P1 role resolution',
+          acceptance_criteria: ['Done'],
+          items: [{ id: 'W1', subject: 'Change', owner: 'builder', write_scopes: ['src/'], definition_of_done: ['done'], reviewers: ['checker'] }],
+        },
+        { agent: harness.lead, signal: new AbortController().signal },
+      )
+      const spawn = (name) => {
+        const agent = { id: `session-${name}`, session: { id: `session-${name}` } }
+        agent.ctx = harness.scopedFor(agent)
+        harness.membership.set(agent.id, { root: harness.lead, id: agent.id, name, role: 'teammate' })
+        harness.ctx.emit('agent/created', { agent })
+        return agent
+      }
+      const builder = spawn('builder')
+      const checker = spawn('checker')
+      const policyOf = (agent) => harness.sections.find((entry) => entry.agent === agent.id)?.text ?? ''
+      assert.match(policyOf(builder), /Worker Protocol/)
+      assert.match(policyOf(checker), /Reviewer Protocol/)
+      assert.doesNotMatch(policyOf(checker), /Plan & Staff \(Lead only\)/)
+      const checkerTools = harness.tools.filter((entry) => entry.agent === checker.id).map((entry) => entry.name)
+      assert.ok(checkerTools.includes('team_flow_review_submit'), 'the reviewer surface includes review submission')
+    } finally {
+      for (const dispose of harness.effects) {
+        if (typeof dispose === 'function') dispose()
+      }
+    }
+  })
+})
+
+test('P0: a disposed member keeps its token usage in the gate capture', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createContext(cwd)
+    const tokens = (input, output) => ({ uncachedInputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0 })
+    const live = new Map([
+      [harness.lead.session.id, tokens(1000, 100)],
+      [harness.teammate.session.id, tokens(200, 20)],
+    ])
+    harness.ctx.sessionProjections = {
+      stateOf(session, key) {
+        if (key !== 'tokenUsage') return null
+        if (!live.has(session?.id)) throw new Error('session detached')
+        return live.get(session.id)
+      },
+    }
+    // The gate resolves live members through ctx.agents.get.
+    harness.ctx.agents.get = (id) => [harness.lead, harness.teammate].find((agent) => agent.id === id)
+    apply(harness.ctx, { watchdogIntervalSeconds: 0 })
+    try {
+      const toolOf = (name) => harness.tools.find((entry) => entry.agent === harness.lead.id && entry.name === name)
+      const signal = new AbortController().signal
+      await toolOf('team_flow_plan').definition.execute(
+        {
+          objective: 'P0 usage coverage',
+          acceptance_criteria: ['Done'],
+          items: [{ id: 'W1', subject: 'Change', owner: 'worker', write_scopes: ['src/'], definition_of_done: ['done'], reviewers: ['lead'] }],
+        },
+        { agent: harness.lead, signal },
+      )
+
+      harness.ctx.emit('agent/status', { agent: harness.teammate, status: 'running' })
+      live.set(harness.teammate.session.id, tokens(500, 50))
+      // Disposal fires before the session detaches; afterwards it is unreadable.
+      harness.ctx.emit('agent/disposed', { agent: harness.teammate })
+      live.delete(harness.teammate.session.id)
+
+      await toolOf('team_flow_gate').definition.execute({}, { agent: harness.lead, signal })
+      const teamId = harness.lead.id.replace(/[^A-Za-z0-9._-]/g, '_')
+      const state = JSON.parse(await readFile(join(cwd, '.agentteam', 'teams', teamId, 'state.json'), 'utf8'))
+      assert.deepEqual(state.usage.members.worker, { ...tokens(500, 50), cacheHitRatio: 0 }, 'the last pre-disposal sample is kept')
+      assert.equal(state.usage.members.lead.uncachedInputTokens, 1000)
+      assert.equal(state.usage.coverage.complete, true)
+      assert.deepEqual(state.usage.coverage.fromLedger, ['worker'])
+    } finally {
+      for (const dispose of harness.effects) {
+        if (typeof dispose === 'function') dispose()
+      }
+    }
+  })
+})

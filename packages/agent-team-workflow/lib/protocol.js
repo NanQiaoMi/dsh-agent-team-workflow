@@ -6,7 +6,7 @@
  * prose, separate from the state machine that enforces it.
  */
 
-import { outstandingReviewers, pendingReview, submittedRounds, unresolvedFindings } from './workflow.js'
+import { isLeadQuiescent, outstandingReviewers, pendingReview, submittedRounds, unresolvedFindings } from './workflow.js'
 import { classifyDiffRisk, renderReviewRubric } from './review-policy.js'
 import { computeReliabilityMetrics } from './telemetry.js'
 import { normalizeVerifyCommands } from './verify-command.js'
@@ -87,6 +87,9 @@ Peer & communication rules:
   const planFirstNote = settings?.planFirst === true
     ? '\n- **Plan-first.** Require `team_flow_plan_approval` sign-off before execution unless `autoApprovePlan` is enabled.'
     : ''
+  const quietLeadNote = isLeadQuiescent(settings)
+    ? '\n- **Stay idle between decisions (Lead).** The orchestrator dispatches, wakes and nudges members. After planning, end your turn; do not poll with `wait_agent` or `team_flow_status`. You are messaged only for escalations, arbitration, gate/integration failures, budget alerts and finalization.'
+    : ''
   const externalReviewNote = settings?.externalReviewGate && settings.externalReviewGate !== 'off'
     ? `\n- **External review gate (${settings.externalReviewGate}).** When paused (\`[EXTERNAL_REVIEW_PAUSED]\` or \`external_review.status==="awaiting"\`), stop dispatching downstream waves, report the paused items and checkpoint, and end your turn.`
     : ''
@@ -99,7 +102,7 @@ Phases and ownership:
 - **Plan & Staff (Lead only).** \`team_flow_plan\` decomposes the goal into items (disjoint \`write_scopes\` per wave, DoD, dependencies, independent reviewers). Spawn teammates with the exact returned brief (\`context: "${settings?.workerContext ?? 'fresh'}"\`); refill waves via \`team_flow_staff\`.
 - **Execute & Report.** Owners work strictly in declared \`write_scopes\` and submit \`team_flow_report\` with changed \`files\`, \`commands\` (integer \`exit_code\`), and quoted \`evidence\`.
 - **Review & Respond.** Reviewers inspect real files/diffs and submit \`team_flow_review_submit\` with severity-tagged findings and \`evidence_checked\`. Authors answer every finding via \`team_flow_review_respond\` (\`fixed|rebut|accepted_risk\`); max rounds: ${settings?.maxReviewRounds ?? 2}. Rebutted blockers or exhausted rounds escalate to Lead.
-- **Gate & Finalize (Lead only).** \`team_flow_gate\` enforces reports, evidence, approvals, resolved findings, scope discipline, and cleared blockers before finalizing.${gitNote}${planFirstNote}${externalReviewNote}
+- **Gate & Finalize (Lead only).** \`team_flow_gate\` enforces reports, evidence, approvals, resolved findings, scope discipline, and cleared blockers before finalizing.${gitNote}${planFirstNote}${externalReviewNote}${quietLeadNote}
 
 Peer collaboration:
 - \`team_flow_talk\`: direct peer/team channel. \`team_flow_read\`: inbox (proposals, open queue, review invites, handoffs).
