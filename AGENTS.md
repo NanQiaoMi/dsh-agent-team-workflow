@@ -27,7 +27,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── config.js           # Settings resolution, presets, reversible feature switches
     │   │   ├── store.js            # Per-team atomic JSON blackboard (<cwd>/.agentteam/) + locking
     │   │   ├── workflow.js         # Thin barrel facade aggregating lib/workflow/*.js
-    │   │   ├── workflow/           # Domain workflow submodules (constants, plan, review, collaboration, external-review, status-and-gates)
+    │   │   ├── workflow/           # Domain workflow submodules (constants, plan, review, collaboration, external-review, status-and-gates, template)
     │   │   ├── orchestrator.js     # Event-driven dispatcher, stall watchdog, auto-finalize
     │   │   ├── orchestrator/       # Pass internals: notifications, stall, dispatch, convergence, scheduler
     │   │   ├── dispatch-governor.js # Worker dispatch concurrency cap (maxActiveWorkers)
@@ -43,6 +43,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── integration-gate.js # Post-merge integration verification + persisted gate record
     │   │   ├── worktree-gc.js      # Orphan worktree registration prune, stale .tmp sweep, conflict wake message
     │   │   ├── workspace-map.js    # Read-only worker brief digest: scope files, test command, devkit modules
+    │   │   ├── workflow-library.js # Named workflow template lookup: project <artifactsDir>/workflows/*.json over config (ADR-033)
     │   │   ├── protocol.js         # Role policies, briefs, stall nudges, report rendering
     │   │   ├── presentation.js     # Host-local presentCall/presentResult cards (richToolPresentation, opt-in)
     │   │   ├── actionable.js       # "member still has work?" query for wake suppression & terminal turns
@@ -68,7 +69,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── member-role.js      # Single effective-role resolver (policy, tool matrix, thinking routing; ADR-027)
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 46 Node test suites (*.test.mjs)
+    │   └── test/                   # 47 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)

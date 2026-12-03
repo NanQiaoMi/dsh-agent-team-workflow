@@ -312,3 +312,21 @@ This file records key architectural choices and trade-offs across the repository
   - Lead wake counts are not recorded on the board; Lead model calls (routing) are the proxy.
   - `state.json` shape is unchanged except the two archived review timestamps; old states simply measure archived reviews as 0.
 - **Evidence (structural, ADR-008)**: `measure-runtime.mjs` adds a 50-item / 10-wave / 5,000-event board: snapshot 100,500 B (budget 125,000), efficiency block 10,931 B (budget 14,000), critical path 10 items; snapshot build ≈ 2.5–4 ms and efficiency ≈ 0.7–1.1 ms (informational). These are not live-run numbers.
+
+## ADR-033: Custom Workflow Templates Compiled into Plan Items (`customWorkflows`, docs/44 W1–W2)
+
+- **Context**: the plan (docs/44, confirmed 2026-12-03) asks for user-defined collaboration flows (for example design → implement → test → review) while the Lead keeps planning on its own by default. Every item used to follow one fixed implement → review path, and the five presets were hard-coded.
+- **Decision**: a template is a named list of stages; `team_flow_plan { workflow: "<name>" }` expands every planned item into one engine item per stage. Nothing downstream changes: the orchestrator, worktrees, reviews, gate and board see ordinary items.
+  - **Schema** (`lib/workflow/template.js`, pure): `stages[]` with `id`, `title`, `role`, `owner`, `gate`, `reviewers`, `depends_on` (default: previous stage), `read_only`, `review_depth`, `complexity`, `instructions`, `definition_of_done`; optional `settings` limited to `maxReviewRounds`, `defaultReviewDepth`, `thinkingDefaultBias`, `strictReviewRubric`, `parallelReviews`. At most 8 stages; cycles, unknown dependencies, repeated ids, bad gates and non-overridable settings are rejected with every reason listed.
+  - **Expansion**: ids `<item>.<stage>`; stages chain by `depends_on`; an item's entry stages wait for the terminal stages of each item it was blocked by. Implementer stages keep the item's owner (and open assignment); other roles are owned by a member of the same name unless `owner` is set. Read-only stages get no write scope (their "no write scope" warning is suppressed). Each stage item carries `workflowStage` (workflow, stage, title, gate, parent, instructions), which the worker brief renders.
+  - **Gates**: `peer-review` → reviewers from the stage or the item; `human` → reviewer `lead` (the user confirms through the Lead); `host-verify` → `needsReview: false` + `requireHostVerify: true`, and `applyReport` refuses a report without a passing host verify (`WORKFLOW_STAGE_UNVERIFIED`, before any mutation) and approves as `host:verify`; `none` → self-approval.
+  - **Sources** (`lib/workflow-library.js`): the project file `<artifactsDir>/workflows/<name>.json` wins over the config entry `workflows.<name>`. The name is validated as lower-kebab-case before a path is built; files over 32 KB or invalid JSON are refused.
+  - **Freezing**: the normalized template is stored on `state.workflow` (`name`, `source`, `path`, `template`); later edits do not affect a running run.
+  - **Switch**: plugin-level `customWorkflows` (default `false`); while off, `workflow` is refused. It cannot be combined with `preset` or the fast path. The Lead policy gains one line ("only when the user names a template") only when the switch is on, so the default prompt is unchanged.
+- **Rationale**: compiling to existing primitives keeps `state.json` compatible (new optional fields only: `state.workflow`, `item.workflowStage`, `item.requireHostVerify`) and confines the risk to one pure, unit-tested function.
+- **Trade-off / limits**:
+  - No conditional branches; a failed stage goes back through change requests / rework.
+  - Templates cannot carry hooks or verify commands: those execute shell commands and stay in the plugin config only (also the rule for the W4 editor).
+  - The five presets were **not** converted into templates in this step (deviation from docs/44 §3 W1): presets keep working through `preset`, and W3 will list them next to templates. Converting them would change preset behaviour for no user-visible gain yet.
+  - Expansion multiplies items (3 items × 3 stages = 9); `maxItems` and the 8-member cap still apply and are reported by plan validation.
+  - The `team_flow_plan` schema grew by one `workflow` string (1,587 B, budget 1,600).

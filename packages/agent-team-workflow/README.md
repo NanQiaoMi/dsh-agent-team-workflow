@@ -139,6 +139,37 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `roleToolScoping` | `true` | 按角色过滤注册工具，降低 Schema 体积 |
 | `leadStageToolPruning` | `true` | 按当前 run 状态裁剪 Lead 暂时用不到的工具 |
 | `preReportCheck` | `true` | 汇报前预检：命令非零退出码快速失败 |
+| `customWorkflows` | `false` | 自定义流程模板：开启后 `team_flow_plan` 可传 `workflow: "<模板名>"`，把每个条目按模板的阶段展开；不传时行为不变 |
+| `workflows` | `{}` | 配置级流程模板 `{ 名字: { description?, settings?, stages: [...] } }`；项目内 `.agentteam/workflows/<名字>.json` 优先 |
+
+### 自定义流程模板（ADR-033）
+
+默认仍由 Lead 自己拆任务。只有用户明确指定流程时，Lead 才在 `team_flow_plan` 里传 `workflow`。每个条目会展开成"每个阶段一个条目"（id 为 `<条目>.<阶段>`），阶段之间用依赖串起来；下游条目的第一个阶段要等上游条目的最后一个阶段。
+
+```json
+{
+  "description": "设计 → 实现 → 主机验证",
+  "settings": { "maxReviewRounds": 1 },
+  "stages": [
+    { "id": "design", "title": "设计", "role": "architect", "gate": "human", "read_only": true, "instructions": "在报告里写设计说明" },
+    { "id": "implement", "title": "实现", "gate": "peer-review" },
+    { "id": "verify", "title": "验证", "role": "verifier", "gate": "host-verify", "read_only": true }
+  ]
+}
+```
+
+| 阶段字段 | 说明 |
+|---|---|
+| `id` | 小写短横线，最长 16 个字符 |
+| `gate` | `peer-review`（同伴审查，默认）/ `host-verify`（主机验证通过才批准，需配置 `gitVerifyCommands`）/ `human`（由 Lead 确认）/ `none`（报告即批准） |
+| `role` | 默认 `implementer`（沿用条目的负责人）；其他角色由同名成员负责，也可用 `owner` 指定 |
+| `reviewers` | `peer-review` 阶段的审查者，不填则沿用条目的审查者 |
+| `depends_on` | 依赖的阶段，不填则依赖上一个阶段 |
+| `read_only` | 不分配写入范围 |
+| `review_depth` / `complexity` | 覆盖条目的审查深度 / 复杂度 |
+| `instructions` / `definition_of_done` | 写进该阶段 worker 简报的说明 / 追加的完成标准 |
+
+`settings` 只能覆盖 `maxReviewRounds`、`defaultReviewDepth`、`thinkingDefaultBias`、`strictReviewRubric`、`parallelReviews`。模板不能包含钩子或验证命令；最多 8 个阶段，不支持条件分支（失败走现有的打回/返工）。运行开始时模板冻结进 `state.workflow`，运行中改模板不影响正在进行的运行。
 
 无 `Config` 导出（避免 schemastery 依赖）；配置在 `resolveSettings` 中收敛并夹紧范围，生效值回显在 `team_flow_status.settings`。
 

@@ -90,6 +90,9 @@ Peer & communication rules:
   const quietLeadNote = isLeadQuiescent(settings)
     ? '\n- **Stay idle between decisions (Lead).** The orchestrator dispatches, wakes and nudges members. After planning, end your turn; do not poll with `wait_agent` or `team_flow_status`. You are messaged only for escalations, arbitration, gate/integration failures, budget alerts and finalization.'
     : ''
+  const workflowNote = settings?.customWorkflows === true
+    ? '\n- **Workflow templates.** Pass `workflow` to `team_flow_plan` only when the user names a template; otherwise plan items yourself. Keep the expanded stage items as returned.'
+    : ''
   const externalReviewNote = settings?.externalReviewGate && settings.externalReviewGate !== 'off'
     ? `\n- **External review gate (${settings.externalReviewGate}).** When paused (\`[EXTERNAL_REVIEW_PAUSED]\` or \`external_review.status==="awaiting"\`), stop dispatching downstream waves, report the paused items and checkpoint, and end your turn.`
     : ''
@@ -102,7 +105,7 @@ Phases and ownership:
 - **Plan & Staff (Lead only).** \`team_flow_plan\` decomposes the goal into items (disjoint \`write_scopes\` per wave, DoD, dependencies, independent reviewers). Spawn teammates with the exact returned brief (\`context: "${settings?.workerContext ?? 'fresh'}"\`); refill waves via \`team_flow_staff\`.
 - **Execute & Report.** Owners work strictly in declared \`write_scopes\` and submit \`team_flow_report\` with changed \`files\`, \`commands\` (integer \`exit_code\`), and quoted \`evidence\`.
 - **Review & Respond.** Reviewers inspect real files/diffs and submit \`team_flow_review_submit\` with severity-tagged findings and \`evidence_checked\`. Authors answer every finding via \`team_flow_review_respond\` (\`fixed|rebut|accepted_risk\`); max rounds: ${settings?.maxReviewRounds ?? 2}. Rebutted blockers or exhausted rounds escalate to Lead.
-- **Gate & Finalize (Lead only).** \`team_flow_gate\` enforces reports, evidence, approvals, resolved findings, scope discipline, and cleared blockers before finalizing.${gitNote}${planFirstNote}${externalReviewNote}${quietLeadNote}
+- **Gate & Finalize (Lead only).** \`team_flow_gate\` enforces reports, evidence, approvals, resolved findings, scope discipline, and cleared blockers before finalizing.${gitNote}${planFirstNote}${externalReviewNote}${quietLeadNote}${workflowNote}
 
 Peer collaboration:
 - \`team_flow_talk\`: direct peer/team channel. \`team_flow_read\`: inbox (proposals, open queue, review invites, handoffs).
@@ -196,6 +199,15 @@ function worktreeLine(item) {
 Its branch is "${branch}" (already checked out there). Paths in your write scope and in the report are relative to that worktree directory, not the Lead's checkout. Never edit the Lead's checkout; commit with team_flow_git {action:"commit", item_id:"${item.id}"} and let the Lead merge the branch.`
 }
 
+/** One brief line naming the workflow stage an item belongs to (ADR-033), or ''. */
+function workflowStageLine(item) {
+  const stage = item?.workflowStage
+  if (stage === null || typeof stage !== 'object') return ''
+  const gate = { 'peer-review': 'peer review approves it', 'host-verify': 'a passing host verify approves it', human: 'the Lead approves it', none: 'your report approves it' }[stage.gate] ?? ''
+  const instructions = typeof stage.instructions === 'string' && stage.instructions.length > 0 ? `\nStage instructions: ${stage.instructions}` : ''
+  return `\nWorkflow stage: "${stage.title}" of workflow "${stage.workflow}" for item ${stage.parent}${gate ? ` — ${gate}` : ''}.${instructions}\n`
+}
+
 export function renderWorkerBrief(state, item, reviewing = [], contextMode = 'fresh', options = {}) {
   const workspaceMap = typeof options?.workspaceMap === 'string' ? options.workspaceMap.trim() : ''
   const lead = 'lead'
@@ -217,7 +229,7 @@ Role: ${item.role}. ${roleDuty(item.role)}
 
 Definition of done:
 ${bullets(item.definitionOfDone)}
-
+${workflowStageLine(item)}
 Write scope — you may create or modify ONLY these workspace-relative paths:
 ${bullets(item.writeScopes, 'no explicit scope (stay minimal and say what you touched)')}
 Do not modify anything outside this scope. Other members are editing their own scopes concurrently; overlapping edits corrupt the run.

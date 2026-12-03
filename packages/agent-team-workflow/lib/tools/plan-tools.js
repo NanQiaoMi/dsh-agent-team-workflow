@@ -14,6 +14,7 @@ import {
 } from '../protocol.js'
 import { buildWorkspaceQuickMap } from '../workspace-map.js'
 import * as W from '../workflow.js'
+import { loadWorkflowTemplate } from '../workflow-library.js'
 import { autoProvisionWorktrees } from '../worktree-manager.js'
 import { concludeTurnIfEnabled } from '../actionable.js'
 import { pruneOrphanWorktrees } from '../worktree-gc.js'
@@ -80,6 +81,8 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
           },
           replace: { type: 'boolean' },
           preset: { type: 'string', enum: ['fast-fix', 'feature', 'pr-review', 'deep-audit', 'fast-path'] },
+          // Named workflow template (ADR-033); the Lead policy says when to use it.
+          workflow: { type: 'string' },
         },
         required: ['objective', 'acceptance_criteria', 'items'],
       },
@@ -105,9 +108,33 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
         const now = new Date().toISOString()
         const rawItems = Array.isArray(args.items) ? args.items : []
         const normalizedItems = rawItems.map((raw, index) => normalizeItem(raw, index))
+        const workflowName = typeof args.workflow === 'string' ? args.workflow.trim() : ''
+        let workflow = null
+        if (workflowName.length > 0) {
+          if (settings.customWorkflows !== true) throw new Error('team_flow_plan workflow templates are off: set customWorkflows: true in the plugin config, or plan without workflow.')
+          if (typeof args.preset === 'string' && args.preset.trim().length > 0) throw new Error('team_flow_plan takes either preset or workflow, not both.')
+          workflow = await loadWorkflowTemplate({ name: workflowName, settings, artifactRoot: store.artifactRoot(agent) })
+        }
         const presetApplied = applyWorkflowPreset(runSettings(settings), normalizedItems, rawItems, args.preset)
-        const effective = presetApplied.settings
+        let effective = presetApplied.settings
         const items = presetApplied.items
+        const workflowNotes = []
+        if (workflow !== null) {
+          // Expand before staffing, hooks and validation so every stage item is
+          // checked, announced and staffed like a hand-written one (ADR-033).
+          if (effective.fastPath === true) throw new Error('team_flow_plan workflow templates cannot run on the fast path; turn fastPath off or plan without workflow.')
+          const plannedCount = items.length
+          const expanded = W.expandWorkflowTemplate(workflow.template, items)
+          items.splice(0, items.length, ...expanded.items)
+          effective = { ...effective, ...expanded.settings }
+          if (W.templateNeedsHostVerify(workflow.template)) {
+            const verifyCommands = effective.gitVerifyCommands ?? settings.gitVerifyCommands
+            if ((effective.hostVerifyOnReport ?? settings.hostVerifyOnReport) === false || !Array.isArray(verifyCommands) || verifyCommands.length === 0) {
+              throw new Error(`workflow "${workflow.template.name}" has a host-verify stage: configure gitVerifyCommands and keep hostVerifyOnReport on.`)
+            }
+          }
+          workflowNotes.push(`workflow "${workflow.template.name}" (${workflow.source}): ${plannedCount} item(s) expanded into ${items.length} stage item(s) (${workflow.template.stages.map((stage) => `${stage.id}:${stage.gate}`).join(' → ')}); stage items must not be rewritten`)
+        }
         const roleAssignments = {}
         const poolNames = []
         const poolEntries = (Array.isArray(args.workers) ? args.workers : []).map((entry) => {
@@ -164,6 +191,11 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
         }
         const validation = W.validatePlan(plan, effective)
         const preflight = W.preflightPlan(plan, effective)
+        if (workflow !== null) {
+          // A read-only workflow stage declares no write scope by design.
+          const readOnly = new Set(items.filter((entry) => entry.workflowStage !== undefined && entry.writeScopes.length === 0).map((entry) => entry.id))
+          validation.warnings = validation.warnings.filter((warning) => !/^item "(.+)" declares no write scope/.test(warning) || !readOnly.has(warning.match(/^item "(.+)" declares no write scope/)[1]))
+        }
         const allErrors = [...new Set([...validation.errors, ...preflight.errors])]
         if (allErrors.length > 0) {
           throw new Error(
@@ -231,6 +263,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
             artifacts: { statePath: store.statePath(agent), reportPath: null, root: store.describeRoot(agent) },
           })
           state.staffPool = [...poolNames]
+          if (workflow !== null) state.workflow = { name: workflow.template.name, source: workflow.source, path: workflow.path, template: workflow.template }
 
           // Create backing shared tasks in wave order so dependencies exist first.
           const created = []
@@ -454,7 +487,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
           open_queue: openItems.map((item) => item.id),
           reviewer_spawn: reviewerSpawn,
           preflight_warnings: preflight.warnings,
-          warnings: [...archived.map((path) => `archived previous run state to ${path}`), ...fastPathNotes, ...validation.warnings, ...preflight.warnings],
+          warnings: [...archived.map((path) => `archived previous run state to ${path}`), ...fastPathNotes, ...workflowNotes, ...validation.warnings, ...preflight.warnings],
           next_actions: nextActions,
         }
       },

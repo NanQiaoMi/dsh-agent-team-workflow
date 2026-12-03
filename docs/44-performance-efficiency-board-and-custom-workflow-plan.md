@@ -195,3 +195,4 @@ Lead 用模板发起运行时，插件把每个阶段展开成普通条目：
 | 阶段 | 状态 | 说明 |
 |---|---|---|
 | P-a + B1 | 本 PR（ADR-032） | 新增 `lib/dashboard/efficiency.js`，快照附带 `run.efficiency`；看板路由接入 P0 token 账本；归档审查保留时间戳；新增大看板 bench 关卡（50 个条目时快照约 2.5–4 ms，远低于 20 ms 目标）。**未做**：Lead 唤醒次数（看板上没有记录），暂用 Lead 模型调用次数代替，B2 时再评估是否补记录。 |
+| W1 + W2 | 本 PR（ADR-033） | 新增 `lib/workflow/template.js`（模板格式、校验、展开）和 `lib/workflow-library.js`（项目文件优先于配置）；`team_flow_plan` 支持 `workflow` 参数，开关 `customWorkflows` 默认关；`host-verify` 关卡由主机验证批准；模板冻结进 `state.workflow`。**偏差**：5 个内置预设暂未改写成模板，仍通过 `preset` 使用，W3 时与模板并列展示。 |
