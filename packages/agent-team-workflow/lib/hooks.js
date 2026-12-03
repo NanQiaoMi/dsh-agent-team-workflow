@@ -70,6 +70,11 @@ function runOne(handler, payload, context) {
       settle({ command, exitCode: 130, blocked: false, output: 'aborted', aborted: true })
     }
     if (signal !== null) signal.addEventListener('abort', onAbort, { once: true })
+    // A hook may exit without reading stdin (`exit 2` is the common veto).
+    // The write then fails asynchronously with EPIPE on the stdin stream;
+    // without a listener that is an uncaught exception in the host. The exit
+    // code is still the result, so the stream error is deliberately ignored.
+    child.stdin?.on('error', () => {})
     try {
       child.stdin?.end(`${JSON.stringify(payload)}\n`)
     } catch {
