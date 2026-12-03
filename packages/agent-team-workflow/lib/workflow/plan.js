@@ -101,6 +101,56 @@ export function computeWaves(items) {
 }
 
 /**
+ * Spread one reviewer's same-wave items across up to `fanout` reviewers
+ * (`reviewerFanout`), so independent items are reviewed in parallel instead
+ * of queueing behind one member. The k-th item of a group goes to
+ * `<reviewer>-<k mod fanout + 1>` (slot 1 keeps the original name); a name
+ * already used by another member is never taken over.
+ * @param items - validated plan items.
+ * @param fanout - reviewers per original reviewer (1 disables the split).
+ * @returns `{ items, added: Array<{ name, from }> }` (input items untouched).
+ */
+export function fanOutReviewers(items, fanout) {
+  const limit = Number.isInteger(fanout) ? Math.min(4, Math.max(1, fanout)) : 1
+  const added = []
+  if (limit <= 1 || !Array.isArray(items) || items.length < 2) return { items, added }
+  const taken = new Set()
+  for (const item of items) {
+    if (typeof item.owner === 'string' && item.owner.length > 0) taken.add(item.owner)
+    for (const reviewer of item.reviewers ?? []) taken.add(reviewer)
+  }
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const replaced = new Map()
+  for (const wave of computeWaves(items).waves) {
+    const groups = new Map()
+    for (const id of wave) {
+      const item = byId.get(id)
+      if (item.needsReview === false) continue
+      for (const reviewer of item.reviewers ?? []) groups.set(reviewer, [...(groups.get(reviewer) ?? []), id])
+    }
+    for (const [reviewer, ids] of groups) {
+      if (ids.length < 2) continue
+      ids.forEach((id, index) => {
+        const slot = index % limit
+        if (slot === 0) return
+        const name = `${reviewer}-${slot + 1}`
+        const ours = added.some((entry) => entry.name === name)
+        if (taken.has(name) && !ours) return
+        const current = replaced.get(id) ?? [...byId.get(id).reviewers]
+        if (current.includes(name)) return
+        replaced.set(id, current.map((entry) => (entry === reviewer ? name : entry)))
+        if (!ours) {
+          added.push({ name, from: reviewer })
+          taken.add(name)
+        }
+      })
+    }
+  }
+  if (replaced.size === 0) return { items, added }
+  return { items: items.map((item) => (replaced.has(item.id) ? { ...item, reviewers: replaced.get(item.id) } : item)), added }
+}
+
+/**
  * Report every pair of same-wave items whose write scopes overlap.
  * @param items - normalized items.
  * @param waves - execution waves from {@link computeWaves}.

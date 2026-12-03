@@ -310,7 +310,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   /** Require explicit dod_checks on deep-depth approvals. */
   strictReviewRubric: false,
   /** Let standard-depth reviewers reuse a matching host-verified snapshot after sampling one check. */
-  reviewReuseHostVerify: false,
+  reviewReuseHostVerify: true,
+  /** Let a downstream item start once every unapproved dependency is in review with a passing host verify (it still reports only after approval). */
+  earlyDownstreamStart: false,
+  /** Approve a first report without peer review when it is auto-classified light, touches no high-risk file, and host verify passed. */
+  autoApproveLowRisk: false,
+  /** Split one reviewer's same-wave items across up to N reviewers at plan time (1 = no split). */
+  reviewerFanout: 1,
 })
 
 function clampInt(value, fallback, min, max) {
@@ -545,6 +551,9 @@ export function resolveSettings(raw = {}) {
     })(),
     strictReviewRubric: readBool(config.strictReviewRubric, DEFAULT_SETTINGS.strictReviewRubric),
     reviewReuseHostVerify: readBool(config.reviewReuseHostVerify, DEFAULT_SETTINGS.reviewReuseHostVerify),
+    earlyDownstreamStart: readBool(config.earlyDownstreamStart, DEFAULT_SETTINGS.earlyDownstreamStart),
+    autoApproveLowRisk: readBool(config.autoApproveLowRisk, DEFAULT_SETTINGS.autoApproveLowRisk),
+    reviewerFanout: clampInt(config.reviewerFanout, DEFAULT_SETTINGS.reviewerFanout, 1, 4),
   })
 }
 
@@ -630,5 +639,8 @@ export function runSettings(settings) {
     defaultReviewDepth: settings.defaultReviewDepth,
     strictReviewRubric: settings.strictReviewRubric,
     reviewReuseHostVerify: settings.reviewReuseHostVerify,
+    earlyDownstreamStart: settings.earlyDownstreamStart,
+    autoApproveLowRisk: settings.autoApproveLowRisk,
+    reviewerFanout: settings.reviewerFanout,
   }
 }

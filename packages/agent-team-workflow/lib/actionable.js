@@ -7,7 +7,7 @@
  * or partial state means "unknown", never "has work".
  */
 
-import { ITEM_STATUS } from './workflow/constants.js'
+import { ITEM_STATUS, dependenciesAllowStart } from './workflow/constants.js'
 import { pendingReviewFor } from './workflow/review.js'
 
 /** Statuses that still need the owner to act. */
@@ -16,20 +16,6 @@ const OWNER_ACTIVE_STATUSES = new Set([
   ITEM_STATUS.RUNNING,
   ITEM_STATUS.CHANGES_REQUESTED,
 ])
-
-/** @returns whether every dependency of one item is approved (or risk-accepted). */
-function isUnlocked(state, item) {
-  const blockedBy = Array.isArray(item.blockedBy) ? item.blockedBy : []
-  if (blockedBy.length === 0) return true
-  return blockedBy.every((id) => {
-    const dependency = state.items.find((candidate) => candidate.id === id)
-    if (dependency === undefined) return false
-    // `overrideReason` is absent (not null) on ordinary items: a risk-accepted
-    // dependency only counts when a reason was actually recorded.
-    return dependency.status === ITEM_STATUS.APPROVED ||
-      (dependency.overrideReason !== null && dependency.overrideReason !== undefined)
-  })
-}
 
 /**
  * List the work one member can act on right now.
@@ -48,7 +34,7 @@ export function actionableWorkFor(state, name, { exceptItemId = null } = {}) {
     if (
       item.owner === name &&
       OWNER_ACTIVE_STATUSES.has(item.status) &&
-      isUnlocked(state, item)
+      dependenciesAllowStart(state, item)
     ) {
       result.owned.push(item.id)
     }
