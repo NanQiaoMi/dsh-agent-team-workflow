@@ -34,6 +34,7 @@ export function buildTools({
   thinkingRouter = null,
   refreshMemberTools = null,
   surfaceMetrics = null,
+  usageLedger = null,
 }) {
   roster = roster ?? createRoster({ ctx })
   function triggerOrchestrator(agent) {
@@ -53,6 +54,7 @@ export function buildTools({
     thinkingRouter,
     refreshMemberTools,
     surfaceMetrics,
+    usageLedger,
     triggerOrchestrator,
   }
 

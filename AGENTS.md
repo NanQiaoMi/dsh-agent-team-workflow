@@ -21,7 +21,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check)
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
     │   │   ├── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, transcript tail-scan & git-graph subprocess bench (--check)
-    │   │   └── summarize-ab-runs.mjs  # Real DSH Live Run A/B summarizer (before/after state.json → median/min–max, ADR-008)
+    │   │   └── summarize-ab-runs.mjs  # Real DSH Live Run A/B summarizer (before/after state.json → median/min–max, ADR-008; rejects partial token capture, ADR-026)
     │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, external-review.mjs, scan-devkit.mjs)
     │   ├── lib/
     │   │   ├── config.js           # Settings resolution, presets, reversible feature switches
@@ -53,7 +53,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── thinking-plan.js    # Pure plan selection: role × stage × complexity → tier + role route
     │   │   ├── thinking-effort.js  # Tier→effort mapping & budget pressure, pure helpers
     │   │   ├── review-policy.js    # Risk classification & review depth/rubric routing
-    │   │   ├── telemetry.js        # Token usage, cache-hit ratio, routing switches & reliability metrics
+    │   │   ├── telemetry.js        # Token usage (+ per-member ledger & coverage, ADR-026), cache-hit ratio, routing switches & reliability metrics
     │   │   ├── dashboard.js        # Thin barrel facade aggregating lib/dashboard/*.js
     │   │   ├── dashboard/          # Domain dashboard submodules (shared, items-and-git, collaboration, snapshot)
     │   │   ├── dashboard-route.js  # Authenticated Connection route for dashboard state
@@ -65,9 +65,10 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── scope-guard.js      # Runtime write-scope enforcement
     │   │   ├── tool-guard.js       # Team role subject resolver for tool-guard-kit
     │   │   ├── roster.js           # Team roster port over ctx.subagents (identity, roster, message, spawn, interrupt)
+    │   │   ├── member-role.js      # Single effective-role resolver (policy, tool matrix, thinking routing; ADR-027)
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 40 Node test suites (*.test.mjs)
+    │   └── test/                   # 42 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
