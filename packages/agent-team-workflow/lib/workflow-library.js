@@ -6,12 +6,14 @@
  * 2. the plugin config: `workflows.<name>`.
  * The name is validated before any path is built, so a lookup can never leave
  * the workflows directory. Parsing and validation are delegated to the pure
- * `normalizeWorkflowTemplate`.
+ * `normalizeWorkflowTemplate`. `listWorkflowTemplates` is the read-only
+ * catalogue the board's workflow view shows (docs/44 W3, ADR-035).
  */
 
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { WORKFLOW_PRESETS, WORKFLOW_PRESET_NAMES } from './config.js'
 import { isWorkflowName, normalizeWorkflowTemplate } from './workflow/template.js'
 
 /** Directory under the artifact root that holds project templates. */
@@ -76,4 +78,86 @@ export async function loadWorkflowTemplate({ name, settings, artifactRoot }) {
   const { template, errors } = normalizeWorkflowTemplate(raw, key)
   if (template === null) throw new Error(`workflow "${key}" (${source}) is invalid:\n- ${errors.join('\n- ')}`)
   return { template, source, path }
+}
+
+/** Most templates listed per source (the board shows a short catalogue). */
+export const MAX_LISTED_TEMPLATES = 32
+
+/** @returns the board summary of one template (or of its validation errors). */
+function summarize(name, source, raw, path) {
+  const { template, errors } = normalizeWorkflowTemplate(raw, name)
+  if (template === null) return { name, source, path, valid: false, description: '', settings: {}, stages: [], errors: errors.slice(0, 8) }
+  return {
+    name,
+    source,
+    path,
+    valid: true,
+    description: template.description,
+    settings: template.settings,
+    stages: template.stages.map((stage) => ({ id: stage.id, title: stage.title, role: stage.role, gate: stage.gate, dependsOn: stage.dependsOn, readOnly: stage.readOnly })),
+    errors: [],
+  }
+}
+
+/** @returns the valid template names in the project workflows directory, sorted. */
+async function projectTemplateNames(artifactRoot) {
+  let entries
+  try {
+    entries = await readdir(join(artifactRoot, WORKFLOW_DIR))
+  } catch {
+    return []
+  }
+  return entries
+    .filter((file) => file.endsWith('.json'))
+    .map((file) => file.slice(0, -'.json'.length))
+    .filter(isWorkflowName)
+    .sort()
+    .slice(0, MAX_LISTED_TEMPLATES)
+}
+
+/**
+ * List every template a run could name, validated, without throwing.
+ * A project file shadows a config entry of the same name (the same precedence
+ * as `loadWorkflowTemplate`); the shadowed entry is reported as `shadowed`.
+ * @param options - `{ settings, artifactRoot }`.
+ * @returns `{ templates, shadowed }`; invalid templates carry `errors`.
+ */
+export async function listWorkflowTemplates({ settings, artifactRoot }) {
+  const templates = []
+  const seen = new Set()
+  if (typeof artifactRoot === 'string' && artifactRoot.length > 0) {
+    for (const name of await projectTemplateNames(artifactRoot)) {
+      const path = workflowTemplatePath(artifactRoot, name)
+      let raw
+      try {
+        raw = await readProjectTemplate(path)
+      } catch (error) {
+        templates.push({ name, source: 'project', path, valid: false, description: '', settings: {}, stages: [], errors: [error?.message ?? String(error)] })
+        seen.add(name)
+        continue
+      }
+      if (raw === null) continue
+      templates.push(summarize(name, 'project', raw, path))
+      seen.add(name)
+    }
+  }
+  const shadowed = []
+  const configured = settings?.workflows !== null && typeof settings?.workflows === 'object' ? settings.workflows : {}
+  for (const name of Object.keys(configured).sort().slice(0, MAX_LISTED_TEMPLATES)) {
+    if (seen.has(name)) {
+      shadowed.push(name)
+      continue
+    }
+    templates.push(summarize(name, 'config', configured[name], null))
+  }
+  return { templates, shadowed }
+}
+
+/** @returns the built-in presets as read-only summaries (settings + item defaults). */
+export function summarizePresets() {
+  return WORKFLOW_PRESET_NAMES.map((name) => ({
+    name,
+    settings: { ...WORKFLOW_PRESETS[name].settings },
+    itemDefaults: { ...WORKFLOW_PRESETS[name].itemDefaults },
+  }))
 }

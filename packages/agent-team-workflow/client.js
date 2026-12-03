@@ -10,6 +10,8 @@ window.__ModuleLoader__.load({
     const SNAPSHOT_PATH = '/api/agent-team-workflow.snapshot'
     /** Member panel route (docs/19 §5): GET member view, POST a message. */
     const MEMBER_PATH = '/api/agent-team-workflow.member'
+    /** Read-only workflow catalogue route (docs/44 W3): fetched when the library opens. */
+    const WORKFLOWS_PATH = '/api/agent-team-workflow.workflows'
     /** Board refresh cadence; a hidden document skips every tick. */
     const POLL_MS = 1200
     /** Recent events shown by the event stream panel. */
@@ -410,6 +412,39 @@ window.__ModuleLoader__.load({
       'board.relPass': '通过',
       'board.relFail': '失败',
       'board.relSkipped': '未配置',
+      'wf.title': '流程',
+      'wf.none': '本次运行没有使用自定义流程模板（由 Lead 自动安排）',
+      'wf.run': '{name} · {source}',
+      'wf.source.project': '项目模板',
+      'wf.source.config': '配置模板',
+      'wf.stageDone': '{done}/{total} 完成',
+      'wf.parents': '各工作项进度',
+      'wf.parentDone': '{done}/{total}',
+      'wf.truncated': '只显示前 {n} 项',
+      'wf.gate.peer-review': '同伴审查',
+      'wf.gate.host-verify': '主机验证',
+      'wf.gate.human': '人工确认',
+      'wf.gate.none': '无门禁',
+      'wf.readOnly': '只读',
+      'wf.libraryOpen': '查看流程库',
+      'wf.libraryClose': '收起流程库',
+      'wf.libraryReload': '刷新',
+      'wf.library': '流程库',
+      'wf.libraryHint': '只读：模板在 <artifacts>/workflows/*.json 或插件配置 workflows 中维护',
+      'wf.loading': '正在读取…',
+      'wf.loadError': '读取失败：{error}',
+      'wf.disabled': 'customWorkflows 开关未开启：模板可以查看，但规划时不能使用',
+      'wf.templates': '自定义模板',
+      'wf.noTemplates': '还没有自定义模板',
+      'wf.invalid': '模板无效',
+      'wf.shadowed': '配置中的 {names} 被同名项目模板覆盖',
+      'wf.presets': '内置预设',
+      'wf.presetHint': '预设只调整审查轮数、深度与思考偏好，不拆分阶段',
+      'wf.preset.rounds': '审查 ≤{n} 轮',
+      'wf.preset.depth': '深度 {depth}',
+      'wf.preset.bias': '思考 {bias}',
+      'wf.preset.strict': '严格评审',
+      'wf.preset.fastPath': '单人快速通道',
       'eff.title': '效率',
       'eff.empty': '暂无效率数据（还没有运行，或已关闭 boardEfficiency 开关）',
       'eff.running': '运行中 · 已用 {wall}',
@@ -851,6 +886,39 @@ window.__ModuleLoader__.load({
       'board.relPass': 'pass',
       'board.relFail': 'fail',
       'board.relSkipped': 'skipped',
+      'wf.title': 'Workflow',
+      'wf.none': 'This run did not use a custom workflow template (the Lead plans it)',
+      'wf.run': '{name} · {source}',
+      'wf.source.project': 'project template',
+      'wf.source.config': 'config template',
+      'wf.stageDone': '{done}/{total} done',
+      'wf.parents': 'Progress per item',
+      'wf.parentDone': '{done}/{total}',
+      'wf.truncated': 'showing the first {n} items',
+      'wf.gate.peer-review': 'peer review',
+      'wf.gate.host-verify': 'host verify',
+      'wf.gate.human': 'human',
+      'wf.gate.none': 'no gate',
+      'wf.readOnly': 'read-only',
+      'wf.libraryOpen': 'Open workflow library',
+      'wf.libraryClose': 'Close workflow library',
+      'wf.libraryReload': 'Reload',
+      'wf.library': 'Workflow library',
+      'wf.libraryHint': 'Read-only: templates live in <artifacts>/workflows/*.json or the plugin config workflows',
+      'wf.loading': 'Loading…',
+      'wf.loadError': 'Could not load: {error}',
+      'wf.disabled': 'The customWorkflows switch is off: templates are listed but cannot be planned with',
+      'wf.templates': 'Custom templates',
+      'wf.noTemplates': 'No custom templates yet',
+      'wf.invalid': 'invalid template',
+      'wf.shadowed': 'config {names} shadowed by a project template of the same name',
+      'wf.presets': 'Built-in presets',
+      'wf.presetHint': 'Presets only tune review rounds, depth and thinking bias; they do not split stages',
+      'wf.preset.rounds': '≤{n} review rounds',
+      'wf.preset.depth': 'depth {depth}',
+      'wf.preset.bias': 'thinking {bias}',
+      'wf.preset.strict': 'strict rubric',
+      'wf.preset.fastPath': 'single-worker fast path',
       'eff.title': 'Efficiency',
       'eff.empty': 'No efficiency data yet (no run, or the boardEfficiency switch is off)',
       'eff.running': 'Running · {wall} elapsed',
@@ -2394,6 +2462,31 @@ window.__ModuleLoader__.load({
 .atw-eff-bar--running{border-right:2px dashed var(--atw-ink)}
 .atw-eff-bar-label{position:absolute;left:5px;top:0;max-width:calc(100% - 8px);overflow:hidden;color:var(--atw-ink);text-shadow:0 0 3px var(--atw-paper),0 0 2px var(--atw-paper);font-size:10px;font-weight:600;line-height:16px;white-space:nowrap;text-overflow:ellipsis;pointer-events:none}
 .atw-eff-row-wrap{min-width:0}
+.atw-wf-body{display:flex;flex-direction:column;gap:12px;min-width:0}
+.atw-wf-sub{font-size:12px;font-weight:600;color:var(--atw-muted)}
+.atw-wf-pipe{display:flex;align-items:stretch;gap:6px;overflow-x:auto;padding-bottom:2px}
+.atw-wf-col{display:flex;flex-direction:column;justify-content:center;gap:6px;min-width:0}
+.atw-wf-arrow{display:flex;align-items:center;color:var(--atw-muted);font-size:14px;padding:0 2px}
+.atw-wf-stage{display:flex;flex-direction:column;gap:3px;min-width:120px;max-width:200px;padding:7px 9px;border-radius:8px;border:1px solid var(--atw-hairline-soft);background:var(--atw-paper)}
+.atw-wf-stage--done{border-color:color-mix(in oklab,var(--atw-success) 45%,transparent)}
+.atw-wf-stage--active{border-color:color-mix(in oklab,var(--atw-brand) 55%,transparent);box-shadow:0 0 0 1px color-mix(in oklab,var(--atw-brand) 30%,transparent)}
+.atw-wf-stage-title{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.atw-wf-stage-meta{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:11px;color:var(--atw-muted)}
+.atw-wf-rows{display:flex;flex-direction:column;min-width:0}
+.atw-wf-row{display:grid;grid-template-columns:minmax(120px,1.4fr) minmax(0,3fr) 48px;gap:10px;align-items:center;padding:5px 0;border-bottom:1px solid var(--atw-hairline-soft);font-size:12px}
+.atw-wf-row:last-child{border-bottom:none}
+.atw-wf-row-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.atw-wf-cells{display:flex;gap:3px}
+.atw-wf-cell{flex:1 1 0;height:10px;border-radius:3px;background:var(--atw-fill)}
+.atw-wf-cell--success{background:var(--atw-success)}
+.atw-wf-cell--brand{background:var(--atw-brand)}
+.atw-wf-cell--warn{background:var(--atw-warn)}
+.atw-wf-cell--error{background:var(--atw-error)}
+.atw-wf-lib{display:flex;flex-direction:column;gap:10px;padding-top:10px;border-top:1px solid var(--atw-hairline-soft)}
+.atw-wf-card{display:flex;flex-direction:column;gap:6px;padding:9px 11px;border-radius:8px;background:color-mix(in oklab,var(--atw-fill) 55%,transparent)}
+.atw-wf-card-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;font-weight:600}
+.atw-wf-errors{margin:0;padding-left:18px;font-size:12px;color:var(--atw-error)}
+.atw-wf-actions{display:flex;gap:6px;align-items:center}
 .atw-eff-axis{display:flex;justify-content:space-between;color:var(--atw-muted);font-size:10px;font-variant-numeric:tabular-nums}
 .atw-eff-table{display:flex;flex-direction:column;min-width:0}
 .atw-eff-line{display:grid;grid-template-columns:minmax(96px,1.6fr) repeat(5,minmax(0,1fr));gap:12px;align-items:center;padding:7px 0;border-bottom:1px solid var(--atw-hairline-soft);font-size:13px;line-height:1.43}
@@ -5482,6 +5575,224 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ---------------------------------------------------------------------
+    // Workflow view (docs/44 W3, ADR-035): the run's template pipeline with
+    // per-stage progress, plus a read-only library of templates and presets
+    // fetched from the workflow catalogue route when the user opens it.
+    // ---------------------------------------------------------------------
+
+    const WORKFLOW_GATE_TONES = { 'peer-review': 'brand', 'host-verify': 'success', human: 'warn', none: 'idle' }
+
+    /** @returns stages grouped into dependency columns (a stage sits right of every stage it depends on). */
+    function workflowColumns(stages) {
+      const depth = {}
+      const columns = []
+      for (const stage of stages) {
+        let column = 0
+        for (const dep of stage.dependsOn) if (Object.prototype.hasOwnProperty.call(depth, dep)) column = Math.max(column, depth[dep] + 1)
+        depth[stage.id] = column
+        while (columns.length <= column) columns.push([])
+        columns[column].push(stage)
+      }
+      return columns
+    }
+
+    /** @returns stages normalized defensively from a snapshot or catalogue payload. */
+    function workflowStages(raw) {
+      return (Array.isArray(raw) ? raw : []).filter(isRecord).slice(0, 8).map((stage) => ({
+        id: str(stage.id),
+        title: str(stage.title, str(stage.id)),
+        role: str(stage.role, 'implementer'),
+        gate: str(stage.gate, 'peer-review'),
+        dependsOn: Array.isArray(stage.dependsOn) ? stage.dependsOn.map((dep) => str(dep)).filter((dep) => dep !== '') : [],
+        readOnly: stage.readOnly === true,
+        counts: isRecord(stage.counts) ? stage.counts : null,
+      })).filter((stage) => stage.id !== '')
+    }
+
+    function gateBadge(tr, gate, key) {
+      return badge(tr('wf.gate.' + gate, undefined, gate), WORKFLOW_GATE_TONES[gate] || 'idle', key)
+    }
+
+    /** @returns one pipeline drawing; stages with counts show progress. */
+    function renderPipeline(tr, stages, keyPrefix) {
+      const columns = workflowColumns(stages)
+      const parts = []
+      columns.forEach((column, index) => {
+        if (index > 0) parts.push(h('div', { key: keyPrefix + '-arrow-' + index, className: 'atw-wf-arrow', 'aria-hidden': true }, '→'))
+        parts.push(
+          h(
+            'div',
+            { key: keyPrefix + '-col-' + index, className: 'atw-wf-col' },
+            column.map((stage) => {
+              const counts = stage.counts
+              let total = 0
+              let done = 0
+              let active = 0
+              if (counts !== null) {
+                for (const key of Object.keys(counts)) total += Number(counts[key]) || 0
+                done = Number(counts.approved) || 0
+                active = total - done - (Number(counts.pending) || 0)
+              }
+              const state = counts === null || total === 0 ? '' : done === total ? ' atw-wf-stage--done' : active > 0 ? ' atw-wf-stage--active' : ''
+              return h(
+                'div',
+                { key: stage.id, className: 'atw-wf-stage' + state, 'data-stage': stage.id, title: stage.id + ' · ' + stage.role },
+                h('div', { className: 'atw-wf-stage-title' }, stage.title),
+                h(
+                  'div',
+                  { className: 'atw-wf-stage-meta' },
+                  gateBadge(tr, stage.gate, 'gate'),
+                  h('span', { key: 'role' }, stage.role),
+                  stage.readOnly ? badge(tr('wf.readOnly'), 'idle', 'ro') : null,
+                  counts !== null && total > 0 ? h('span', { key: 'done', className: 'atw-wf-stage-done' }, tr('wf.stageDone', { done, total })) : null,
+                ),
+              )
+            }),
+          ),
+        )
+      })
+      return h('div', { key: keyPrefix, className: 'atw-wf-pipe' }, parts)
+    }
+
+    function renderRunWorkflow(view, raw) {
+      const tr = view.tr
+      const stages = workflowStages(raw.stages)
+      const parents = (Array.isArray(raw.parents) ? raw.parents : []).filter(isRecord)
+      const out = [
+        h('div', { key: 'name', className: 'atw-wf-card-head' }, str(raw.name), badge(tr('wf.source.' + (raw.source === 'project' ? 'project' : 'config')), 'idle', 'src')),
+      ]
+      if (str(raw.description) !== '') out.push(h('div', { key: 'desc', className: 'atw-muted' }, str(raw.description)))
+      out.push(renderPipeline(tr, stages, 'run-pipe'))
+      if (parents.length > 0) {
+        out.push(h('div', { key: 'psub', className: 'atw-wf-sub' }, tr('wf.parents')))
+        out.push(
+          h(
+            'div',
+            { key: 'rows', className: 'atw-wf-rows' },
+            parents.map((parent) => {
+              const cells = isRecord(parent.stages) ? parent.stages : {}
+              return h(
+                'div',
+                { key: str(parent.id), className: 'atw-wf-row', 'data-parent': str(parent.id) },
+                h('span', { className: 'atw-wf-row-name', title: str(parent.subject) }, str(parent.id) + (str(parent.subject) !== '' ? ' · ' + str(parent.subject) : '')),
+                h(
+                  'span',
+                  { className: 'atw-wf-cells' },
+                  stages.map((stage) => {
+                    const cell = isRecord(cells[stage.id]) ? cells[stage.id] : null
+                    const status = cell === null ? 'pending' : normalizeStatus(cell.status)
+                    return h('span', {
+                      key: stage.id,
+                      className: 'atw-wf-cell atw-wf-cell--' + (cell === null ? 'none' : statusTone(status)),
+                      'data-status': cell === null ? 'none' : status,
+                      title: stage.title + ' · ' + statusLabel(tr, status) + (cell !== null && str(cell.owner) !== '' ? ' · ' + str(cell.owner) : ''),
+                    })
+                  }),
+                ),
+                h('span', { className: 'atw-meta' }, tr('wf.parentDone', { done: Number(parent.done) || 0, total: stages.length })),
+              )
+            }),
+          ),
+        )
+        if (raw.truncated === true) out.push(h('div', { key: 'trunc', className: 'atw-muted' }, tr('wf.truncated', { n: parents.length })))
+      }
+      return out
+    }
+
+    function presetChips(tr, preset) {
+      const settings = isRecord(preset.settings) ? preset.settings : {}
+      const chips = []
+      if (Number.isInteger(settings.maxReviewRounds)) chips.push(badge(tr('wf.preset.rounds', { n: settings.maxReviewRounds }), 'idle', 'rounds'))
+      if (str(settings.defaultReviewDepth) !== '') chips.push(badge(tr('wf.preset.depth', { depth: str(settings.defaultReviewDepth) }), 'idle', 'depth'))
+      if (str(settings.thinkingDefaultBias) !== '') chips.push(badge(tr('wf.preset.bias', { bias: str(settings.thinkingDefaultBias) }), 'idle', 'bias'))
+      if (settings.strictReviewRubric === true) chips.push(badge(tr('wf.preset.strict'), 'warn', 'strict'))
+      if (settings.fastPath === true) chips.push(badge(tr('wf.preset.fastPath'), 'success', 'fast'))
+      return chips
+    }
+
+    function renderWorkflowLibrary(view) {
+      const tr = view.tr
+      const lib = view.workflowLibrary
+      const out = [
+        h(
+          'div',
+          { key: 'head', className: 'atw-wf-card-head' },
+          tr('wf.library'),
+          h('button', { key: 'reload', className: 'atw-btn atw-btn--ghost', type: 'button', onClick: view.actions.reloadWorkflowLibrary }, tr('wf.libraryReload')),
+        ),
+        h('div', { key: 'hint', className: 'atw-muted' }, tr('wf.libraryHint')),
+      ]
+      if (view.workflowLibraryError !== null) out.push(h('div', { key: 'err', className: 'atw-wf-error atw-muted' }, tr('wf.loadError', { error: view.workflowLibraryError })))
+      if (lib === null) {
+        if (view.workflowLibraryError === null) out.push(h('div', { key: 'loading', className: 'atw-muted' }, tr('wf.loading')))
+        return h('div', { key: 'lib', className: 'atw-wf-lib' }, out)
+      }
+      if (lib.enabled !== true) out.push(h('div', { key: 'off', className: 'atw-wf-disabled atw-muted' }, tr('wf.disabled')))
+      out.push(h('div', { key: 'tsub', className: 'atw-wf-sub' }, tr('wf.templates')))
+      const templates = (Array.isArray(lib.templates) ? lib.templates : []).filter(isRecord)
+      if (templates.length === 0) out.push(h('div', { key: 'none', className: 'atw-muted' }, tr('wf.noTemplates')))
+      for (const template of templates) {
+        const name = str(template.name)
+        const valid = template.valid === true
+        const errors = Array.isArray(template.errors) ? template.errors.map((entry) => str(entry)).filter((entry) => entry !== '') : []
+        out.push(
+          h(
+            'div',
+            { key: 'tpl-' + str(template.source) + '-' + name, className: 'atw-wf-card atw-wf-template', 'data-template': name },
+            h(
+              'div',
+              { className: 'atw-wf-card-head' },
+              name,
+              badge(tr('wf.source.' + (template.source === 'project' ? 'project' : 'config')), 'idle', 'src'),
+              valid ? null : badge(tr('wf.invalid'), 'error', 'invalid'),
+            ),
+            str(template.description) !== '' ? h('div', { key: 'desc', className: 'atw-muted' }, str(template.description)) : null,
+            valid ? renderPipeline(tr, workflowStages(template.stages), 'pipe-' + name) : h('ul', { key: 'errs', className: 'atw-wf-errors' }, errors.map((entry, index) => h('li', { key: index }, entry))),
+          ),
+        )
+      }
+      const shadowed = Array.isArray(lib.shadowed) ? lib.shadowed.map((entry) => str(entry)).filter((entry) => entry !== '') : []
+      if (shadowed.length > 0) out.push(h('div', { key: 'shadow', className: 'atw-muted' }, tr('wf.shadowed', { names: shadowed.join(', ') })))
+      out.push(h('div', { key: 'psub', className: 'atw-wf-sub' }, tr('wf.presets')))
+      out.push(h('div', { key: 'phint', className: 'atw-muted' }, tr('wf.presetHint')))
+      for (const preset of (Array.isArray(lib.presets) ? lib.presets : []).filter(isRecord)) {
+        out.push(
+          h(
+            'div',
+            { key: 'preset-' + str(preset.name), className: 'atw-wf-card atw-wf-preset', 'data-preset': str(preset.name) },
+            h('div', { className: 'atw-wf-card-head' }, str(preset.name), presetChips(tr, preset)),
+          ),
+        )
+      }
+      return h('div', { key: 'lib', className: 'atw-wf-lib' }, out)
+    }
+
+    /** @returns the workflow panel: always rendered, with the library behind a toggle. */
+    function renderWorkflowPanel(view, run) {
+      const tr = view.tr
+      const raw = isRecord(run) && isRecord(run.workflow) ? run.workflow : null
+      const body = raw === null ? [h('div', { key: 'none', className: 'atw-muted atw-wf-none' }, tr('wf.none'))] : renderRunWorkflow(view, raw)
+      body.push(
+        h(
+          'div',
+          { key: 'actions', className: 'atw-wf-actions' },
+          h(
+            'button',
+            { className: 'atw-btn atw-btn--ghost' + (view.workflowLibraryOpen ? ' atw-btn--active' : ''), type: 'button', onClick: view.actions.toggleWorkflowLibrary },
+            view.workflowLibraryOpen ? tr('wf.libraryClose') : tr('wf.libraryOpen'),
+          ),
+        ),
+      )
+      if (view.workflowLibraryOpen) body.push(renderWorkflowLibrary(view))
+      return h(
+        'section',
+        { className: 'atw-panel atw-wf' },
+        panelHead(tr('wf.title'), raw === null ? null : tr('wf.run', { name: str(raw.name), source: tr('wf.source.' + (raw.source === 'project' ? 'project' : 'config')) })),
+        h('div', { className: 'atw-panel-body atw-wf-body' }, body),
+      )
+    }
+
     function renderBoard(view, snapshot) {
       const tr = view.tr
       const team = normalizeTeam(snapshot)
@@ -5493,6 +5804,7 @@ window.__ModuleLoader__.load({
       if (run === null) {
         content.push(renderEmptyState(view, team, diagnostics))
         content.push(renderTopologyPanel(view, team, run))
+        content.push(h('div', { key: 'wf', className: 'atw-wf-wrap' }, renderWorkflowPanel(view, null)))
         if (view.memberName !== null) content.push(renderMemberDrawer(view, team, null))
         if (view.devkitOpen) content.push(renderDevkitDrawer(view, snapshot ? snapshot.devkit : null, []))
         const notes = renderDiagnostics(view, diagnostics)
@@ -5505,6 +5817,7 @@ window.__ModuleLoader__.load({
       content.push(h('div', { className: 'atw-main' }, renderFlowPanel(view, run, team), renderTopologyPanel(view, team, run)))
       content.push(h('div', { className: 'atw-collab' }, renderChannelPanel(view, run), renderProposalsPanel(view, run)))
       content.push(h('div', { className: 'atw-eff-row-wrap' }, renderEfficiencyPanel(view, run)))
+      content.push(h('div', { className: 'atw-wf-wrap' }, renderWorkflowPanel(view, run)))
       content.push(
         h('div', { className: 'atw-usage-wrap' }, renderUsagePanel(view, run), renderTimingsPanel(view, run), renderReliabilityPanel(view, run), renderRoutingPanel(view, run)),
       )
@@ -5596,6 +5909,11 @@ window.__ModuleLoader__.load({
       const [copiedPath, setCopiedPath] = React.useState(null)
       const [devkitOpen, setDevkitOpen] = React.useState(false)
       const [devkitTab, setDevkitTab] = React.useState('contracts')
+      /** Workflow library (docs/44 W3): fetched on open and on reload, never polled. */
+      const [workflowLibraryOpen, setWorkflowLibraryOpen] = React.useState(false)
+      const [workflowLibrary, setWorkflowLibrary] = React.useState(null)
+      const [workflowLibraryError, setWorkflowLibraryError] = React.useState(null)
+      const [workflowLibraryReload, setWorkflowLibraryReload] = React.useState(0)
       /** Flow map zoom (CSS zoom keeps the scrollbars honest). */
       const [flowZoom, setFlowZoom] = React.useState(1)
 
@@ -5884,7 +6202,32 @@ window.__ModuleLoader__.load({
         [],
       )
 
+      React.useEffect(() => {
+        if (!workflowLibraryOpen || sessionId === '') return undefined
+        let disposed = false
+        fetch(WORKFLOWS_PATH + '?session=' + encodeURIComponent(sessionId), { credentials: 'same-origin', headers: { accept: 'application/json' } })
+          .then((response) => {
+            if (!response) throw new Error('workflow library unavailable')
+            if (response.ok !== true) throw new Error('HTTP ' + String(response.status !== undefined ? response.status : 0))
+            return response.json()
+          })
+          .then((data) => {
+            if (disposed) return
+            if (!isRecord(data) || data.ok !== true) throw new Error(str(data && data.error, 'workflow library unavailable'))
+            setWorkflowLibrary(data)
+            setWorkflowLibraryError(null)
+          })
+          .catch((cause) => {
+            if (!disposed) setWorkflowLibraryError(messageOf(cause))
+          })
+        return () => {
+          disposed = true
+        }
+      }, [workflowLibraryOpen, workflowLibraryReload, sessionId])
+
       const actions = {
+        toggleWorkflowLibrary: () => setWorkflowLibraryOpen((value) => !value),
+        reloadWorkflowLibrary: () => setWorkflowLibraryReload((value) => value + 1),
         refresh: () => {
           if (loadRef.current !== null) loadRef.current()
         },
@@ -6065,6 +6408,9 @@ window.__ModuleLoader__.load({
         selectedItemId,
         devkitOpen,
         devkitTab,
+        workflowLibraryOpen,
+        workflowLibrary,
+        workflowLibraryError,
         copiedPath,
         lastUpdated,
         error,

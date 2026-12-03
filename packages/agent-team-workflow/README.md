@@ -171,6 +171,8 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 
 `settings` 只能覆盖 `maxReviewRounds`、`defaultReviewDepth`、`thinkingDefaultBias`、`strictReviewRubric`、`parallelReviews`。模板不能包含钩子或验证命令；最多 8 个阶段，不支持条件分支（失败走现有的打回/返工）。运行开始时模板冻结进 `state.workflow`，运行中改模板不影响正在进行的运行。
 
+看板上的「流程」面板（ADR-035）显示本次运行所用模板的流程图和各阶段进度（每个条目一行，每格一个阶段）；点「查看流程库」会读取一次可用模板（项目文件 + 配置，无效模板列出原因）和 5 个内置预设，只读，不轮询。
+
 无 `Config` 导出（避免 schemastery 依赖）；配置在 `resolveSettings` 中收敛并夹紧范围，生效值回显在 `team_flow_status.settings`。
 
 ## 目录

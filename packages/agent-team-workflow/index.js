@@ -25,6 +25,7 @@ import { buildPolicy } from './lib/protocol.js'
 import { buildTools } from './lib/tools.js'
 import { registerDashboardRoute } from './lib/dashboard-route.js'
 import { registerMemberRoute } from './lib/member-route.js'
+import { registerWorkflowRoute } from './lib/workflow-route.js'
 import { summarizeTranscript } from './lib/transcript.js'
 import { installToolSandbox } from '../tool-guard-kit/index.js'
 import { teamSubjectResolver } from './lib/tool-guard.js'
@@ -393,6 +394,10 @@ export function apply(ctx, config = {}) {
         },
       }),
       'agent-team-workflow: member view route',
+    )
+    scope.effect(
+      () => registerWorkflowRoute({ connection: scope.connection, ctx, roster, store, settings }),
+      'agent-team-workflow: workflow catalogue route',
     )
   })
 
