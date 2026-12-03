@@ -54,8 +54,136 @@ export function countRoutingSwitches(routing = null) {
   return total
 }
 
+const TOKEN_FIELDS = ['uncachedInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']
+
+/**
+ * Normalize one raw token-meter projection (`{ totals }` or a flat record)
+ * into the four cumulative counters. Returns null when nothing is readable.
+ */
+export function normalizeTokenTotals(raw) {
+  if (raw === null || raw === undefined || typeof raw !== 'object') return null
+  const totals = raw.totals !== undefined && raw.totals !== null && typeof raw.totals === 'object' ? raw.totals : raw
+  let seen = false
+  const out = {}
+  for (const key of TOKEN_FIELDS) {
+    if (Number.isFinite(totals[key])) {
+      out[key] = totals[key]
+      seen = true
+    } else {
+      out[key] = 0
+    }
+  }
+  return seen ? out : null
+}
+
+/**
+ * Field-wise maximum of two cumulative counter records. Host projections are
+ * cumulative per session, so the larger value is always the fresher sample.
+ */
+function maxTotals(a, b) {
+  if (a === null || a === undefined) return b === null || b === undefined ? null : { ...b }
+  if (b === null || b === undefined) return { ...a }
+  const out = {}
+  for (const key of TOKEN_FIELDS) out[key] = Math.max(a[key] ?? 0, b[key] ?? 0)
+  return out
+}
+
+/** A specific role beats the runtime's generic `teammate` placeholder. */
+function preferRole(current, next) {
+  const known = (role) => typeof role === 'string' && role.length > 0 && role !== 'teammate'
+  if (known(next)) return next
+  if (known(current)) return current
+  return next ?? current ?? null
+}
+
+/**
+ * In-memory per-member token ledger (P0 measurement fix).
+ *
+ * The Host projection is only readable while a member's session is live, so a
+ * worker that finished before the gate used to vanish from `state.usage`.
+ * The plugin samples every member on status transitions and right before
+ * disposal; `computeUsage` merges these samples with live reads.
+ */
+export function createUsageLedger({ now = () => new Date().toISOString() } = {}) {
+  /** teamId -> Map(name -> { name, role, runId, totals, samples, sampledAt }) */
+  const teams = new Map()
+
+  function note(teamId, runId, member, raw) {
+    const name = member?.name
+    if (typeof teamId !== 'string' || teamId.length === 0 || typeof name !== 'string' || name.length === 0) return false
+    const totals = normalizeTokenTotals(raw)
+    if (totals === null) return false
+    let team = teams.get(teamId)
+    if (team === undefined) {
+      team = new Map()
+      teams.set(teamId, team)
+    }
+    const prev = team.get(name)
+    const sameRun = prev !== undefined && (prev.runId ?? null) === (runId ?? null)
+    team.set(name, {
+      name,
+      role: preferRole(sameRun ? prev.role : null, member.role),
+      runId: runId ?? null,
+      totals: sameRun ? maxTotals(prev.totals, totals) : totals,
+      samples: sameRun ? prev.samples + 1 : 1,
+      sampledAt: now(),
+    })
+    return true
+  }
+
+  function sample(teamId, runId, member, agent, read) {
+    if (typeof read !== 'function' || agent === null || agent === undefined) return false
+    let raw = null
+    try {
+      raw = read(agent)
+    } catch {
+      return false
+    }
+    return note(teamId, runId, member, raw)
+  }
+
+  /** @returns copies of the team's entries, optionally limited to one run. */
+  function entries(teamId, runId = undefined) {
+    const team = teams.get(teamId)
+    if (team === undefined) return []
+    const out = []
+    for (const entry of team.values()) {
+      if (runId !== undefined && runId !== null && entry.runId !== null && entry.runId !== runId) continue
+      out.push({ ...entry, totals: { ...entry.totals } })
+    }
+    return out
+  }
+
+  function clearTeam(teamId) {
+    teams.delete(teamId)
+  }
+
+  return { note, sample, entries, clearTeam }
+}
+
+/**
+ * Members the run board says should have spent tokens: the Lead plus every
+ * item owner and reviewer. Empty when the state carries no items.
+ */
+export function expectedUsageMembers(state = null) {
+  const items = Array.isArray(state?.items) ? state.items : []
+  if (items.length === 0) return []
+  const names = new Set(['lead'])
+  for (const item of items) {
+    if (typeof item?.owner === 'string' && item.owner.length > 0) names.add(item.owner)
+    for (const reviewer of Array.isArray(item?.reviewers) ? item.reviewers : []) {
+      if (typeof reviewer === 'string' && reviewer.length > 0) names.add(reviewer)
+    }
+  }
+  return [...names]
+}
+
 /**
  * Calculate token usage attribution grouped by member and role.
+ *
+ * Sources are merged field-wise by maximum (counters are cumulative): live
+ * projection reads, the plugin's usage ledger (members that already left), and
+ * the previously persisted `state.usage.members` (survives plugin reloads).
  *
  * @param {object} options
  * @param {Array<object>} options.members - list of member objects `{ name, role, agent }`.
@@ -64,9 +192,10 @@ export function countRoutingSwitches(routing = null) {
  * @param {string} [options.now] - timestamp ISO string.
  * @param {object|null} [options.routing] - thinking-router snapshot for switch counting.
  * @param {object|null} [options.metrics] - plugin metrics `{ toolSurfaceMutations }`.
- * @returns {object} usage record with `{ capturedAt, members, totals, byRole, tokenShare, cacheHitRatio, metrics }`.
+ * @param {Array<object>|null} [options.ledger] - usage-ledger entries `{ name, role, totals }`.
+ * @returns {object} usage record with `{ capturedAt, members, totals, byRole, tokenShare, cacheHitRatio, metrics, coverage }`.
  */
-export function computeUsage({ members = [], read = null, state = null, now = new Date().toISOString(), routing = null, metrics = null } = {}) {
+export function computeUsage({ members = [], read = null, state = null, now = new Date().toISOString(), routing = null, metrics = null, ledger = null } = {}) {
   const usage = {
     capturedAt: now,
     members: {},
@@ -79,21 +208,47 @@ export function computeUsage({ members = [], read = null, state = null, now = ne
       thinkingModelSwitches: countRoutingSwitches(routing),
     },
   }
-  if (typeof read !== 'function') return usage
 
-  for (const member of members) {
-    let raw = null
-    try {
-      raw = read(member?.agent)
-    } catch {
-      raw = null
+  /** name -> { member: { name, role }, totals, sources: Set } */
+  const merged = new Map()
+  const mergeIn = (member, totals, source) => {
+    if (totals === null || typeof member?.name !== 'string' || member.name.length === 0) return
+    const prev = merged.get(member.name)
+    if (prev === undefined) {
+      merged.set(member.name, { member: { name: member.name, role: member.role ?? null }, totals: { ...totals }, sources: new Set([source]) })
+      return
     }
-    if (raw === null || raw === undefined) continue
-    const totals = raw.totals !== undefined && raw.totals !== null && typeof raw.totals === 'object' ? raw.totals : raw
-    const uncachedInputTokens = Number.isFinite(totals.uncachedInputTokens) ? totals.uncachedInputTokens : 0
-    const outputTokens = Number.isFinite(totals.outputTokens) ? totals.outputTokens : 0
-    const cacheReadTokens = Number.isFinite(totals.cacheReadTokens) ? totals.cacheReadTokens : 0
-    const cacheWriteTokens = Number.isFinite(totals.cacheWriteTokens) ? totals.cacheWriteTokens : 0
+    prev.member.role = preferRole(prev.member.role, member.role)
+    prev.totals = maxTotals(prev.totals, totals)
+    prev.sources.add(source)
+  }
+
+  if (typeof read === 'function') {
+    for (const member of members) {
+      let raw = null
+      try {
+        raw = read(member?.agent)
+      } catch {
+        raw = null
+      }
+      mergeIn(member, normalizeTokenTotals(raw), 'live')
+    }
+  }
+  for (const entry of Array.isArray(ledger) ? ledger : []) {
+    mergeIn({ name: entry?.name, role: entry?.role }, normalizeTokenTotals(entry?.totals), 'ledger')
+  }
+  const previous = state?.usage?.members
+  if (previous !== null && previous !== undefined && typeof previous === 'object') {
+    for (const [name, totals] of Object.entries(previous)) {
+      const live = members.find((m) => m?.name === name)
+      mergeIn({ name, role: live?.role ?? null }, normalizeTokenTotals(totals), 'previous')
+    }
+  }
+
+  const fromLedger = []
+  for (const { member, totals, sources } of merged.values()) {
+    if (!sources.has('live')) fromLedger.push(member.name)
+    const { uncachedInputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = totals
     const memberTotal = uncachedInputTokens + outputTokens + cacheReadTokens + cacheWriteTokens
 
     usage.members[member.name] = {
@@ -138,6 +293,15 @@ export function computeUsage({ members = [], read = null, state = null, now = ne
   }
   usage.totals.cacheHitRatio = cacheHitRatioOf(usage.totals)
   usage.cacheHitRatio = usage.totals.cacheHitRatio
+
+  // Coverage makes an incomplete capture visible in state.json itself, so a
+  // summarizer can refuse to compare token totals that silently miss members.
+  const expected = expectedUsageMembers(state)
+  if (expected.length > 0) {
+    const recorded = Object.keys(usage.members)
+    const missing = expected.filter((name) => !Object.hasOwn(usage.members, name))
+    usage.coverage = { expected, recorded, missing, fromLedger, complete: missing.length === 0 }
+  }
 
   return usage
 }
