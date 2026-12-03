@@ -223,6 +223,13 @@ export function applyReport(state, input) {
       'WORKFLOW_FAST_PATH_UNVERIFIED',
     )
   }
+  // A workflow template's host-verify stage (ADR-033) has the same contract.
+  if (item.needsReview === false && item.requireHostVerify === true && report.hostVerified?.ok !== true) {
+    throw new WorkflowError(
+      `item "${item.id}" is a host-verify workflow stage: a passing host verify approves it, but this report has ${report.hostVerified ? 'a failing' : 'no'} host verify. Fix the failing command(s) and report again (a deviation cannot stand in for verification), or ask the Lead to accept the risk with a gate override.`,
+      'WORKFLOW_STAGE_UNVERIFIED',
+    )
+  }
   item.reportSeq = currentReportSeq(item) + 1
   if (input.handoffPacket !== undefined) {
     item.handoffPacket = input.handoffPacket
@@ -255,7 +262,9 @@ export function applyReport(state, input) {
     item.approvedAt = now
     item.approvedBy = item.needsReview === false && input.settings?.fastPath === true
       ? 'host:fast-path'
-      : autoApproval !== null ? 'host:low-risk' : 'self'
+      : item.needsReview === false && item.requireHostVerify === true
+        ? 'host:verify'
+        : autoApproval !== null ? 'host:low-risk' : 'self'
     item.pendingReviewer = null
     item.pendingReviewers = []
     if (autoApproval !== null) {

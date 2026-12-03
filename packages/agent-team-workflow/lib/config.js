@@ -242,6 +242,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
    * the action; the event JSON arrives on stdin.
    */
   hooks: {},
+  /**
+   * Custom workflow templates (docs/44 W1–W2): `team_flow_plan { workflow }` expands each
+   * item through a named template. Off by default; when off the parameter is refused.
+   */
+  customWorkflows: false,
+  /** Config-level templates `{ name: { description?, settings?, stages: [...] } }`; project files in `<artifactsDir>/workflows/` win. */
+  workflows: {},
   /** Require a short implementation plan (and its approval) before work starts. */
   planFirst: false,
   /** Auto-approve a submitted plan when nobody reviews it (official default). */
@@ -356,6 +363,31 @@ function clampInt(value, fallback, min, max) {
   if (rounded < min) return min
   if (rounded > max) return max
   return rounded
+}
+
+/**
+ * Keep config-level workflow templates as plain JSON (validated when used, by
+ * `normalizeWorkflowTemplate`): kebab-case names, at most 32, each at most 32 KB.
+ */
+function readWorkflows(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out = {}
+  for (const [rawName, raw] of Object.entries(value)) {
+    const name = String(rawName).trim()
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || name.length > 40) continue
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue
+    let copy
+    try {
+      const body = JSON.stringify(raw)
+      if (body.length > 32 * 1024) continue
+      copy = JSON.parse(body)
+    } catch {
+      continue
+    }
+    out[name] = copy
+    if (Object.keys(out).length >= 32) break
+  }
+  return out
 }
 
 function readHooks(value) {
@@ -529,6 +561,8 @@ export function resolveSettings(raw = {}) {
     forkProvider: readString(config.forkProvider, DEFAULT_SETTINGS.forkProvider, 200),
     roles: readRoles(config.roles),
     hooks: readHooks(config.hooks),
+    customWorkflows: readBool(config.customWorkflows, DEFAULT_SETTINGS.customWorkflows),
+    workflows: readWorkflows(config.workflows),
     planFirst: readBool(config.planFirst, DEFAULT_SETTINGS.planFirst),
     autoApprovePlan: readBool(config.autoApprovePlan, DEFAULT_SETTINGS.autoApprovePlan),
     planApprover: readString(config.planApprover, DEFAULT_SETTINGS.planApprover, 16) === 'peer' ? 'peer' : 'lead',

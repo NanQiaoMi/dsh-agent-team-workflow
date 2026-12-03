@@ -108,6 +108,11 @@
         #   teammateIdle:
         #     - command: .agentteam/hooks/idle-check.sh
         hooks: {}
+        # Custom workflow templates (ADR-033): team_flow_plan { workflow: "<name>" } expands each
+        # item through the template's stages. Off by default; project files in
+        # .agentteam/workflows/<name>.json win over templates defined here.
+        customWorkflows: false
+        workflows: {}
         # Plan-first workflow: items must submit a short plan before reporting.
         planFirst: false
         # Auto-approve an unreviewed plan (official default), or require a human step.
