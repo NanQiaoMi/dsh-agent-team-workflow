@@ -6,6 +6,7 @@
  *   1. Zero external runtime `dependencies` in all three workspace packages.
  *   2. Strictly acyclic relative ESM import graph inside `packages/agent-team-workflow/lib/`.
  *   3. Line-count budgets for thin barrel facades (`<= 120` lines) and domain modules.
+ *   4. Webview bundle sizes (`client.js`), reported as info only (docs/45 H4).
  *
  * Usage: node bench/check-architecture.mjs [--check]
  */
@@ -31,12 +32,16 @@ const BARREL_FACADES = new Set([
   'lib/workflow.js',
   'lib/dashboard.js',
   'lib/git.js',
+  'lib/config.js',
+  'lib/protocol.js',
 ])
 
 const BARREL_BUDGET = 120
 // v2.6 PR-9A: every domain module is <= 750 lines, with no per-file exemptions.
 const DEFAULT_MODULE_BUDGET = 750
 const MODULE_BUDGET_OVERRIDES = {}
+// Webview bundles run in the host sandbox as single files; tracked, not gated yet.
+const CLIENT_BUNDLES = ['packages/agent-team-workflow/client.js', 'packages/dsh-git-graph/client.js']
 
 function listJsFiles(dir) {
   const out = []
@@ -143,6 +148,12 @@ for (const file of libFiles) {
   if (!ok) failed = true
   const tag = BARREL_FACADES.has(rel) ? 'barrel' : 'module'
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${tag}:${rel.padEnd(42)} ${String(lines).padStart(5)} lines  (budget ${budget})`)
+}
+
+// 4. Webview bundle sizes (info only: no budget until docs/45 P-b sets one)
+for (const relBundle of CLIENT_BUNDLES) {
+  const source = fs.readFileSync(path.join(REPO_ROOT, relBundle), 'utf8')
+  console.log(`info client:${relBundle.padEnd(42)} ${String(countLines(source)).padStart(5)} lines  ${String(Buffer.byteLength(source)).padStart(7)} B`)
 }
 
 if (CHECK && failed) {

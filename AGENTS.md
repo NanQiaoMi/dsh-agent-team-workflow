@@ -18,13 +18,14 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   ├── client.js               # Live dashboard webview bundle incl. efficiency, workflow & history views + template editor (ADR-034/035/036/037; must obey zero-require sandbox)
     │   ├── cordis.patch.yml        # Default deployment patch overrides
     │   ├── bench/
-    │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check)
+    │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check); client.js bundle size as info
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
     │   │   ├── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, large-board snapshot size, transcript tail-scan & git-graph subprocess bench (--check)
     │   │   └── summarize-ab-runs.mjs  # Real DSH Live Run A/B summarizer (before/after state.json → median/min–max, ADR-008; rejects partial token capture, ADR-026)
     │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, external-review.mjs, import-history.mjs, scan-devkit.mjs)
     │   ├── lib/
-    │   │   ├── config.js           # Settings resolution, presets, reversible feature switches
+    │   │   ├── config.js           # Thin barrel facade aggregating lib/config/*.js
+│   │   ├── config/             # defaults (reversible feature switches), presets, readers, resolve (settings + frozen run subset)
     │   │   ├── store.js            # Per-team atomic JSON blackboard (<cwd>/.agentteam/) + locking, commit & run-end observers
     │   │   ├── workflow.js         # Thin barrel facade aggregating lib/workflow/*.js
     │   │   ├── workflow/           # Domain workflow submodules (constants, plan, review, collaboration, external-review, status-and-gates, template)
@@ -44,7 +45,8 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── worktree-gc.js      # Orphan worktree registration prune, stale .tmp sweep, conflict wake message
     │   │   ├── workspace-map.js    # Read-only worker brief digest: scope files, test command, devkit modules
     │   │   ├── workflow-library.js # Named workflow template lookup + read-only catalogue: project <artifactsDir>/workflows/*.json over config (ADR-033/035)
-    │   │   ├── protocol.js         # Role policies, briefs, stall nudges, report rendering
+    │   │   ├── protocol.js         # Thin barrel facade aggregating lib/protocol/*.js
+│   │   ├── protocol/           # policy (role duties), briefs, messages (review notices, stall nudges), report, shared
     │   │   ├── presentation.js     # Host-local presentCall/presentResult cards (richToolPresentation, opt-in)
     │   │   ├── actionable.js       # "member still has work?" query for wake suppression & terminal turns
     │   │   ├── tool-matrix.js      # Role/preset scoping + full role surface for stable/defer strategies
@@ -98,7 +100,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
    - Model route and reasoning effort are recorded with `agent.model.select()`, never proposed from the `agent/request` waterfall: on DSH ≥ 0.2.1-rc.2 a step's selection is fixed before that waterfall and any change throws. `agent.model.select()` only affects the following step, so `lib/thinking-router.js` decides at `agent/pre-step`, after every board commit (`store.subscribe`), and at install; `agent/request` is observed for telemetry only.
 - Keep submodule dependencies strictly acyclic (layered downwards toward a `shared` / `constants` leaf).
 4. **Reversible Feature Switches & State Compatibility**:
-   - All workflow/orchestration features must be gated behind explicit switches in `packages/agent-team-workflow/lib/config.js` with safe defaults, and must remain backward-compatible with existing `.agentteam/teams/<id>/state.json` records.
+   - All workflow/orchestration features must be gated behind explicit switches in `packages/agent-team-workflow/lib/config/defaults.js` (read via the `lib/config.js` barrel, resolved in `lib/config/resolve.js`) with safe defaults, and must remain backward-compatible with existing `.agentteam/teams/<id>/state.json` records.
 5. **No Host-Path Coupling in Tests**:
    - All tests must pass in plain Node / Ubuntu GitHub Actions without requiring `/Applications/DSH Desktop.app` or local-only binaries.
 6. **Evidence Discipline**:
