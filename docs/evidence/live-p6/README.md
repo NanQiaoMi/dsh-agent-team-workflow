@@ -64,7 +64,16 @@ P5 快速路径会改变任务拆分（所有条目交给一个 worker、不安�
 2. 把对应组的 overlay 应用到 DSH 配置，重启 DSH 或在插件管理里刷新一次。
 3. 用 `task.txt` 的全文作为 Lead 的指令发起运行。
 4. 等运行进入 `finalized`。
-5. 归档（目录结构见第 4 节），**确认归档成功后**再进入下一次运行。
+5. 归档（目录结构见第 4 节）。推荐用脚本自动归档并核对开关信号：
+   ```bash
+   cd packages/agent-team-workflow
+   node bin/p6-capture.mjs --arm b --label b-1 --fixture <fixture> \
+     --dsh-version <DSH 版本> --model mistral/deepseek-v4-1-flash-1017 --thinking "auto (bias low)"
+   ```
+   脚本会选中 fixture 下最新的 `state.json`、拒绝覆盖已有编号，复制到汇总输入目录和 `runs/`，
+   并从事件日志推导 `meta.checks`（检查失败只告警，不阻止归档）。先加 `--dry-run` 可以看到将写入的内容；
+   失败或未 finalized 的运行用 `--failed "<原因>"` 归档，脚本会写 `FAILED.md`。
+   手动归档仍可作为兜底，**确认归档成功后**再进入下一次运行。
 6. 检查 `state.json` 里的 `usage.coverage.complete`：
    - 必须为 `true`，否则这次运行的 token 数据不完整，汇总脚本会自动排除它的 token 行；
    - 这种运行仍要保留归档，并在 `meta.json` 的 `notes` 里说明。
@@ -84,6 +93,9 @@ docs/evidence/live-p6/
 ├── runs/<a|b|c>-<序号>/{state.json,report.md,meta.json,overlay.yml,task.txt}
 └── ab-summary-{a-vs-b,a-vs-c,b-vs-c}.md             # 由脚本生成，不手写
 ```
+
+推荐用 `bin/p6-capture.mjs` 生成上述结构：它按下面的模板写出 `meta.json`（未知字段为 `null`），
+并额外写入 `checks` 数组，记录 A/B/C 开关是否按预期生效。下面的模板和手动步骤保留为兜底。
 
 `meta.json` 模板：
 

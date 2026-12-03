@@ -9,6 +9,7 @@
     "agent-team-dev": "./bin/agent-team-dev.mjs",
     "external-review": "./bin/external-review.mjs",
     "import-history": "./bin/import-history.mjs",
+    "p6-capture": "./bin/p6-capture.mjs",
     "scan-devkit": "./bin/scan-devkit.mjs"
   },
   "exports": {

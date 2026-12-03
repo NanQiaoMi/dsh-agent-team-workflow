@@ -407,3 +407,22 @@ export function computeReliabilityMetrics(state = null) {
     integrationGate,
   }
 }
+
+/**
+ * Did the run's token capture include every member the board expected?
+ * Prefers the persisted `usage.coverage` (P0); older states are checked
+ * against the item owners/reviewers so their gaps are visible too.
+ * @returns `{ complete, expected, recorded, missing }` or null when unknown.
+ */
+// Moved from bench/summarize-ab-runs.mjs so bin/ never imports bench/ (ADR-039).
+export function usageCoverage(state) {
+  const usage = state?.usage
+  if (!usage || typeof usage !== 'object') return null
+  // No per-member record at all: coverage is unknown, not incomplete.
+  if (!usage.members || typeof usage.members !== 'object') return null
+  const recorded = Object.keys(usage.members)
+  const expected = Array.isArray(usage.coverage?.expected) ? usage.coverage.expected : expectedUsageMembers(state)
+  if (expected.length === 0) return null
+  const missing = expected.filter((name) => !recorded.includes(name))
+  return { complete: missing.length === 0, expected, recorded, missing }
+}
