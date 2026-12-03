@@ -15,6 +15,8 @@
         stateReadCache: true
         # ETag/304, zero-copy body reuse and read-only devkit reads for board routes.
         routeCaching: true
+        # Board efficiency view data: critical path, phase split, member busy time, optimization counters.
+        boardEfficiency: true
         # Host-local tool cards (presentCall/presentResult); opt-in until a live Desktop probe.
         richToolPresentation: false
         # Do not wake an idle owner just to announce an approval with no further work.

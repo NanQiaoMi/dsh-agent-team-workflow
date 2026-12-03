@@ -52,8 +52,18 @@ function etagMatches(header, etag) {
     .some((entry) => entry === etag)
 }
 
+/** @returns the run's token-ledger entries for the efficiency view (empty when it is off). */
+function ledgerFor(usageLedger, settings, teamId, runId) {
+  if (settings.boardEfficiency === false || typeof teamId !== 'string') return []
+  try {
+    return usageLedger?.entries?.(teamId, runId ?? null) ?? []
+  } catch {
+    return []
+  }
+}
+
 /** @returns a digest of everything the board response depends on besides `rev`. */
-function signatureFor({ sessionId, sections, rev, members, tasks, routing, devkitDigest }) {
+function signatureFor({ sessionId, sections, rev, members, tasks, routing, devkitDigest, ledger = [] }) {
   const memberText = members.map((m) => `${m.name}\u0001${m.role}\u0001${m.status}\u0001${m.context ?? ''}`).join('\u0002')
   const taskText = tasks.map((t) => `${t.id}\u0001${t.revision}\u0001${t.status}\u0001${t.ownerName ?? ''}`).join('\u0002')
   const routingText =
@@ -63,8 +73,10 @@ function signatureFor({ sessionId, sections, rev, members, tasks, routing, devki
           .sort()
           .map((name) => `${name}\u0001${routing[name]?.calls ?? 0}`)
           .join('\u0002')
+  // Ledger samples move the efficiency view's token figures between board revisions.
+  const ledgerText = ledger.map((entry) => `${entry.name}\u0001${entry.samples ?? 0}`).sort().join('\u0002')
   return createHash('sha1')
-    .update([sessionId, sections, String(rev), memberText, taskText, routingText, devkitDigest].join('\u0003'))
+    .update([sessionId, sections, String(rev), memberText, taskText, routingText, devkitDigest, ledgerText].join('\u0003'))
     .digest('hex')
     .slice(0, 12)
 }
@@ -95,7 +107,7 @@ function hasPendingProposals(state) {
  * @param options - `{ connection, ctx, roster, store, settings }`.
  * @returns the route disposer.
  */
-export function registerDashboardRoute({ connection, ctx, roster = null, store, settings, thinkingRouter = null }) {
+export function registerDashboardRoute({ connection, ctx, roster = null, store, settings, thinkingRouter = null, usageLedger = null }) {
   roster = roster ?? createRoster({ ctx })
   // One serialized body per session+sections: an unchanged 1.2s poll becomes a
   // bodyless 304, and a cache hit reuses the exact bytes without parsing them.
@@ -104,7 +116,7 @@ export function registerDashboardRoute({ connection, ctx, roster = null, store, 
     path: SNAPSHOT_PATH,
     methods: ['GET'],
     requestBody: 'buffered',
-    fetch: (request) => handleSnapshotRequest({ request, ctx, roster, store, settings, thinkingRouter, cache }),
+    fetch: (request) => handleSnapshotRequest({ request, ctx, roster, store, settings, thinkingRouter, usageLedger, cache }),
   })
 }
 
@@ -113,7 +125,7 @@ export function registerDashboardRoute({ connection, ctx, roster = null, store, 
  * @param options - request plus the plugin's context, store, and settings.
  * @returns a `Response` that never rejects.
  */
-async function handleSnapshotRequest({ request, ctx, roster, store, settings, thinkingRouter = null, cache }) {
+async function handleSnapshotRequest({ request, ctx, roster, store, settings, thinkingRouter = null, usageLedger = null, cache }) {
   try {
     if (request.method !== 'GET') {
       return jsonResponse(405, { ok: false, error: 'the live board snapshot only supports GET' })
@@ -168,8 +180,10 @@ async function handleSnapshotRequest({ request, ctx, roster, store, settings, th
     const peeked = routeCaching && typeof store.peekCachedState === 'function' ? store.peekCachedState(agent) : null
     if (peeked !== null && !hasPendingProposals(peeked)) {
       const rev = revOf(peeked)
-      const routing = thinkingRouter?.snapshot?.(peeked.teamId ?? membership?.root?.id ?? sessionId) ?? null
-      const signature = signatureFor({ sessionId, sections, rev, members, tasks, routing, devkitDigest })
+      const peekTeamId = peeked.teamId ?? membership?.root?.id ?? sessionId
+      const routing = thinkingRouter?.snapshot?.(peekTeamId) ?? null
+      const ledger = ledgerFor(usageLedger, settings, peekTeamId, peeked.runId)
+      const signature = signatureFor({ sessionId, sections, rev, members, tasks, routing, devkitDigest, ledger })
       const etag = etagFor(sessionId, rev, signature)
       if (etagMatches(ifNoneMatch, etag)) return notModified(etag)
       const cached = cache.get(cacheKey)
@@ -203,7 +217,8 @@ async function handleSnapshotRequest({ request, ctx, roster, store, settings, th
     const rev = revOf(state)
     const routingTeamId = state?.teamId ?? membership?.root?.id ?? sessionId
     const liveRouting = thinkingRouter?.snapshot?.(routingTeamId) ?? null
-    const signature = signatureFor({ sessionId, sections, rev, members, tasks, routing: liveRouting, devkitDigest })
+    const ledger = ledgerFor(usageLedger, settings, routingTeamId, state?.runId)
+    const signature = signatureFor({ sessionId, sections, rev, members, tasks, routing: liveRouting, devkitDigest, ledger })
     const etag = routeCaching ? etagFor(sessionId, rev, signature) : null
     if (routeCaching && etagMatches(ifNoneMatch, etag)) return notModified(etag)
     const cached = routeCaching ? cache.get(cacheKey) : undefined
@@ -226,6 +241,8 @@ async function handleSnapshotRequest({ request, ctx, roster, store, settings, th
       devkit,
       artifacts,
       routing: liveRouting,
+      ledger,
+      efficiency: settings.boardEfficiency !== false,
       now: new Date().toISOString(),
       diagnostics,
     })

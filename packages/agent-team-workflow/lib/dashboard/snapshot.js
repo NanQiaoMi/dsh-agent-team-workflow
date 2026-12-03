@@ -28,6 +28,7 @@ import {
   buildTeam,
   countOpenProposals,
 } from './collaboration.js'
+import { buildEfficiency } from './efficiency.js'
 import { buildDevkit, buildItem, buildRunGit } from './items-and-git.js'
 
 /**
@@ -387,6 +388,7 @@ function buildRun(state, context) {
     timings: buildTimings(state, kept, waveInfo.waves, context.now),
     reliability: computeReliabilityMetrics(state),
     routing: buildRouting(context.routing ?? state.usage?.routing),
+    efficiency: buildEfficiency(state, { now: context.now, routing: context.routing ?? state.usage?.routing, ledger: context.ledger, enabled: context.efficiency }),
     artifacts: buildArtifacts(state.artifacts, context.artifacts),
   }
 }
@@ -398,7 +400,9 @@ function buildRun(state, context) {
  * when the blackboard is missing — a missing board is an empty state, not an
  * error. `team` and `diagnostics` are always present so the client can still
  * show who is online.
- * @param input - `{ state, team, artifacts, now, diagnostics, sessionId? }`.
+ * @param input - `{ state, team, artifacts, now, diagnostics, sessionId?,
+ *   routing?, ledger?, efficiency? }`; `ledger` is the per-member token ledger
+ *   for the run and `efficiency: false` omits the efficiency block.
  *   `state` is the blackboard run (or null), `team` is `{ me, members, tasks }`,
  *   `artifacts` is `{ root, statePath, reportPath }`, `now` is the ISO time the
  *   route sampled the board, `diagnostics` is `{ boardSource, warnings }`, and
@@ -424,6 +428,8 @@ export function buildSnapshot(input) {
           tasks: teamInput.tasks,
           artifacts: source.artifacts,
           routing: source.routing,
+          ledger: source.ledger,
+          efficiency: source.efficiency,
           now: source.now,
           memberNames: team.members.map((member) => member.name).filter((name) => name.length > 0),
           warnings,

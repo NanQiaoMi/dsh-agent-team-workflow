@@ -78,6 +78,7 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `writeArtifacts` | `true` | 是否落盘 |
 | `stateReadCache` | `true` | `state.json` 的 mtime/size 未变时复用内存态，避免重复解析 |
 | `routeCaching` | `true` | 看板/成员路由 ETag/304、零拷贝响应复用与只读 devkit 读取 |
+| `boardEfficiency` | `true` | 看板快照附带效率数据：关键路径、各阶段耗时、成员忙碌/空闲时间、模型调用、实时 token、P2–P5 生效计数 |
 | `richToolPresentation` | `false` | DSH 原生 `presentCall`/`presentResult` 单行卡片（opt-in，待真机桌面探针） |
 | `strictScopes` | `false` | 越界写是否判门禁失败 |
 | `strictContracts` | `false` | handoff 契约不匹配是否判门禁失败 |

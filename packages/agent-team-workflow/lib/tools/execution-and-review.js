@@ -485,6 +485,9 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
                 status: r.status ?? 'submitted',
                 verdict: r.verdict ?? r.status,
                 reportSeq: r.reportSeq ?? 0,
+                // Timestamps stay on the board: the efficiency view measures review time from them.
+                requestedAt: r.requestedAt ?? null,
+                submittedAt: r.submittedAt ?? null,
                 evidenceChecked: r.evidenceChecked ?? ['archived'],
                 findingsCount: Array.isArray(r.findings) ? r.findings.length : 0,
                 findings: [],
