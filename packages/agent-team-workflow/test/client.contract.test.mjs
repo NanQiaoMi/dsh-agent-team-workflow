@@ -2513,3 +2513,161 @@ test('dashboard renders autoPresyncs, budget downgrade, and escalation routing b
     board.dispose()
   }
 })
+
+// ---------------------------------------------------------------------------
+// docs/44 B2 (ADR-034): the efficiency view renders `run.efficiency` (B1)
+// ---------------------------------------------------------------------------
+
+const { buildEfficiency } = await import('../lib/dashboard/efficiency.js')
+
+const EFF_T0 = Date.parse('2026-12-03T10:00:00.000Z')
+const effAt = (seconds) => new Date(EFF_T0 + seconds * 1000).toISOString()
+
+function effReview(reviewer, reportSeq, requested, submitted, verdict) {
+  return { round: reportSeq, reportSeq, reviewer, requestedAt: effAt(requested), submittedAt: submitted === null ? null : effAt(submitted), status: submitted === null ? 'pending' : 'submitted', verdict: submitted === null ? null : verdict }
+}
+
+/** The B1 test fixture (A → C critical, B parallel), built by the real data layer. */
+function effState(overrides = {}) {
+  return {
+    runId: 'run-eff',
+    createdAt: effAt(0),
+    finalizedAt: effAt(230),
+    lead: 'lead',
+    items: [
+      { id: 'A', owner: 'worker-a', status: 'approved', blockedBy: [], createdAt: effAt(10), reportedAt: effAt(130), approvedAt: effAt(155), approvedBy: 'rev',
+        reviews: [effReview('rev', 1, 70, 100, 'request_changes'), effReview('rev', 2, 130, 150, 'approve')] },
+      { id: 'B', owner: 'worker-b', status: 'approved', blockedBy: [], createdAt: effAt(10), reportedAt: effAt(50), approvedAt: effAt(80), approvedBy: 'rev',
+        reviews: [effReview('rev', 1, 50, 80, 'approve')] },
+      { id: 'C', owner: 'worker-a', status: 'approved', blockedBy: ['A', 'B'], createdAt: effAt(10), reportedAt: effAt(200), approvedAt: effAt(200), approvedBy: 'host:low-risk',
+        reviews: [], report: { autoApproved: { at: effAt(200), reasons: ['item-trivial'], sha: 'abc1234' } } },
+    ],
+    events: [
+      { at: effAt(60), type: 'git/host-verified' },
+      { at: effAt(140), type: 'git/host-verified' },
+      { at: effAt(141), type: 'verify/cache-hit' },
+    ],
+    usage: { members: { 'worker-a': { uncachedInputTokens: 200, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } } },
+    ...overrides,
+  }
+}
+
+const EFF_ROUTING = { lead: { role: 'lead', calls: 20 }, 'worker-a': { role: 'implementer', calls: 10 } }
+
+function effBar(tree, id) {
+  return findByClass(tree, 'atw-eff-bar').find((bar) => bar.props['data-item'] === id)
+}
+
+test('docs/44 B2 efficiency: a null or missing block renders the empty state without crashing', async () => {
+  for (const snapshot of [withSnapshot({ run: { efficiency: null } }), V2_SNAPSHOT]) {
+    const board = await mountBoard(snapshot)
+    try {
+      const tree = await board.render()
+      const panels = findByClass(tree, 'atw-eff')
+      assert.equal(panels.length, 1, 'the efficiency panel always renders')
+      const text = textOf(panels[0])
+      assert.ok(text.includes('k:eff.title'))
+      assert.ok(text.includes('k:eff.empty'), 'the empty copy is shown')
+      assert.ok(!textOf(tree).includes('k:error.title'), 'the board does not crash')
+      assert.equal(findByClass(tree, 'atw-eff-bar').length, 0, 'no bars are invented')
+      assert.equal(findByClass(tree, 'atw-eff-chip').length, 0, 'no optimization chips are invented')
+    } finally {
+      board.dispose()
+    }
+  }
+})
+
+test('docs/44 B2 efficiency: bottleneck, phase split, critical path, member table and chips', async () => {
+  const ledger = [{ name: 'rev', totals: { uncachedInputTokens: 300, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } }]
+  const efficiency = buildEfficiency(effState(), { routing: EFF_ROUTING, ledger })
+  const board = await mountBoard(withSnapshot({ run: { efficiency } }))
+  try {
+    const tree = await board.render()
+    const panel = findByClass(tree, 'atw-eff')[0]
+    const text = textOf(panel)
+    assert.ok(text.includes('k:eff.finished{"wall":"3m 50s"}'), 'a finished run shows its wall-clock')
+    // Implement is 105 s of 230 s on the critical path.
+    assert.equal(textOf(findByClass(panel, 'atw-eff-bottleneck')[0]), 'k:eff.bottleneck{"phase":"k:eff.phase.implement","share":"46%"}')
+
+    const segments = findByClass(findByClass(panel, 'atw-eff-phasebar')[0], 'atw-eff-seg')
+    assert.deepEqual(segments.map((seg) => seg.props.className.split(' ')[1]), ['atw-eff-seg--plan', 'atw-eff-seg--implement', 'atw-eff-seg--review', 'atw-eff-seg--rework', 'atw-eff-seg--finalize'], 'zero phases (wait) leave no segment')
+    const widthSum = segments.reduce((sum, seg) => sum + Number.parseFloat(seg.props.style.width), 0)
+    assert.ok(Math.abs(widthSum - 100) < 1e-6, 'the split fills the bar: ' + widthSum)
+
+    assert.ok(text.includes('k:eff.critical{"n":2,"ms":"3m 20s"}'))
+    assert.match(effBar(tree, 'A').props.className, /atw-eff-bar--critical/)
+    assert.match(effBar(tree, 'C').props.className, /atw-eff-bar--critical/)
+    assert.doesNotMatch(effBar(tree, 'B').props.className, /atw-eff-bar--critical/)
+    assert.ok(effBar(tree, 'C').props.title.includes('k:eff.gatedBy{"id":"A"}'), 'the gate is named in the tooltip')
+    // C waited 145 s for A: the wait stripe sits before its bar.
+    assert.equal(findByClass(tree, 'atw-eff-wait').length, 1)
+
+    // worker-a owns A and C (no overlap → one lane); worker-b owns B.
+    const names = findByClass(panel, 'atw-eff-row-name').map((cell) => textOf(cell))
+    assert.deepEqual(names.sort(), ['worker-a', 'worker-b'])
+
+    const lines = findByClass(panel, 'atw-eff-line')
+    const byName = Object.fromEntries(lines.slice(1).map((line) => [textOf(findByClass(line, 'atw-eff-name')[0]).split(' ')[0], findByClass(line, 'atw-eff-cell').map((cell) => textOf(cell))]))
+    assert.deepEqual(byName['worker-a'], ['2m 15s', '1m 35s', '59%', '10', '200'])
+    assert.deepEqual(byName.lead[3], '20', 'the lead row shows its model calls')
+    assert.deepEqual(byName.lead.slice(0, 3), ['-', '-', '-'], 'Lead busy time is not measured by B1, so it is not shown as idle')
+    assert.deepEqual(byName.rev[4], '300', 'ledger tokens are shown')
+    assert.ok(text.includes('k:eff.leadShare{"share":"67%","lead":20,"total":30}'))
+
+    const chips = findByClass(panel, 'atw-eff-chip').map((chip) => chip.props['data-opt'])
+    assert.deepEqual(chips, ['autoApproved', 'verifyCacheHits', 'hostVerifyRuns'], 'zero counters (fastPath, earlyStarted) are hidden')
+    assert.equal(findByClass(panel, 'atw-eff-lowerbound').length, 0, 'a short event log is not flagged')
+    assert.ok(text.includes('k:eff.tokensTotal'))
+    assert.ok(text.includes('500'), 'total tokens (200 + 300)')
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/44 B2 efficiency: a running item is drawn up to now; no optimizations shows the empty note', async () => {
+  const state = effState({
+    finalizedAt: null,
+    items: [
+      { id: 'A', owner: 'worker-a', status: 'in_review', blockedBy: [], createdAt: effAt(0), reportedAt: effAt(60), reviews: [effReview('rev', 1, 60, null, null)] },
+    ],
+    events: Array.from({ length: 200 }, (_, index) => ({ at: effAt(1), type: 'note/' + index })),
+  })
+  const efficiency = buildEfficiency(state, { now: effAt(100), routing: {} })
+  assert.equal(efficiency.items[0].endOffsetMs, null)
+  const board = await mountBoard(withSnapshot({ run: { efficiency } }))
+  try {
+    const tree = await board.render()
+    const panel = findByClass(tree, 'atw-eff')[0]
+    assert.ok(textOf(panel).includes('k:eff.running{"wall":"1m 40s"}'))
+    const bar = effBar(tree, 'A')
+    assert.match(bar.props.className, /atw-eff-bar--running/)
+    assert.equal(Number.parseFloat(bar.props.style.left) + Number.parseFloat(bar.props.style.width), 100, 'a running bar reaches the current wall-clock')
+    assert.equal(findByClass(panel, 'atw-eff-chip').length, 0)
+    assert.ok(textOf(panel).includes('k:eff.optNone'))
+    assert.equal(findByClass(panel, 'atw-eff-lowerbound').length, 1, 'a full event log marks counts as lower bounds')
+    assert.ok(textOf(panel).includes('k:eff.historyWaiting'), 'one sample draws no curve')
+    assert.equal(findByClass(panel, 'atw-eff-spark').length, 0)
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/44 B2 efficiency: the token curve only holds samples polled by this page', async () => {
+  const snapshot = withSnapshot({ run: { efficiency: buildEfficiency(effState({ finalizedAt: null }), { now: effAt(100) }) } })
+  const board = await mountBoard(snapshot)
+  try {
+    let tree = await board.render()
+    assert.equal(findByClass(tree, 'atw-eff-spark').length, 0)
+    snapshot.run.efficiency = buildEfficiency(effState({ finalizedAt: null }), { now: effAt(160), ledger: [{ name: 'rev', totals: { uncachedInputTokens: 900 } }] })
+    findButtonByText(tree, 'k:header.refresh').props.onClick()
+    tree = await board.render()
+    const panel = findByClass(tree, 'atw-eff')[0]
+    assert.equal(findByClass(panel, 'atw-eff-spark').length, 1, 'two samples draw a curve')
+    assert.ok(textOf(panel).includes('k:eff.historyNote{"n":2,"max":120}'), 'the page-local history is explained')
+    // Re-rendering the same snapshot does not add a point.
+    tree = await board.render()
+    assert.ok(textOf(findByClass(tree, 'atw-eff')[0]).includes('"n":2'))
+  } finally {
+    board.dispose()
+  }
+})

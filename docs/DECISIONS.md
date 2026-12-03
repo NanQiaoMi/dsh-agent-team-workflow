@@ -312,3 +312,21 @@ This file records key architectural choices and trade-offs across the repository
   - Lead wake counts are not recorded on the board; Lead model calls (routing) are the proxy.
   - `state.json` shape is unchanged except the two archived review timestamps; old states simply measure archived reviews as 0.
 - **Evidence (structural, ADR-008)**: `measure-runtime.mjs` adds a 50-item / 10-wave / 5,000-event board: snapshot 100,500 B (budget 125,000), efficiency block 10,931 B (budget 14,000), critical path 10 items; snapshot build ≈ 2.5–4 ms and efficiency ≈ 0.7–1.1 ms (informational). These are not live-run numbers.
+
+## ADR-034: Board Efficiency View (docs/44 B2)
+
+- **Context**: ADR-032 (B1) puts `snapshot.run.efficiency` on every board snapshot, but nothing rendered it. The v2.6 live A/B showed the Lead dominating token spend and each review costing about 50–60 s; the board needs to show at a glance where a run's wall-clock goes and whether the P2–P5 optimizations fired.
+- **Decision**: add an always-present "Efficiency" panel to `client.js`, placed right after the collaboration row. Front end only; `lib/` is untouched.
+  - **Bottleneck line + phase split**: one sentence for `bottleneck` ("Implement takes 57%, the biggest bottleneck") and one proportional bar for the six `phases`, with a legend showing each phase's duration and share of `wallMs`.
+  - **Member timeline (Gantt)**: one row per owner; items whose bars overlap stack into lanes. A bar spans `readyOffsetMs → endOffsetMs` (`null` = running, drawn to `wallMs` with a dashed right edge). Inside a bar, implement / review / rework are laid out by duration, not in their real order (B1 gives durations, not intervals; the legend says so). Wait is a striped band before the bar, behind other bars. `critical: true` items get an outline; `gatedBy` goes in the tooltip. Items are capped at `MAX_ITEMS` (64).
+  - **Member table**: busy, idle, busy share, model calls, tokens, and the Lead's share of model calls. The Lead owns no items, so B1 cannot measure its busy time; its busy/idle/share cells show `-` instead of a misleading "idle 100%".
+  - **Optimization chips**: only non-zero counters are shown. `eventsTruncated` adds a "counts are lower bounds" note.
+  - **Token spend**: `tokens.total` and `tokensPerMinute`. The sparkline is built from samples this page polled (x = `wallMs`, y = `tokens.total`; at most 120; one sample per new efficiency object, so unchanged polls and re-renders add nothing). It is never persisted or back-filled, and the panel says that a reload clears it.
+  - **Empty state**: `efficiency: null` (switch off or no run) and pre-B1 snapshots render a short empty message.
+- **Rationale**: plain React elements plus one inline SVG keep the zero-dependency, zero-build, single-`require('react')` webview contract. The derived timeline model is cached in a `WeakMap` keyed by the efficiency object, so a 304 or delta poll that keeps the same object reuses the layout. This needs no hook, so the hook-free mount runtime in the contract tests keeps working.
+- **Switch**: no new switch. The panel follows ADR-032's `boardEfficiency`: with it off the snapshot carries `efficiency: null` and the panel shows the empty state.
+- **Trade-off / limits**:
+  - The bar's internal order is a duration composition, not a real sequence.
+  - The token curve only covers time the page was open. Between board changes the route answers 304, so no new sample arrives even though tokens may grow.
+  - Data B1 does not provide and this PR does not add: per-phase intervals, Lead busy time, Lead wake counts, a server-side token history.
+- **Evidence**: `test/client.contract.test.mjs` adds four mount tests that use the real `buildEfficiency` output (empty state, bottleneck / split / critical path / member table / chips, running item + truncated events + no optimizations, page-local token curve). The panel was also checked visually by rendering the real `client.js` to static HTML with mock theme tokens. No performance claim is made.
