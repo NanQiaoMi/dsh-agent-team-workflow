@@ -60,6 +60,7 @@ const EXPECTED_EXPORTS = [
   'findScopeConflicts',
   'isApproving',
   'isItemBlockedByExternalReview',
+  'isLeadQuiescent',
   'lastReviewOf',
   'nextActions',
   'normalizePath',

@@ -21,6 +21,9 @@
         suppressNoOpWakeups: true
         # Let report/review end the caller's turn when nothing else needs them; opt-in until live-verified.
         autoConcludeTerminalTools: false
+        # Lead quiescence: with autoOrchestrate on, tell the Lead to end its turn
+        # instead of polling, and end its turn after an auto-staffed plan / finalize.
+        leadQuiescence: true
         # Tool surface: stable (full role matrix once), dynamic (stage-pruned), defer (cold tools via deferLoading).
         toolSurfaceStrategy: stable
         # Replace over-threshold read-only results with a compact stub at creation time.

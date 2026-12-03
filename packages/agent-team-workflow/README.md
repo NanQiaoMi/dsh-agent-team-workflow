@@ -123,6 +123,7 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `compactToolHistory` | `true` | 只读工具结果超过 8000 字符或同 `rev` 重复调用时，在生成时替换为紧凑摘要（不改写历史前缀） |
 | `suppressNoOpWakeups` | `true` | 批准某成员的最后一项且其无其他待办/待审时，只写看板与事件流，不再发消息唤醒空转一轮 |
 | `autoConcludeTerminalTools` | `false` | 汇报/评审成功且无其他待办时调用 `exec.concludeTurn()` 结束本轮（Probe-5 仅 host 侧验证，保持 opt-in） |
+| `leadQuiescence` | `true` | 编排器自动派发时（`autoOrchestrate` 开启）引导 Lead 结束本轮而不是轮询 `wait_agent`/`team_flow_status`；自动派人全部成功后不再要求手动派人并结束 Lead 本轮；收尾后结束 Lead 本轮，已收尾的 run 再调 gate 不会被改写。关闭则恢复轮询式引导 |
 | `briefContextDigest` | `true` | 派发 worker 时在简报中附上只读工作区速查图（≤12 个范围内文件、测试命令、devkit 模块，≤700 字符） |
 | `structuredFailureDiagnostics` | `true` | 验证/合并失败时在相同字符预算内保留关键报错行（断言、堆栈、冲突标记），而不是只留尾部 |
 | `orphanWorktreeGc` | `true` | 规划替换或收尾时清理目录已消失的 worktree 注册与超过 1 小时的 `.agentteam` 临时文件 |

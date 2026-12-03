@@ -163,6 +163,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
    * confirmed; live round savings are unmeasured, so this stays opt-in.
    */
   autoConcludeTerminalTools: false,
+  /**
+   * Lead quiescence (P2): while the orchestrator drives dispatch, steer the
+   * Lead to end its turn instead of polling `wait_agent`/`team_flow_status`,
+   * end its turn after a fully auto-staffed plan and after finalization, and
+   * tell it that the [TEAM_FINALIZED] notice needs no reply. Off restores the
+   * polling guidance. Only effective when `autoOrchestrate` is on.
+   */
+  leadQuiescence: true,
   /** Reject an approving review that declares no inspection evidence at all. */
   requireReviewEvidence: true,
   /** Minutes an open proposal waits for votes before lazy settlement; 0 disables it. */
@@ -469,6 +477,7 @@ export function resolveSettings(raw = {}) {
     autoNotify: readBool(config.autoNotify, DEFAULT_SETTINGS.autoNotify),
     suppressNoOpWakeups: readBool(config.suppressNoOpWakeups, DEFAULT_SETTINGS.suppressNoOpWakeups),
     autoConcludeTerminalTools: readBool(config.autoConcludeTerminalTools, DEFAULT_SETTINGS.autoConcludeTerminalTools),
+    leadQuiescence: readBool(config.leadQuiescence, DEFAULT_SETTINGS.leadQuiescence),
     requireReviewEvidence: readBool(config.requireReviewEvidence, DEFAULT_SETTINGS.requireReviewEvidence),
     proposalTimeoutMinutes: clampInt(config.proposalTimeoutMinutes, DEFAULT_SETTINGS.proposalTimeoutMinutes, 0, 1440),
     autoStaff: readBool(config.autoStaff, DEFAULT_SETTINGS.autoStaff),
@@ -607,6 +616,7 @@ export function runSettings(settings) {
     autoWakeReviewers: settings.autoWakeReviewers,
     autoNotifyConverged: settings.autoNotifyConverged,
     autoFinalize: settings.autoFinalize,
+    leadQuiescence: settings.leadQuiescence,
     externalReviewGate: settings.externalReviewGate,
     maxActiveWorkers: settings.maxActiveWorkers,
     watchdogIntervalSeconds: settings.watchdogIntervalSeconds,
