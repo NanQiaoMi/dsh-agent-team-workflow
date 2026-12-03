@@ -44,7 +44,18 @@ dynamic role scoping but adds the same status-transition retry the migration add
 optimization; without it the baseline's reviewer never received `team_flow_review_submit` and the run needed Lead
 overrides.
 
-### Honest reading of the numbers
+### Correction (2026-12-02, ADR-026): the token rows below are invalid
+
+None of the six runs captured every member's tokens: `state.usage` was read at gate/finalize time from members whose
+session was still live, so members that had already finished were silently dropped (every before run misses
+`worker-b`; `after-1` and `after-3` recorded only `lead`). The "−33.3% total tokens" headline therefore compares
+different sets of members and must not be cited. Re-running the summarizer with the P0 coverage check
+([`ab-summary-p0-recheck.md`](ab-summary-p0-recheck.md)) excludes every partial capture from the token rows. The only
+token row both arms recorded fully is the Lead's own, and it went **up**: median 426,634 → 788,702 (+84.9%); Lead
+model calls went 20 → 28. Wall-clock (+23.8%) is unaffected by the capture bug. A new capture under ADR-026 is required
+before any token claim (see `live-run-capture.md` §8).
+
+### Original reading of the numbers (superseded for tokens)
 
 The generated summary is the authority. Headline medians from this capture:
 
