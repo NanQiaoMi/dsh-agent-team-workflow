@@ -25,12 +25,12 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { collectStateFiles } from '../lib/run-history.js'
-import { computeReliabilityMetrics, expectedUsageMembers } from '../lib/telemetry.js'
+import { computeReliabilityMetrics, usageCoverage } from '../lib/telemetry.js'
 
 const TOKEN_KEYS = ['uncachedInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']
 
-// Shared with bin/import-history.mjs (ADR-037).
-export { collectStateFiles }
+// Shared with bin/import-history.mjs (ADR-037) and bin/p6-capture.mjs (ADR-039).
+export { collectStateFiles, usageCoverage }
 
 function numberOrNull(value) {
   return Number.isFinite(value) ? value : null
@@ -57,24 +57,6 @@ function cacheRatioOf(totals) {
   const writes = Number.isFinite(totals.cacheWriteTokens) ? totals.cacheWriteTokens : 0
   const denominator = reads + input + writes
   return denominator > 0 ? reads / denominator : null
-}
-
-/**
- * Did the run's token capture include every member the board expected?
- * Prefers the persisted `usage.coverage` (P0); older states are checked
- * against the item owners/reviewers so their gaps are visible too.
- * @returns `{ complete, expected, recorded, missing }` or null when unknown.
- */
-export function usageCoverage(state) {
-  const usage = state?.usage
-  if (!usage || typeof usage !== 'object') return null
-  // No per-member record at all: coverage is unknown, not incomplete.
-  if (!usage.members || typeof usage.members !== 'object') return null
-  const recorded = Object.keys(usage.members)
-  const expected = Array.isArray(usage.coverage?.expected) ? usage.coverage.expected : expectedUsageMembers(state)
-  if (expected.length === 0) return null
-  const missing = expected.filter((name) => !recorded.includes(name))
-  return { complete: missing.length === 0, expected, recorded, missing }
 }
 
 function itemIdOf(detail) {
