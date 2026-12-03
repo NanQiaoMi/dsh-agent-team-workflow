@@ -567,6 +567,11 @@ async function mountBoard(snapshot, options = {}) {
       const status = typeof reply.status === 'number' ? reply.status : 200
       return { ok: status >= 200 && status < 300, status, json: async () => reply.body }
     }
+    if (target.indexOf('/api/agent-team-workflow.history') !== -1) {
+      const reply = options !== null && typeof options === 'object' ? options.history : undefined
+      if (reply === undefined || reply === null) return { ok: false, status: 404, json: async () => ({ ok: false, error: 'no history route' }) }
+      return { ok: true, status: 200, json: async () => reply }
+    }
     if (target.indexOf('/api/agent-team-workflow.workflows') !== -1) {
       const option = options !== null && typeof options === 'object' ? options.workflows : undefined
       const reply = typeof option === 'function' ? option({ url: target, method, body }) : option
@@ -2944,5 +2949,137 @@ test('docs/44 W4 editor: delete needs a second confirmation and sends the hash',
     assert.deepEqual(posts, [{ action: 'delete', name: 'dbv', expectedHash: ED_HASH }])
   } finally {
     board.dispose()
+  }
+})
+
+const HIST_ENTRY = (runId, over = {}) => ({
+  v: 1,
+  runId,
+  teamId: 't',
+  source: 'live',
+  label: null,
+  outcome: 'finalized',
+  startedAt: '2026-12-01T10:00:00.000Z',
+  endedAt: '2026-12-01T10:20:00.000Z',
+  objective: 'Goal ' + runId,
+  workflow: null,
+  preset: null,
+  wallMs: 1_200_000,
+  phases: { plan: 60_000, wait: 0, implement: 600_000, review: 300_000, rework: 0, finalize: 240_000 },
+  bottleneck: 'implement',
+  criticalPathMs: 1_000_000,
+  items: { total: 3, approved: 3 },
+  reworkRounds: 1,
+  firstPassApproveRate: 0.6667,
+  stallNudges: 0,
+  verifyCacheHitRate: null,
+  tokens: { total: 100_000, complete: true, cacheHitRatio: 0.5 },
+  modelCalls: { lead: 10, total: 40 },
+  ...over,
+})
+
+const HISTORY = {
+  ok: true,
+  enabled: true,
+  skipped: 1,
+  total: 3,
+  cap: 200,
+  entries: [
+    HIST_ENTRY('run-a'),
+    HIST_ENTRY('run-b', { startedAt: '2026-12-02T10:00:00.000Z', endedAt: '2026-12-02T10:10:00.000Z', wallMs: 600_000, reworkRounds: 0, tokens: { total: 80_000, complete: true, cacheHitRatio: 0.6 } }),
+    HIST_ENTRY('run-p6', { source: 'import', label: 'arm-b', startedAt: '2026-12-03T10:00:00.000Z', tokens: { total: 50_000, complete: false, cacheHitRatio: null } }),
+  ],
+}
+
+test('docs/44 B3 history: opening fetches once, draws the trend and lists runs newest first', async () => {
+  const board = await mountBoard(withSnapshot({}), { history: HISTORY })
+  try {
+    let tree = await board.render()
+    assert.equal(findByClass(tree, 'atw-hist-chart').length, 0, 'closed by default')
+    findButton(tree, 'hist.open').props.onClick()
+    tree = await board.render()
+    const calls = board.requests.filter((entry) => entry.url.includes('/api/agent-team-workflow.history'))
+    assert.equal(calls.length, 1)
+    assert.ok(calls[0].url.includes('session=session-1'))
+    const panel = findByClass(tree, 'atw-hist')[0]
+    assert.ok(textOf(panel).includes('k:hist.hint{"n":3}'))
+    assert.ok(textOf(panel).includes('k:hist.skipped{"n":1}'))
+    const bars = findByClass(panel, 'atw-hist-bar')
+    assert.equal(bars.length, 3)
+    assert.equal(bars[0].props.style.height, '100%', 'the longest run fills the chart')
+    assert.equal(bars[1].props.style.height, '50%')
+    assert.match(bars[2].props.className, /atw-hist-bar--import/)
+    assert.deepEqual(findByClass(panel, 'atw-hist-row').map((row) => row.props['data-run']), ['run-p6', 'run-b', 'run-a'])
+    assert.ok(textOf(findByClass(panel, 'atw-hist-row')[0]).includes('k:hist.source.import{"label":"arm-b"}'))
+    assert.ok(textOf(findByClass(panel, 'atw-hist-row')[0]).includes('k:hist.incomplete'))
+    // Switching the metric redraws the bars from tokens.
+    collectElements(panel, (element) => element.type === 'button' && element.props['data-metric'] === 'tokens')[0].props.onClick()
+    tree = await board.render()
+    assert.equal(findByClass(tree, 'atw-hist-bar')[2].props.style.height, '50%')
+    // Polls do not refetch; Refresh does.
+    await board.render()
+    assert.equal(board.requests.filter((entry) => entry.url.includes('.history')).length, 1)
+    findButton(tree, 'hist.reload').props.onClick()
+    await board.render()
+    assert.equal(board.requests.filter((entry) => entry.url.includes('.history')).length, 2)
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/44 B3 history: picking two runs compares them oldest → newest with toned deltas', async () => {
+  const board = await mountBoard(withSnapshot({}), { history: HISTORY })
+  try {
+    let tree = await board.render()
+    findButton(tree, 'hist.open').props.onClick()
+    tree = await board.render()
+    const pick = (runId) => {
+      const row = findByClass(tree, 'atw-hist-row').find((entry) => entry.props['data-run'] === runId)
+      findButton(row, 'hist.pick').props.onClick()
+    }
+    pick('run-b')
+    tree = await board.render()
+    pick('run-a')
+    tree = await board.render()
+    const card = findByClass(tree, 'atw-hist-compare-card')[0]
+    assert.ok(textOf(card).includes('k:hist.compare{"a":"run-a","b":"run-b"}'), 'the older run is on the left')
+    const deltas = findByClass(card, 'atw-hist-delta')
+    assert.match(deltas[0].props.className, /atw-hist-better/, 'wall time went down')
+    assert.ok(textOf(deltas[0]).includes('(-50%)'))
+    // A pick with an incomplete token capture is shown but not scored.
+    findButton(card, 'hist.compareClear').props.onClick()
+    tree = await board.render()
+    pick('run-a')
+    tree = await board.render()
+    pick('run-p6')
+    tree = await board.render()
+    const mixed = findByClass(tree, 'atw-hist-compare-card')[0]
+    assert.ok(textOf(mixed).includes('k:hist.incompleteHint'))
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/44 B3 history: empty, switched-off and failed history render explanations', async () => {
+  const empty = await mountBoard(withSnapshot({}), { history: { ok: true, enabled: false, entries: [], skipped: 0, total: 0, cap: 200 } })
+  try {
+    let tree = await empty.render()
+    findButton(tree, 'hist.open').props.onClick()
+    tree = await empty.render()
+    const text = textOf(findByClass(tree, 'atw-hist')[0])
+    assert.ok(text.includes('k:hist.disabled'))
+    assert.ok(text.includes('k:hist.empty'))
+  } finally {
+    empty.dispose()
+  }
+  const failed = await mountBoard(withSnapshot({}))
+  try {
+    let tree = await failed.render()
+    findButton(tree, 'hist.open').props.onClick()
+    tree = await failed.render()
+    assert.ok(textOf(findByClass(tree, 'atw-hist')[0]).includes('k:hist.loadError{"error":"HTTP 404"}'))
+    assert.ok(!textOf(tree).includes('k:error.title'))
+  } finally {
+    failed.dispose()
   }
 })

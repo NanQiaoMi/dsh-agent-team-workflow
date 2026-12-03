@@ -115,6 +115,9 @@
         # Board workflow editor (ADR-036): the Lead session may save/delete project templates
         # from the board. Off by default; hooks and verify commands are never editable there.
         workflowEditor: false
+        # Cross-run history (ADR-037): one summary line per ended run in .agentteam/history.jsonl
+        # (200 lines, then rotated to history.1.jsonl). Summaries only; set false to stop recording.
+        runHistory: true
         workflows: {}
         # Plan-first workflow: items must submit a short plan before reporting.
         planFirst: false

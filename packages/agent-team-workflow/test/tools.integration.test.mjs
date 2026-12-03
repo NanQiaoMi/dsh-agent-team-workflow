@@ -548,8 +548,11 @@ test('replace archives the previous run state', () => {
       items: [{ id: 'W1', subject: 'Work', owner: 'impl', write_scopes: ['src/'], definition_of_done: ['done'], reviewers: ['rev'] }],
     }
     const first = await byName(tools, 'team_flow_plan').execute(planArgs, { agent: harness.lead, signal: EXEC_SIGNAL })
+    const ended = []
+    store.onRunEnded((agent, state) => ended.push([state.runId, state.phase]))
     const second = await byName(tools, 'team_flow_plan').execute({ ...planArgs, replace: true }, { agent: harness.lead, signal: EXEC_SIGNAL })
     assert.notEqual(first.run_id, second.run_id)
+    assert.deepEqual(ended, [[first.run_id, 'aborted']], 'the replaced run is handed to the run history (ADR-037)')
     const archived = await readdir(join(cwd, '.agentteam', 'teams', 'session-lead', 'runs'))
     assert.equal(archived.length, 1)
     const state = JSON.parse(await readFile(join(cwd, '.agentteam', 'teams', 'session-lead', 'state.json'), 'utf8'))

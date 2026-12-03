@@ -310,7 +310,7 @@ test('applies workflow tools and prompt inputs only to Team members', () => {
     assert.equal(leadContexts[0].order, 126)
     assert.equal(leadContexts[0].text(), '', 'no run yet means no injected state')
 
-    assert.equal(harness.routes.length, 3, 'the live board, member and workflow catalogue routes register once each')
+    assert.equal(harness.routes.length, 4, 'the live board, member, workflow catalogue and run history routes register once each')
     const snapshotRoute = harness.routes.find((route) => route.path === '/api/agent-team-workflow.snapshot')
     const memberRoute = harness.routes.find((route) => route.path === '/api/agent-team-workflow.member')
     assert.ok(snapshotRoute !== undefined)
@@ -319,6 +319,8 @@ test('applies workflow tools and prompt inputs only to Team members', () => {
     assert.deepEqual(memberRoute.methods, ['GET', 'POST'])
     const workflowRoute = harness.routes.find((route) => route.path === '/api/agent-team-workflow.workflows')
     assert.deepEqual(workflowRoute?.methods, ['GET', 'POST'], 'the workflow catalogue reads (W3) and takes guarded editor writes (W4)')
+    const historyRoute = harness.routes.find((route) => route.path === '/api/agent-team-workflow.history')
+    assert.deepEqual(historyRoute?.methods, ['GET'], 'the run history is read-only on the board (B3)')
   })
 })
 

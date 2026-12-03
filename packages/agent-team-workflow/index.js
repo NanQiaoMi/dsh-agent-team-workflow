@@ -26,6 +26,8 @@ import { buildTools } from './lib/tools.js'
 import { registerDashboardRoute } from './lib/dashboard-route.js'
 import { registerMemberRoute } from './lib/member-route.js'
 import { registerWorkflowRoute } from './lib/workflow-route.js'
+import { registerHistoryRoute } from './lib/history-route.js'
+import { createRunHistoryRecorder } from './lib/run-history.js'
 import { summarizeTranscript } from './lib/transcript.js'
 import { installToolSandbox } from '../tool-guard-kit/index.js'
 import { teamSubjectResolver } from './lib/tool-guard.js'
@@ -103,6 +105,22 @@ export function apply(ctx, config = {}) {
     tokenUsage: () => tokenUsage,
     usageLedger,
   })
+  // Cross-run history (ADR-037): one summary line per ended run.
+  const runHistory = createRunHistoryRecorder({
+    store,
+    settings,
+    routing: (teamId) => thinkingRouter?.snapshot?.(teamId) ?? null,
+    ledger: (teamId, runId) => usageLedger.entries(teamId, runId ?? null),
+    logger: ctx.logger,
+  })
+  ctx.effect(() => {
+    const offState = store.subscribe(runHistory.record)
+    const offEnded = store.onRunEnded(runHistory.record)
+    return () => {
+      offState()
+      offEnded()
+    }
+  }, 'agent-team-workflow: run history recorder')
   const orchestrator = createOrchestrator({ ctx, roster, store, settings, tokenUsage: () => tokenUsage, thinkingRouter, surfaceMetrics, usageLedger })
   const installed = new Map()
 
@@ -398,6 +416,10 @@ export function apply(ctx, config = {}) {
     scope.effect(
       () => registerWorkflowRoute({ connection: scope.connection, ctx, roster, store, settings }),
       'agent-team-workflow: workflow catalogue route',
+    )
+    scope.effect(
+      () => registerHistoryRoute({ connection: scope.connection, ctx, roster, store, settings }),
+      'agent-team-workflow: run history route',
     )
   })
 

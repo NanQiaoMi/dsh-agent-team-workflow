@@ -141,6 +141,7 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `preReportCheck` | `true` | 汇报前预检：命令非零退出码快速失败 |
 | `customWorkflows` | `false` | 自定义流程模板：开启后 `team_flow_plan` 可传 `workflow: "<模板名>"`，把每个条目按模板的阶段展开；不传时行为不变 |
 | `workflowEditor` | `false` | 看板流程编辑器：开启后，只有 Lead 会话能在「流程库」里新建 / 复制 / 编辑 / 删除项目模板（写入 `<artifacts>/workflows/`）；钩子命令和验证命令永远不能在看板里编辑 |
+| `runHistory` | `true` | 跨运行历史：每次运行结束（收尾或被替换）往 `<artifacts>/history.jsonl` 追加一行摘要（满 200 行轮转到 `history.1.jsonl`），看板「历史」面板显示趋势和两次运行对比；关闭后不再记录，已有记录仍可查看 |
 | `workflows` | `{}` | 配置级流程模板 `{ 名字: { description?, settings?, stages: [...] } }`；项目内 `.agentteam/workflows/<名字>.json` 优先 |
 
 ### 自定义流程模板（ADR-033）
@@ -175,6 +176,25 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 看板上的「流程」面板（ADR-035）显示本次运行所用模板的流程图和各阶段进度（每个条目一行，每格一个阶段）；点「查看流程库」会读取一次可用模板（项目文件 + 配置，无效模板列出原因）和 5 个内置预设，不轮询。
 
 打开 `workflowEditor` 后（ADR-036），Lead 会话的流程库里可以新建模板、复制任意模板、编辑或删除项目模板：增删阶段、上移/下移、设置角色 / 门禁 / 审查深度 / 只读 / 依赖 / 阶段说明，边改边校验并预览流程图。保存时服务端只接受模板字段，再用规划时的规则校验一遍，原子写入；文件在别处被改过时保存或删除会被拒绝并提示刷新。删除需要点两次确认。
+
+### 跨运行历史（ADR-037）
+
+每次运行结束时，插件往 `<artifacts>/history.jsonl` 追加一行摘要。运行收尾，或被 `team_flow_plan { replace: true }` 替换，都算结束。摘要包括：耗时和六段拆分、关键路径、条目数、返工轮次、首轮通过率、token 和模型调用次数，以及目标前 120 字。条目、事件和提示词都不会存进去。文件满 200 行时轮转到 `history.1.jsonl`（只保留一份）。
+
+看板「历史」面板在打开或刷新时读取一次，不随轮询。面板里有：
+- 最近 30 次运行的趋势柱状图，可以切换耗时 / token / 返工 / 首轮通过率；
+- 运行列表；
+- 任选两次运行逐项对比。
+
+token 采集漏了成员时，标「不完整」，不参与打分。
+
+P6 等实测结果用命令行导入，看板本身不写历史：
+
+```bash
+node bin/import-history.mjs --label arm-b ./p6-runs/arm-b --into ./.agentteam
+```
+
+脚本会递归查找 `state.json`，同一组名下已导入的运行会跳过，所以可以重复执行；加 `--dry-run` 只预览不写入。
 
 无 `Config` 导出（避免 schemastery 依赖）；配置在 `resolveSettings` 中收敛并夹紧范围，生效值回显在 `team_flow_status.settings`。
 

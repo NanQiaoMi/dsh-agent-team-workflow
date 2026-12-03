@@ -8,6 +8,7 @@
   "bin": {
     "agent-team-dev": "./bin/agent-team-dev.mjs",
     "external-review": "./bin/external-review.mjs",
+    "import-history": "./bin/import-history.mjs",
     "scan-devkit": "./bin/scan-devkit.mjs"
   },
   "exports": {

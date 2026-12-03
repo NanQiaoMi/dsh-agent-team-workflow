@@ -15,17 +15,17 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
 └── packages/
     ├── agent-team-workflow/        # Core multi-agent workflow plugin (@local/dsh-agent-team-workflow)
     │   ├── index.js                # Cordis plugin entrypoint, lifecycle, tool/prompt/sandbox wiring
-    │   ├── client.js               # Live dashboard webview bundle incl. efficiency & workflow views + template editor (ADR-034/035/036; must obey zero-require sandbox)
+    │   ├── client.js               # Live dashboard webview bundle incl. efficiency, workflow & history views + template editor (ADR-034/035/036/037; must obey zero-require sandbox)
     │   ├── cordis.patch.yml        # Default deployment patch overrides
     │   ├── bench/
     │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check)
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
     │   │   ├── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, large-board snapshot size, transcript tail-scan & git-graph subprocess bench (--check)
     │   │   └── summarize-ab-runs.mjs  # Real DSH Live Run A/B summarizer (before/after state.json → median/min–max, ADR-008; rejects partial token capture, ADR-026)
-    │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, external-review.mjs, scan-devkit.mjs)
+    │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, external-review.mjs, import-history.mjs, scan-devkit.mjs)
     │   ├── lib/
     │   │   ├── config.js           # Settings resolution, presets, reversible feature switches
-    │   │   ├── store.js            # Per-team atomic JSON blackboard (<cwd>/.agentteam/) + locking
+    │   │   ├── store.js            # Per-team atomic JSON blackboard (<cwd>/.agentteam/) + locking, commit & run-end observers
     │   │   ├── workflow.js         # Thin barrel facade aggregating lib/workflow/*.js
     │   │   ├── workflow/           # Domain workflow submodules (constants, plan, review, collaboration, external-review, status-and-gates, template)
     │   │   ├── orchestrator.js     # Event-driven dispatcher, stall watchdog, auto-finalize
@@ -61,6 +61,8 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── member-route.js     # Authenticated Connection route for member transcript/view
     │   │   ├── workflow-route.js   # Authenticated workflow catalogue route: GET templates + presets (ADR-035), Lead-only guarded POST save/delete (ADR-036)
     │   │   ├── workflow-editor.js  # The board's only file-write path: whitelisted, validated, symlink-refusing, hash-checked atomic template save/delete (ADR-036)
+    │   │   ├── run-history.js      # Cross-run history: one summary line per ended run in <artifactsDir>/history.jsonl, capped + rotated; recorder, reader, state-file walker (ADR-037)
+    │   │   ├── history-route.js    # Authenticated read-only run history route: GET summary lines with ETag/304 (ADR-037)
     │   │   ├── git.js              # Thin barrel facade over lib/git/*.js (repo, PR, worktree)
     │   │   ├── git/                # repo.js, pr.js, worktree.js, core.js (shared helpers)
     │   │   ├── devkit.js           # Project devkit scanning & test command discovery (stub generation re-exported)
@@ -71,7 +73,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── member-role.js      # Single effective-role resolver (policy, tool matrix, thinking routing; ADR-027)
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 49 Node test suites (*.test.mjs)
+    │   └── test/                   # 50 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)

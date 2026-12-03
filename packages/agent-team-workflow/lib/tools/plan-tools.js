@@ -239,6 +239,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
             existing.phase = W.RUN_PHASE.ABORTED
             const saved = await store.writeArtifact(agent, `teams/${store.teamIdOf(agent)}/runs/${existing.runId}.json`, `${JSON.stringify(existing, null, 2)}\n`)
             if (saved !== null) archivedPaths.push(saved)
+            store.notifyRunEnded?.(agent, existing)
           }
 
           // Replacing a run leaves its worktree registrations and temp files
