@@ -390,3 +390,38 @@ This file records key architectural choices and trade-offs across the repository
 - **Rationale**: one small write module with every rule in one place is easier to review than spreading checks over the route. Reusing the plan-time validator means the board can only save what a run would accept.
 - **Trade-off / limits**: renaming a template is "copy + delete". Settings are not editable on the board (preserved as-is). Conditional branches remain out of scope (ADR-033).
 - **Evidence**: `test/workflow-editor.test.mjs` (canonical document, atomic create with no leftovers, no-clobber and hash-checked update/delete, unparseable file replacement, name/field/validation refusal without touching disk, symlinked directory and file refused, switch / Lead-only / status mapping / body cap) and five mount tests in `test/client.contract.test.mjs` (read-only note, per-source controls, live validation + reorder + saved body, hash + conflict, two-step delete). No performance claim is made.
+
+## ADR-037: Cross-Run History (`runHistory`, docs/44 B3)
+
+- **Context**: The board only shows the current run. docs/44 B3 asks for a cross-run view: one summary line per ended run in `.agentteam/history.jsonl`, with a cap and automatic rotation, plus a "History" view with a trend, a comparison of any two runs, and a way to bring in P6 measured runs. The risk-table mitigation is "cap it, rotate it, store summaries only".
+- **Decision**:
+  - **Switch**: plugin-level `runHistory`, default `true` (user decision). It only writes one small file inside the existing artifact directory and never changes how a run behaves. `writeArtifacts: false` also stops recording. When `runHistory` is off, nothing new is written, but existing lines stay readable.
+  - **When**: a run "ends" when it finalizes, or when `team_flow_plan { replace: true }` archives it as `aborted`.
+    - Finalize: the recorder listens on `store.subscribe` and acts once per run when the committed phase becomes `finalized`.
+    - Replace: the replaced state is never committed, so the store gained a second observer channel, `onRunEnded` / `notifyRunEnded`. `plan-tools` calls it right after archiving the old run.
+    - Listener and write errors are logged and swallowed, so history can never fail a run.
+  - **What** (`lib/run-history.js`, `summarizeRun`, pure):
+    - One versioned line (`v: 1`). It holds run id, team, source (`live` / `import` + label), outcome, start / end time, the objective clipped to 120 characters, the workflow and preset names, and wall time.
+    - Metrics: the six-phase split and the critical path (reusing B1's `buildEfficiency`), item counts, rework rounds, first-pass approval and stall nudges (reusing `computeReliabilityMetrics`), and the verify-cache hit rate.
+    - Tokens: total, cache hit ratio, and the ADR-026 coverage flag. Model calls: Lead and total.
+    - Items, events, prompts, settings and transcripts are never copied. A line is refused above 4 KB.
+  - **Cap and rotation**: at 200 lines the file is renamed to `history.1.jsonl`, replacing the previous rotation, so the two files never exceed 400 lines (well under 1 MB). Appends are serialized per file within the process, and a line with an already-recorded `(source, label, runId)` is skipped. A restarted process that sees a finalized run again therefore does not duplicate it.
+  - **Route**: `GET /api/agent-team-workflow.history?session=` (`lib/history-route.js`). It uses the same session and member fence as the other routes, is readable by any Team member, and has an ETag from both files' size and mtime. It is read-only: there is no POST, and the board never writes history.
+  - **Board** (`client.js`):
+    - The "History" panel is collapsed by default. It fetches on open and on Refresh only, never on the 1.2 s poll.
+    - Trend: bars for the last 30 runs. The metric switches between wall time, tokens, rework rounds and first-pass approval. Imported runs get their own colour, and a missing value is drawn as a hatched stub.
+    - Run list: newest first.
+    - Comparison: pick any two runs; the older one is always on the left. Fourteen metrics are compared, each with a delta and a better / worse tone. A side with an incomplete token capture is shown but its token delta is not scored.
+  - **P6 import** (user decision: CLI, keeping the board read-only): `bin/import-history.mjs --label <arm> <dir>… [--into <artifactsDir>] [--dry-run]`.
+    - It walks state files with `collectStateFiles`, which moved from `bench/summarize-ab-runs.mjs` into `lib/run-history.js` and is re-exported there, so both tools share one walker and the published `bin/` no longer depends on `bench/`.
+    - It writes the same summary lines with `source: 'import'`.
+    - Re-running is idempotent per label.
+- **Rationale**: summary lines are cheap to write and read, and stay well inside the snapshot-free path. Reusing the B1 and reliability calculations means history and the live board can never disagree on what a number means. A CLI import avoids a second board write path and its security review.
+- **Trade-off / limits**:
+  - Runs that end without either signal are not recorded: the process dies mid-run, or the run is abandoned without replacement.
+  - Two processes appending at the same moment are not locked against each other. Each line is a single small `O_APPEND` write, so lines do not interleave; at worst a duplicate can slip through.
+  - Imported lines are measured runs. This is not a CI evidence class, and no performance claim is made (ADR-008).
+- **Evidence**:
+  - `test/run-history.test.mjs` covers the bounded summary with nothing copied, dedup, rotation at the cap with a single rotation kept, malformed-line skipping, the recorder's once-per-run rule and both switches, the read-only route (fence, 304, 405, readable when off), and import dry-run / labels / idempotency / argument errors.
+  - `test/tools.integration.test.mjs` checks that `replace:true` hands the aborted run to `onRunEnded`.
+  - Three mount tests in `test/client.contract.test.mjs` cover fetch-on-open, trend heights, metric switch, list order, compare direction / tone / incomplete tokens, and the empty / off / failed states.

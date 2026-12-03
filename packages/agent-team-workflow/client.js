@@ -12,6 +12,10 @@ window.__ModuleLoader__.load({
     const MEMBER_PATH = '/api/agent-team-workflow.member'
     /** Read-only workflow catalogue route (docs/44 W3): fetched when the library opens. */
     const WORKFLOWS_PATH = '/api/agent-team-workflow.workflows'
+    /** Read-only cross-run history route (docs/44 B3): fetched when the history view opens. */
+    const HISTORY_PATH = '/api/agent-team-workflow.history'
+    /** Runs drawn in the history trend and listed below it. */
+    const HISTORY_SHOWN = 30
     /** Board refresh cadence; a hidden document skips every tick. */
     const POLL_MS = 1200
     /** Recent events shown by the event stream panel. */
@@ -440,6 +444,43 @@ window.__ModuleLoader__.load({
       'wf.shadowed': '配置中的 {names} 被同名项目模板覆盖',
       'wf.presets': '内置预设',
       'wf.presetHint': '预设只调整审查轮数、深度与思考偏好，不拆分阶段',
+      'hist.title': '历史',
+      'hist.hint': '共 {n} 次运行',
+      'hist.open': '查看历史',
+      'hist.close': '收起历史',
+      'hist.reload': '刷新',
+      'hist.loading': '正在读取…',
+      'hist.loadError': '读取失败：{error}',
+      'hist.disabled': 'runHistory 开关已关闭：不再记录新的运行，已有记录仍可查看',
+      'hist.empty': '还没有记录。每次运行收尾（或被 replace 替换）后会追加一行摘要；P6 实测结果可用 import-history 命令导入',
+      'hist.skipped': '{n} 行无法识别，已跳过',
+      'hist.metric.wallMs': '总耗时',
+      'hist.metric.tokens': 'Token',
+      'hist.metric.reworkRounds': '返工轮次',
+      'hist.metric.firstPassApproveRate': '首轮通过率',
+      'hist.metric.criticalPathMs': '关键路径',
+      'hist.metric.modelCalls': '模型调用',
+      'hist.metric.leadCalls': 'Lead 调用',
+      'hist.metric.stallNudges': '轻推次数',
+      'hist.metric.items': '工作项（通过/总数）',
+      'hist.metric.phase': '阶段：{phase}',
+      'hist.trend': '趋势（最近 {n} 次，左旧右新）',
+      'hist.noValue': '无数据',
+      'hist.outcome.finalized': '已收尾',
+      'hist.outcome.aborted': '已替换',
+      'hist.outcome.unfinished': '未完成',
+      'hist.source.live': '实时',
+      'hist.source.import': '导入：{label}',
+      'hist.incomplete': '不完整',
+      'hist.incompleteHint': 'Token 采集漏了成员，数值偏低，不宜直接对比',
+      'hist.pick': '对比',
+      'hist.picked': '已选',
+      'hist.pickHint': '勾选两次运行进行对比',
+      'hist.compare': '对比：{a} → {b}',
+      'hist.compareClear': '清除选择',
+      'hist.col.metric': '指标',
+      'hist.col.delta': '变化',
+      'hist.list': '运行记录（最新在上）',
       'wf.ed.new': '新建模板',
       'wf.ed.edit': '编辑',
       'wf.ed.copy': '复制',
@@ -954,6 +995,43 @@ window.__ModuleLoader__.load({
       'wf.shadowed': 'config {names} shadowed by a project template of the same name',
       'wf.presets': 'Built-in presets',
       'wf.presetHint': 'Presets only tune review rounds, depth and thinking bias; they do not split stages',
+      'hist.title': 'History',
+      'hist.hint': '{n} runs',
+      'hist.open': 'Show history',
+      'hist.close': 'Hide history',
+      'hist.reload': 'Refresh',
+      'hist.loading': 'Loading…',
+      'hist.loadError': 'Failed to load: {error}',
+      'hist.disabled': 'The runHistory switch is off: new runs are not recorded, existing lines stay readable',
+      'hist.empty': 'No runs recorded yet. A summary line is appended when a run finalizes (or is replaced); P6 measured runs can be added with the import-history command',
+      'hist.skipped': '{n} unreadable line(s) skipped',
+      'hist.metric.wallMs': 'Wall time',
+      'hist.metric.tokens': 'Tokens',
+      'hist.metric.reworkRounds': 'Rework rounds',
+      'hist.metric.firstPassApproveRate': 'First-pass approval',
+      'hist.metric.criticalPathMs': 'Critical path',
+      'hist.metric.modelCalls': 'Model calls',
+      'hist.metric.leadCalls': 'Lead calls',
+      'hist.metric.stallNudges': 'Stall nudges',
+      'hist.metric.items': 'Items (approved/total)',
+      'hist.metric.phase': 'Phase: {phase}',
+      'hist.trend': 'Trend (last {n} runs, oldest left)',
+      'hist.noValue': 'no data',
+      'hist.outcome.finalized': 'Finalized',
+      'hist.outcome.aborted': 'Replaced',
+      'hist.outcome.unfinished': 'Unfinished',
+      'hist.source.live': 'Live',
+      'hist.source.import': 'Imported: {label}',
+      'hist.incomplete': 'incomplete',
+      'hist.incompleteHint': 'Token capture missed members; the value under-reports and should not be compared',
+      'hist.pick': 'Compare',
+      'hist.picked': 'Picked',
+      'hist.pickHint': 'Pick two runs to compare',
+      'hist.compare': 'Compare: {a} → {b}',
+      'hist.compareClear': 'Clear selection',
+      'hist.col.metric': 'Metric',
+      'hist.col.delta': 'Change',
+      'hist.list': 'Runs (newest first)',
       'wf.ed.new': 'New template',
       'wf.ed.edit': 'Edit',
       'wf.ed.copy': 'Copy',
@@ -2577,6 +2655,24 @@ window.__ModuleLoader__.load({
 .atw-wf-check{display:flex;gap:5px;align-items:center;font-size:12px;color:var(--atw-ink)}
 .atw-wf-deps{display:flex;flex-wrap:wrap;gap:8px}
 .atw-btn--danger{background:color-mix(in oklab,var(--atw-error) 14%,var(--atw-paper));color:var(--atw-error)}
+.atw-hist-wrap{display:block}
+.atw-hist-body{display:flex;flex-direction:column;gap:10px}
+.atw-hist-metrics{display:flex;flex-wrap:wrap;gap:6px}
+.atw-hist-chart{display:flex;align-items:flex-end;gap:3px;height:96px;padding:4px 0;border-bottom:1px solid var(--atw-line)}
+.atw-hist-col{flex:1 1 0;min-width:4px;max-width:28px;height:100%;display:flex;align-items:flex-end;cursor:pointer;background:none;border:0;padding:0}
+.atw-hist-bar{width:100%;min-height:2px;border-radius:3px 3px 0 0;background:color-mix(in oklab,var(--atw-brand) 55%,var(--atw-paper))}
+.atw-hist-bar--import{background:color-mix(in oklab,var(--atw-warn) 55%,var(--atw-paper))}
+.atw-hist-bar--empty{background:repeating-linear-gradient(45deg,var(--atw-fill),var(--atw-fill) 3px,transparent 3px,transparent 6px);height:6px}
+.atw-hist-bar--picked{box-shadow:0 0 0 2px var(--atw-ink)}
+.atw-hist-list{display:flex;flex-direction:column;gap:4px}
+.atw-hist-row{display:grid;grid-template-columns:auto 130px auto minmax(0,1fr) auto;gap:8px;align-items:center;font-size:12px;padding:4px 6px;border-radius:6px;background:var(--atw-fill)}
+.atw-hist-row--picked{box-shadow:inset 0 0 0 1px var(--atw-brand)}
+.atw-hist-goal{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--atw-ink)}
+.atw-hist-nums{color:var(--atw-muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.atw-hist-compare{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:4px 12px;font-size:12px;font-variant-numeric:tabular-nums}
+.atw-hist-compare-head{font-weight:600;color:var(--atw-muted)}
+.atw-hist-better{color:var(--atw-success)}
+.atw-hist-worse{color:var(--atw-error)}
 .atw-wf-problems{margin:0;padding-left:18px;font-size:12px;color:var(--atw-warn)}
 .atw-eff-axis{display:flex;justify-content:space-between;color:var(--atw-muted);font-size:10px;font-variant-numeric:tabular-nums}
 .atw-eff-table{display:flex;flex-direction:column;min-width:0}
@@ -6200,6 +6296,252 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ---------------------------------------------------------------------
+    // Cross-run history (docs/44 B3, ADR-037): read-only, fetched on open
+    // ---------------------------------------------------------------------
+
+    /** Metrics the trend can plot: value getter, formatter, and whether lower is better. */
+    const HISTORY_METRICS = [
+      { key: 'wallMs', value: (entry) => finiteOrNull(entry.wallMs), format: formatDurationMs, lower: true },
+      { key: 'tokens', value: (entry) => (isRecord(entry.tokens) ? finiteOrNull(entry.tokens.total) : null), format: histCount, lower: true },
+      { key: 'reworkRounds', value: (entry) => finiteOrNull(entry.reworkRounds), format: histCount, lower: true },
+      { key: 'firstPassApproveRate', value: (entry) => finiteOrNull(entry.firstPassApproveRate), format: histRatio, lower: false },
+    ]
+
+    function finiteOrNull(value) {
+      return typeof value === 'number' && Number.isFinite(value) ? value : null
+    }
+
+    function histCount(value) {
+      return value === null ? '-' : value >= 10000 ? String(Math.round(value / 100) / 10) + 'k' : String(Math.round(value))
+    }
+
+    function histRatio(value) {
+      return value === null ? '-' : String(Math.round(value * 100)) + '%'
+    }
+
+    /** @returns the identity of one history line (same as the server's duplicate key). */
+    function historyKey(entry) {
+      return str(entry.source) + '|' + str(entry.label) + '|' + str(entry.runId)
+    }
+
+    function historyEntries(history) {
+      const list = isRecord(history) && Array.isArray(history.entries) ? history.entries : []
+      return list.filter((entry) => isRecord(entry) && str(entry.runId) !== '')
+    }
+
+    function historyDate(entry) {
+      const at = Date.parse(str(entry.endedAt) || str(entry.startedAt))
+      if (!Number.isFinite(at)) return '-'
+      const d = new Date(at)
+      const pad = (n) => (n < 10 ? '0' + String(n) : String(n))
+      return String(d.getFullYear()) + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+    }
+
+    function historySourceBadge(tr, entry) {
+      return entry.source === 'import' ? badge(tr('hist.source.import', { label: str(entry.label, '?') }), 'warn', 'src') : badge(tr('hist.source.live'), 'idle', 'src')
+    }
+
+    function historyOutcomeBadge(tr, entry) {
+      const outcome = entry.outcome === 'finalized' || entry.outcome === 'aborted' ? entry.outcome : 'unfinished'
+      return badge(tr('hist.outcome.' + outcome), outcome === 'finalized' ? 'success' : outcome === 'aborted' ? 'warn' : 'idle', 'outcome')
+    }
+
+    function historyTokensText(tr, entry) {
+      const tokens = isRecord(entry.tokens) ? entry.tokens : {}
+      const text = histCount(finiteOrNull(tokens.total))
+      return tokens.complete === false ? text + ' (' + tr('hist.incomplete') + ')' : text
+    }
+
+    function renderHistoryTrend(view, shown) {
+      const tr = view.tr
+      const metric = HISTORY_METRICS.find((entry) => entry.key === view.historyMetric) || HISTORY_METRICS[0]
+      const values = shown.map((entry) => metric.value(entry))
+      const max = values.reduce((top, value) => (value !== null && value > top ? value : top), 0)
+      const picks = view.historyPicks
+      const bars = shown.map((entry, index) => {
+        const value = values[index]
+        const key = historyKey(entry)
+        const picked = picks.indexOf(key) >= 0
+        const cls =
+          'atw-hist-bar' + (value === null ? ' atw-hist-bar--empty' : entry.source === 'import' ? ' atw-hist-bar--import' : '') + (picked ? ' atw-hist-bar--picked' : '')
+        const height = value === null || max <= 0 ? null : String(Math.max(2, Math.round((value / max) * 100))) + '%'
+        const title = historyDate(entry) + ' · ' + str(entry.runId) + ' · ' + tr('hist.metric.' + metric.key) + ': ' + (value === null ? tr('hist.noValue') : metric.format(value))
+        return h(
+          'button',
+          { key: key, className: 'atw-hist-col', type: 'button', title: title, 'data-run': str(entry.runId), onClick: () => view.actions.toggleHistoryPick(key) },
+          h('span', { className: cls, style: height === null ? undefined : { height: height } }),
+        )
+      })
+      return h(
+        'div',
+        { key: 'trend' },
+        h(
+          'div',
+          { key: 'metrics', className: 'atw-hist-metrics' },
+          HISTORY_METRICS.map((entry) =>
+            h(
+              'button',
+              {
+                key: entry.key,
+                className: 'atw-btn atw-btn--ghost' + (entry.key === metric.key ? ' atw-btn--active' : ''),
+                type: 'button',
+                'data-metric': entry.key,
+                onClick: () => view.actions.setHistoryMetric(entry.key),
+              },
+              tr('hist.metric.' + entry.key),
+            ),
+          ),
+        ),
+        h('div', { key: 'cap', className: 'atw-muted' }, tr('hist.trend', { n: shown.length })),
+        h('div', { key: 'chart', className: 'atw-hist-chart' }, bars),
+      )
+    }
+
+    /** Rows of the two-run comparison: label, value getter, formatter, lower-is-better (null: no tone). */
+    function historyCompareRows(tr) {
+      const phase = (name) => ({
+        label: tr('hist.metric.phase', { phase: tr('eff.phase.' + name) }),
+        value: (entry) => (isRecord(entry.phases) ? finiteOrNull(entry.phases[name]) : null),
+        format: formatDurationMs,
+        lower: true,
+      })
+      return [
+        { label: tr('hist.metric.wallMs'), value: (entry) => finiteOrNull(entry.wallMs), format: formatDurationMs, lower: true },
+        { label: tr('hist.metric.criticalPathMs'), value: (entry) => finiteOrNull(entry.criticalPathMs), format: formatDurationMs, lower: true },
+        phase('plan'),
+        phase('wait'),
+        phase('implement'),
+        phase('review'),
+        phase('rework'),
+        phase('finalize'),
+        { label: tr('hist.metric.tokens'), value: (entry) => (isRecord(entry.tokens) ? finiteOrNull(entry.tokens.total) : null), format: histCount, lower: true, tokens: true },
+        { label: tr('hist.metric.modelCalls'), value: (entry) => (isRecord(entry.modelCalls) ? finiteOrNull(entry.modelCalls.total) : null), format: histCount, lower: true },
+        { label: tr('hist.metric.leadCalls'), value: (entry) => (isRecord(entry.modelCalls) ? finiteOrNull(entry.modelCalls.lead) : null), format: histCount, lower: true },
+        { label: tr('hist.metric.reworkRounds'), value: (entry) => finiteOrNull(entry.reworkRounds), format: histCount, lower: true },
+        { label: tr('hist.metric.firstPassApproveRate'), value: (entry) => finiteOrNull(entry.firstPassApproveRate), format: histRatio, lower: false },
+        { label: tr('hist.metric.stallNudges'), value: (entry) => finiteOrNull(entry.stallNudges), format: histCount, lower: true },
+      ]
+    }
+
+    function renderHistoryCompare(view, a, b) {
+      const tr = view.tr
+      const cells = [
+        h('span', { key: 'h0', className: 'atw-hist-compare-head' }, tr('hist.col.metric')),
+        h('span', { key: 'h1', className: 'atw-hist-compare-head' }, historyDate(a)),
+        h('span', { key: 'h2', className: 'atw-hist-compare-head' }, historyDate(b)),
+        h('span', { key: 'h3', className: 'atw-hist-compare-head' }, tr('hist.col.delta')),
+      ]
+      // Incomplete token captures under-report (ADR-026): show them, never score them.
+      const tokensComparable = !(isRecord(a.tokens) && a.tokens.complete === false) && !(isRecord(b.tokens) && b.tokens.complete === false)
+      historyCompareRows(tr).forEach((row, index) => {
+        const left = row.value(a)
+        const right = row.value(b)
+        let delta = '-'
+        let tone = ''
+        if (left !== null && right !== null && (row.tokens !== true || tokensComparable)) {
+          const diff = right - left
+          const pct = left !== 0 ? ' (' + (diff >= 0 ? '+' : '') + String(Math.round((diff / Math.abs(left)) * 100)) + '%)' : ''
+          delta = (diff > 0 ? '+' : diff < 0 ? '−' : '±') + row.format(Math.abs(diff)) + pct
+          if (diff !== 0) tone = (diff < 0) === row.lower ? ' atw-hist-better' : ' atw-hist-worse'
+        }
+        cells.push(
+          h('span', { key: 'l' + index }, row.label),
+          h('span', { key: 'a' + index }, row.tokens === true ? historyTokensText(tr, a) : row.format(left)),
+          h('span', { key: 'b' + index }, row.tokens === true ? historyTokensText(tr, b) : row.format(right)),
+          h('span', { key: 'd' + index, className: 'atw-hist-delta' + tone }, delta),
+        )
+      })
+      const items = (entry) => (isRecord(entry.items) ? String(num(entry.items.approved, 0)) + '/' + String(num(entry.items.total, 0)) : '-')
+      cells.push(h('span', { key: 'li' }, tr('hist.metric.items')), h('span', { key: 'ai' }, items(a)), h('span', { key: 'bi' }, items(b)), h('span', { key: 'di' }, '-'))
+      return h(
+        'div',
+        { key: 'compare', className: 'atw-wf-card atw-hist-compare-card' },
+        h(
+          'div',
+          { key: 'head', className: 'atw-wf-card-head' },
+          tr('hist.compare', { a: str(a.runId), b: str(b.runId) }),
+          h('button', { key: 'clear', className: 'atw-btn atw-btn--ghost', type: 'button', onClick: view.actions.clearHistoryPicks }, tr('hist.compareClear')),
+        ),
+        tokensComparable ? null : h('div', { key: 'warn', className: 'atw-muted' }, tr('hist.incompleteHint')),
+        h('div', { key: 'grid', className: 'atw-hist-compare' }, cells),
+      )
+    }
+
+    function renderHistoryRow(view, entry) {
+      const tr = view.tr
+      const key = historyKey(entry)
+      const picked = view.historyPicks.indexOf(key) >= 0
+      const items = isRecord(entry.items) ? String(num(entry.items.approved, 0)) + '/' + String(num(entry.items.total, 0)) : '-'
+      return h(
+        'div',
+        { key: key, className: 'atw-hist-row' + (picked ? ' atw-hist-row--picked' : ''), 'data-run': str(entry.runId) },
+        h(
+          'button',
+          { key: 'pick', className: 'atw-btn atw-btn--ghost' + (picked ? ' atw-btn--active' : ''), type: 'button', 'aria-pressed': picked, onClick: () => view.actions.toggleHistoryPick(key) },
+          picked ? tr('hist.picked') : tr('hist.pick'),
+        ),
+        h('span', { key: 'date', className: 'atw-hist-nums' }, historyDate(entry)),
+        h('span', { key: 'badges' }, historyOutcomeBadge(tr, entry), historySourceBadge(tr, entry)),
+        h('span', { key: 'goal', className: 'atw-hist-goal', title: str(entry.objective) }, str(entry.objective) || str(entry.runId)),
+        h(
+          'span',
+          { key: 'nums', className: 'atw-hist-nums', title: isRecord(entry.tokens) && entry.tokens.complete === false ? tr('hist.incompleteHint') : undefined },
+          formatDurationMs(finiteOrNull(entry.wallMs) ?? Number.NaN) + ' · ' + historyTokensText(tr, entry) + ' tok · ' + items,
+        ),
+      )
+    }
+
+    /** @returns the history panel: always rendered, its content behind a toggle. */
+    function renderHistoryPanel(view) {
+      const tr = view.tr
+      const history = view.history
+      const entries = historyEntries(history)
+      const body = [
+        h(
+          'div',
+          { key: 'actions', className: 'atw-wf-actions' },
+          h(
+            'button',
+            { className: 'atw-btn atw-btn--ghost' + (view.historyOpen ? ' atw-btn--active' : ''), type: 'button', onClick: view.actions.toggleHistory },
+            view.historyOpen ? tr('hist.close') : tr('hist.open'),
+          ),
+          view.historyOpen ? h('button', { key: 'reload', className: 'atw-btn atw-btn--ghost', type: 'button', onClick: view.actions.reloadHistory }, tr('hist.reload')) : null,
+        ),
+      ]
+      if (view.historyOpen) {
+        if (view.historyError !== null) body.push(h('div', { key: 'err', className: 'atw-muted' }, tr('hist.loadError', { error: view.historyError })))
+        if (history === null) {
+          if (view.historyError === null) body.push(h('div', { key: 'loading', className: 'atw-muted' }, tr('hist.loading')))
+        } else {
+          if (history.enabled !== true) body.push(h('div', { key: 'off', className: 'atw-muted atw-hist-disabled' }, tr('hist.disabled')))
+          if (num(history.skipped, 0) > 0) body.push(h('div', { key: 'skipped', className: 'atw-muted' }, tr('hist.skipped', { n: num(history.skipped, 0) })))
+          if (entries.length === 0) {
+            body.push(h('div', { key: 'empty', className: 'atw-muted atw-hist-empty' }, tr('hist.empty')))
+          } else {
+            const shown = entries.slice(-HISTORY_SHOWN)
+            body.push(renderHistoryTrend(view, shown))
+            const picked = view.historyPicks.map((key) => entries.find((entry) => historyKey(entry) === key)).filter(Boolean)
+            if (picked.length === 2) {
+              // Older run first, so the change reads "before → after".
+              const ordered = picked.slice().sort((left, right) => str(left.startedAt).localeCompare(str(right.startedAt)))
+              body.push(renderHistoryCompare(view, ordered[0], ordered[1]))
+            } else {
+              body.push(h('div', { key: 'pickhint', className: 'atw-muted' }, tr('hist.pickHint')))
+            }
+            body.push(h('div', { key: 'lsub', className: 'atw-wf-sub' }, tr('hist.list')))
+            body.push(h('div', { key: 'list', className: 'atw-hist-list' }, shown.slice().reverse().map((entry) => renderHistoryRow(view, entry))))
+          }
+        }
+      }
+      return h(
+        'section',
+        { className: 'atw-panel atw-hist' },
+        panelHead(tr('hist.title'), history === null ? null : tr('hist.hint', { n: num(history.total, entries.length) })),
+        h('div', { className: 'atw-panel-body atw-hist-body' }, body),
+      )
+    }
+
     function renderBoard(view, snapshot) {
       const tr = view.tr
       const team = normalizeTeam(snapshot)
@@ -6212,6 +6554,7 @@ window.__ModuleLoader__.load({
         content.push(renderEmptyState(view, team, diagnostics))
         content.push(renderTopologyPanel(view, team, run))
         content.push(h('div', { key: 'wf', className: 'atw-wf-wrap' }, renderWorkflowPanel(view, null)))
+        content.push(h('div', { key: 'hist', className: 'atw-hist-wrap' }, renderHistoryPanel(view)))
         if (view.memberName !== null) content.push(renderMemberDrawer(view, team, null))
         if (view.devkitOpen) content.push(renderDevkitDrawer(view, snapshot ? snapshot.devkit : null, []))
         const notes = renderDiagnostics(view, diagnostics)
@@ -6225,6 +6568,7 @@ window.__ModuleLoader__.load({
       content.push(h('div', { className: 'atw-collab' }, renderChannelPanel(view, run), renderProposalsPanel(view, run)))
       content.push(h('div', { className: 'atw-eff-row-wrap' }, renderEfficiencyPanel(view, run)))
       content.push(h('div', { className: 'atw-wf-wrap' }, renderWorkflowPanel(view, run)))
+      content.push(h('div', { className: 'atw-hist-wrap' }, renderHistoryPanel(view)))
       content.push(
         h('div', { className: 'atw-usage-wrap' }, renderUsagePanel(view, run), renderTimingsPanel(view, run), renderReliabilityPanel(view, run), renderRoutingPanel(view, run)),
       )
@@ -6325,6 +6669,13 @@ window.__ModuleLoader__.load({
       const [workflowDraft, setWorkflowDraft] = React.useState(null)
       const [workflowSaveState, setWorkflowSaveState] = React.useState(null)
       const [workflowDeleteArm, setWorkflowDeleteArm] = React.useState(null)
+      /** Cross-run history (docs/44 B3): fetched on open and on reload, never polled. */
+      const [historyOpen, setHistoryOpen] = React.useState(false)
+      const [history, setHistory] = React.useState(null)
+      const [historyError, setHistoryError] = React.useState(null)
+      const [historyReload, setHistoryReload] = React.useState(0)
+      const [historyMetric, setHistoryMetric] = React.useState('wallMs')
+      const [historyPicks, setHistoryPicks] = React.useState([])
       /** Guards against a second POST while one editor write is in flight. */
       const workflowWriteRef = React.useRef(false)
       /** Flow map zoom (CSS zoom keeps the scrollbars honest). */
@@ -6638,6 +6989,29 @@ window.__ModuleLoader__.load({
         }
       }, [workflowLibraryOpen, workflowLibraryReload, sessionId])
 
+      React.useEffect(() => {
+        if (!historyOpen || sessionId === '') return undefined
+        let disposed = false
+        fetch(HISTORY_PATH + '?session=' + encodeURIComponent(sessionId), { credentials: 'same-origin', headers: { accept: 'application/json' } })
+          .then((response) => {
+            if (!response) throw new Error('run history unavailable')
+            if (response.ok !== true) throw new Error('HTTP ' + String(response.status !== undefined ? response.status : 0))
+            return response.json()
+          })
+          .then((data) => {
+            if (disposed) return
+            if (!isRecord(data) || data.ok !== true) throw new Error(str(data && data.error, 'run history unavailable'))
+            setHistory(data)
+            setHistoryError(null)
+          })
+          .catch((cause) => {
+            if (!disposed) setHistoryError(messageOf(cause))
+          })
+        return () => {
+          disposed = true
+        }
+      }, [historyOpen, historyReload, sessionId])
+
       /** POST one editor change; success closes the editor and reloads the catalogue. */
       const postWorkflowEdit = (payload) => {
         if (workflowWriteRef.current || sessionId === '') return
@@ -6702,6 +7076,13 @@ window.__ModuleLoader__.load({
         },
         toggleWorkflowLibrary: () => setWorkflowLibraryOpen((value) => !value),
         reloadWorkflowLibrary: () => setWorkflowLibraryReload((value) => value + 1),
+        toggleHistory: () => setHistoryOpen((value) => !value),
+        reloadHistory: () => setHistoryReload((value) => value + 1),
+        setHistoryMetric: (key) => setHistoryMetric(key),
+        // At most two picks; a third replaces the older one.
+        toggleHistoryPick: (key) =>
+          setHistoryPicks((picks) => (picks.indexOf(key) >= 0 ? picks.filter((entry) => entry !== key) : picks.concat([key]).slice(-2))),
+        clearHistoryPicks: () => setHistoryPicks([]),
         refresh: () => {
           if (loadRef.current !== null) loadRef.current()
         },
@@ -6888,6 +7269,11 @@ window.__ModuleLoader__.load({
         workflowDraft,
         workflowSaveState,
         workflowDeleteArm,
+        historyOpen,
+        history,
+        historyError,
+        historyMetric,
+        historyPicks,
         copiedPath,
         lastUpdated,
         error,

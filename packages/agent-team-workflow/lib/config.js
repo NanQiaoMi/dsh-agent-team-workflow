@@ -254,6 +254,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
    * project templates from the board. Off by default; when off the catalogue is read-only.
    */
   workflowEditor: false,
+  /**
+   * Cross-run history (docs/44 B3, ADR-037): append one summary line per ended run to
+   * `<artifactsDir>/history.jsonl` (capped and rotated) and show it on the board.
+   */
+  runHistory: true,
   /** Require a short implementation plan (and its approval) before work starts. */
   planFirst: false,
   /** Auto-approve a submitted plan when nobody reviews it (official default). */
@@ -569,6 +574,7 @@ export function resolveSettings(raw = {}) {
     customWorkflows: readBool(config.customWorkflows, DEFAULT_SETTINGS.customWorkflows),
     workflows: readWorkflows(config.workflows),
     workflowEditor: readBool(config.workflowEditor, DEFAULT_SETTINGS.workflowEditor),
+    runHistory: readBool(config.runHistory, DEFAULT_SETTINGS.runHistory),
     planFirst: readBool(config.planFirst, DEFAULT_SETTINGS.planFirst),
     autoApprovePlan: readBool(config.autoApprovePlan, DEFAULT_SETTINGS.autoApprovePlan),
     planApprover: readString(config.planApprover, DEFAULT_SETTINGS.planApprover, 16) === 'peer' ? 'peer' : 'lead',

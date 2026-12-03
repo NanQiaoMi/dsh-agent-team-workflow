@@ -66,6 +66,8 @@ export function createStore({ ctx, roster = null, settings }) {
   const memoryArchives = new Map()
   /** Listeners notified after every persisted mutation (`(agent, state) => void`). */
   const stateListeners = new Set()
+  /** Listeners told about a run that ended without a committed state (`(agent, state) => void`). */
+  const endListeners = new Set()
 
   /**
    * Observe committed run state. The thinking router uses this to re-decide
@@ -79,6 +81,30 @@ export function createStore({ ctx, roster = null, settings }) {
     stateListeners.add(listener)
     return () => {
       stateListeners.delete(listener)
+    }
+  }
+
+  /**
+   * Observe runs that end outside a commit (a run archived by `replace:true`):
+   * the cross-run history records them (ADR-037). Errors are swallowed.
+   * @returns disposer removing the listener.
+   */
+  function onRunEnded(listener) {
+    if (typeof listener !== 'function') return () => {}
+    endListeners.add(listener)
+    return () => {
+      endListeners.delete(listener)
+    }
+  }
+
+  /** Tell run-end observers about one ended run. */
+  function notifyRunEnded(agent, state) {
+    for (const listener of endListeners) {
+      try {
+        listener(agent, state)
+      } catch {
+        /* advisory, like state observers */
+      }
     }
   }
 
@@ -415,6 +441,8 @@ export function createStore({ ctx, roster = null, settings }) {
     describeRoot,
     lock,
     subscribe,
+    onRunEnded,
+    notifyRunEnded,
   }
 }
 

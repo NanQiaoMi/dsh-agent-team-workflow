@@ -20,41 +20,17 @@
  * `state.json`), a `.agentteam/teams` directory, or one team directory.
  */
 
-import { readdir, readFile, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { readFile, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { collectStateFiles } from '../lib/run-history.js'
 import { computeReliabilityMetrics, expectedUsageMembers } from '../lib/telemetry.js'
 
 const TOKEN_KEYS = ['uncachedInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']
 
-/**
- * Recursively collect `state.json` paths under `root`.
- * Skips `.git`, `node_modules` and `worktrees` so a workspace root stays cheap.
- * @param {string} root
- * @returns {Promise<string[]>}
- */
-export async function collectStateFiles(root) {
-  const out = []
-  async function walk(dir) {
-    let entries
-    try {
-      entries = await readdir(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === 'worktrees') continue
-        await walk(join(dir, entry.name))
-      } else if (entry.isFile() && entry.name === 'state.json') {
-        out.push(join(dir, entry.name))
-      }
-    }
-  }
-  await walk(resolve(root))
-  return out.sort()
-}
+// Shared with bin/import-history.mjs (ADR-037).
+export { collectStateFiles }
 
 function numberOrNull(value) {
   return Number.isFinite(value) ? value : null
