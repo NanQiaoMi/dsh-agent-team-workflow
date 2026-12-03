@@ -293,3 +293,14 @@ export function requiresPlan(state, item) {
 export function planPending(state, item) {
   return requiresPlan(state, item) && (item.plan === null || item.plan.status !== PLAN_STATUS.approved)
 }
+
+/**
+ * Lead quiescence (P2): the orchestrator drives dispatch, so the Lead should
+ * end its turn instead of polling. Missing keys (older run states) count as on;
+ * a run that disabled orchestration keeps the Lead in the driver's seat.
+ * @param settings - plugin or run settings.
+ * @returns whether the Lead should be steered to stay idle between decisions.
+ */
+export function isLeadQuiescent(settings) {
+  return settings?.leadQuiescence !== false && settings?.autoOrchestrate !== false
+}

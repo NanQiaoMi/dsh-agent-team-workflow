@@ -346,8 +346,14 @@ test('blocking escalations stop the gate; resolving them unblocks it', () => {
 
 test('status steers each role to its own next action', () => {
   const state = run([item()])
+  // Quiet Lead (default): the orchestrator dispatches, so the Lead is told to end its turn.
   const leadStatus = W.buildStatus(state, { me: { name: 'lead', role: 'lead' }, role: 'lead', settings: SETTINGS, members: [], artifacts: {} })
-  assert.match(leadStatus.next_actions.join(' '), /Ensure these owners are spawned/)
+  assert.match(leadStatus.next_actions.join(' '), /End your turn/)
+  assert.doesNotMatch(leadStatus.next_actions.join(' '), /Ensure these owners are spawned|wait_agent, then/)
+  const pollingSettings = { ...SETTINGS, leadQuiescence: false }
+  const pollingStatus = W.buildStatus(state, { me: { name: 'lead', role: 'lead' }, role: 'lead', settings: pollingSettings, members: [], artifacts: {} })
+  assert.match(pollingStatus.next_actions.join(' '), /Ensure these owners are spawned/)
+  assert.match(pollingStatus.next_actions.join(' '), /Wait for reviews using wait_agent/)
 
   const ownerStatus = W.buildStatus(state, { me: { name: 'impl', role: 'teammate' }, role: 'teammate', settings: SETTINGS, members: [], artifacts: {} })
   assert.match(ownerStatus.next_actions.join(' '), /team_flow_report/)

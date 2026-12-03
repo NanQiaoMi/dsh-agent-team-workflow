@@ -65,6 +65,7 @@ const EXPECTED_EXPORTS = [
   'isApproving',
   'isAutoApproved',
   'isItemBlockedByExternalReview',
+  'isLeadQuiescent',
   'lastReviewOf',
   'lowRiskAutoApproval',
   'nextActions',
