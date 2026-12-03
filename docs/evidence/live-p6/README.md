@@ -1,0 +1,154 @@
+# P6 live run A/B：P2–P5 优化实测协议
+
+本目录用于采集 P2–P5（ADR-028～031）在真实 DSH 运行中的效果。
+这里只放**真实运行**产生的数据；结构性 bench 数字是另一类证据，不能混用（ADR-008）。
+在三组数据采齐、汇总表由脚本生成之前，不得引用任何"省了多少"的结论。
+
+## 1. 三组对照
+
+三组使用**同一份插件代码**（`main` `27d3cd8` 或更新），只通过配置开关区分。
+所以 P0 的成员 token 账本（ADR-026）和 P1 的角色修复（ADR-027）在三组里都生效：
+前者是采集的前提，后者是 bug 修复，没有开关。
+
+| 组 | 配置文件 | 开关差异 | 回答的问题 |
+|---|---|---|---|
+| A 基线 | [`overlays/arm-a-baseline.yml`](overlays/arm-a-baseline.yml) | P2–P5 全关 | 不开优化时的成本 |
+| B 默认 | [`overlays/arm-b-default.yml`](overlays/arm-b-default.yml) | 与当前 `cordis.patch.yml` 默认值一致 | 默认升级的收益 |
+| C 激进 | [`overlays/arm-c-aggressive.yml`](overlays/arm-c-aggressive.yml) | B + 三个默认关闭的开关 | 这三个开关值不值得默认打开 |
+
+开关取值（三份文件里只有这几行不同，位于末尾 `arm switches` 段）：
+
+| 开关 | 来自 | A | B | C |
+|---|---|---|---|---|
+| `leadQuiescence` | P2 | false | true | true |
+| `reviewReuseHostVerify` | P3 | false | true | true |
+| `leadDowngradeAfterPlan` | P4 | false | true | true |
+| `earlyDownstreamStart` | P3 | false | false | true |
+| `autoApproveLowRisk` | P3 | false | false | true |
+| `reviewerFanout` | P3 | 1 | 1 | 2 |
+| `fastPath` | P5 | false | false | false |
+
+在这个固定任务里，C 组的三个开关预期会这样生效（可以用来核对开关是否真的起作用）：
+
+- `reviewerFanout: 2`：第一波的 `fix-normalize` 与 `add-summarize` 原本都由 `reviewer` 审，
+  按当前分配规则，`fix-normalize` 会改派给新增的 `reviewer-2`，`add-summarize` 仍由 `reviewer` 审，两份审查并行。
+  `docs-api` 在第二波，仍由 `reviewer` 负责（若它被低风险自动通过，就不需要审查）。
+- `earlyDownstreamStart`：`docs-api` 依赖前两项，它们一进入审查且主机验证通过，`docs-api` 就可以开工，
+  不必等审查通过。核对方法：`docs-api` 的开工时间是否早于两个上游条目被批准的时间。
+- `autoApproveLowRisk`：`docs-api` 是 `trivial`、只改 `README.md`，主机验证通过后应被
+  `host:low-risk` 直接批准（`item/auto-approved` 事件）；另外两项改了 `src/`，仍走人工审查。
+
+P5 快速路径会改变任务拆分（所有条目交给一个 worker、不安排审查），和这个三人固定任务不可比，
+所以不放进本轮对照。需要时，用单独的小任务另开一组。
+
+## 2. 固定条件（三组完全相同）
+
+- 同一台机器、同一 DSH 版本、同一 provider / 模型、同一 thinking 配置。
+  沿用 v2.6 采集的值：magpie `mistral/deepseek-v4-1-flash-1017`，thinking `auto` / bias `low`。
+- 同一 fixture：v2.6 用的 Node ESM 小项目，起点 commit `17ee30a`。
+- 同一任务：[`task.txt`](task.txt)（与 v2.6 完全相同，3 个 item、2 个 worker、1 个 reviewer）。
+- 每份配置里除 `arm switches` 段以外的内容，与 v2.6 采集用的 overlay 逐行一致：
+  `gitEnabled: true`、`worktreeIsolation: parallel`、`defaultReviewDepth: standard`、
+  `maxReviewRounds: 2`、主机验证与集成验证都是 `node --test test/*.test.mjs`。
+- 每组至少 **5 次**完整运行（`team_flow_plan` → `finalized`）。
+- 三组**交替**跑（A1、B1、C1、A2、B2、C2……），不要一组跑完再跑下一组，
+  以免模型服务在不同时段的快慢差异被算成组间差异。
+
+## 3. 每次运行的步骤
+
+1. 重置 fixture：
+   ```bash
+   git -C <fixture> reset --hard 17ee30a && git -C <fixture> clean -fdx && git -C <fixture> worktree prune
+   ```
+   （这里的 `reset --hard` 只作用于临时 fixture 仓库，不是本仓库。）
+2. 把对应组的 overlay 应用到 DSH 配置，重启 DSH 或在插件管理里刷新一次。
+3. 用 `task.txt` 的全文作为 Lead 的指令发起运行。
+4. 等运行进入 `finalized`。
+5. 归档（目录结构见第 4 节），**确认归档成功后**再进入下一次运行。
+6. 检查 `state.json` 里的 `usage.coverage.complete`：
+   - 必须为 `true`，否则这次运行的 token 数据不完整，汇总脚本会自动排除它的 token 行；
+   - 这种运行仍要保留归档，并在 `meta.json` 的 `notes` 里说明。
+
+失败或异常的运行同样保留，在该目录下写 `FAILED.md` 说明原因。再补跑一次，用新编号（例如 `b-3b`），
+不要覆盖或删除失败样本。
+
+## 4. 目录与元数据
+
+```text
+docs/evidence/live-p6/
+├── overlays/arm-{a-baseline,b-default,c-aggressive}.yml
+├── task.txt
+├── a/<序号>/.agentteam/teams/<teamId>/state.json   # 汇总脚本输入
+├── b/<序号>/.agentteam/teams/<teamId>/state.json
+├── c/<序号>/.agentteam/teams/<teamId>/state.json
+├── runs/<a|b|c>-<序号>/{state.json,report.md,meta.json,overlay.yml,task.txt}
+└── ab-summary-{a-vs-b,a-vs-c,b-vs-c}.md             # 由脚本生成，不手写
+```
+
+`meta.json` 模板：
+
+```json
+{
+  "label": "b-1",
+  "arm": "b",
+  "overlay": "overlays/arm-b-default.yml",
+  "commit": "<插件代码的 git rev-parse HEAD>",
+  "date": "<ISO-8601>",
+  "startedAt": "<ISO-8601>",
+  "endedAt": "<ISO-8601>",
+  "phase": "finalized",
+  "runId": "<state.json 里的 runId>",
+  "dshVersion": "<DSH Desktop 版本 (dsh 版本)>",
+  "node": "<内置 Node 版本>",
+  "os": "darwin",
+  "provider": "magpie",
+  "model": "mistral/deepseek-v4-1-flash-1017",
+  "thinking": "auto (bias low)",
+  "fixtureHead": "17ee30aadfae202c4509c03dffff789edee39b58",
+  "itemCount": 3,
+  "reviewDepth": "standard",
+  "worktreeMode": "parallel",
+  "verifyCommands": ["node --test test/*.test.mjs"],
+  "usageCoverageComplete": true,
+  "notes": "<冷启动 / 重试 / 异常>"
+}
+```
+
+## 5. 汇总
+
+汇总脚本每次比较两组，所以要跑三次（在 `packages/agent-team-workflow` 下执行）：
+
+```bash
+node bench/summarize-ab-runs.mjs --before ../../docs/evidence/live-p6/a --after ../../docs/evidence/live-p6/b --before-label "A 基线" --after-label "B 默认" --out ../../docs/evidence/live-p6/ab-summary-a-vs-b.md
+```
+
+```bash
+node bench/summarize-ab-runs.mjs --before ../../docs/evidence/live-p6/a --after ../../docs/evidence/live-p6/c --before-label "A 基线" --after-label "C 激进" --out ../../docs/evidence/live-p6/ab-summary-a-vs-c.md
+```
+
+```bash
+node bench/summarize-ab-runs.mjs --before ../../docs/evidence/live-p6/b --after ../../docs/evidence/live-p6/c --before-label "B 默认" --after-label "C 激进" --out ../../docs/evidence/live-p6/ab-summary-b-vs-c.md
+```
+
+## 6. 判定规则
+
+成本和质量必须一起看。只省 token、但返工变多，不算改进。
+
+| 维度 | 指标（汇总表里的行） |
+|---|---|
+| 成本 | 总 Token、KV-Cache 命中率、墙钟耗时 |
+| 质量 | 首轮通过率、返修轮次、卡死轻推 |
+
+额外需要从事件日志人工核对的质量信号（写进结论，不写进汇总表）：
+
+- 集成验证（`integration gate`）是否失败；
+- Lead 的 gate override 次数；
+- C 组被 `host:low-risk` 自动批准的条目，最终合入的内容是否仍满足验收标准。
+
+对 C 组三个开关的结论：
+
+- **改为默认开启**：成本中位数下降，且质量指标不比 B 组差。
+- **保持关闭**：质量变差，或成本没有下降。
+- **样本不够**：结果在两者之间，或 min–max 区间大幅重叠。此时说明情况，不下结论。
+
+每组 5 次仍然是小样本，汇报时同时给出中位数和 min–max，不要只给中位数。
