@@ -426,6 +426,18 @@ This file records key architectural choices and trade-offs across the repository
   - `test/tools.integration.test.mjs` checks that `replace:true` hands the aborted run to `onRunEnded`.
   - Three mount tests in `test/client.contract.test.mjs` cover fetch-on-open, trend heights, metric switch, list order, compare direction / tone / incomplete tokens, and the empty / off / failed states.
 
+## ADR-038: Config and Protocol Barrels, Client Bundle Tracking (docs/45 H)
+
+- **Context**: `lib/protocol.js` (745 lines) and `lib/config.js` (729 lines) were within 5 and 21 lines of the 750-line module budget, so the next switch or brief change would fail `check-architecture`. `client.js` (7,328 lines) was outside every gate. The three Lead tool payloads had 131–159 B of headroom.
+- **Decision**:
+  - **H1** `lib/config.js` becomes a thin barrel over `lib/config/`: `defaults.js` (`DEFAULT_SETTINGS`), `presets.js` (preset names, presets, `applyWorkflowPreset`), `readers.js` (clamps and shape readers), `resolve.js` (`resolveSettings`, `runSettings`). The barrel re-exports exactly the eight previous names; the readers stay internal to the package.
+  - **H2** `lib/protocol.js` becomes a thin barrel over `lib/protocol/`: `policy.js`, `briefs.js`, `messages.js` (review notices, status line, stall nudge), `report.js`, `shared.js` (`clipText`, `bullets`). Same public names; the unused `unresolvedFindings` import is dropped.
+  - Both barrels join `BARREL_FACADES` (≤ 120 lines). The code moved verbatim; only `export` keywords and import paths changed.
+  - **H4** `check-architecture` prints both webview bundles' line and byte counts as `info`. No budget yet: docs/45 P-b sets one after measuring rendering.
+  - **H3 (not done, by finding)**: the Lead schemas carry no descriptions already (slimmed in #27); what is left is field names and enums. Gaining ~800 B would mean removing fields or tools, which changes model behaviour. The payload budgets stay as they are and act as a ratchet: a PR that adds a Lead tool parameter raises the matching `tools.lead*` budget in the same change and states why.
+- **Rationale**: restoring the module headroom by moving code is behaviour-neutral and keeps every caller and test unchanged; inventing schema cuts to satisfy a number is not.
+- **Evidence**: all 560 tests pass unchanged; `check-architecture --check` reports 85 modules, 0 cycles, `lib/config/*` ≤ 252 lines and `lib/protocol/*` ≤ 229 lines; `measure-payloads --check` and `measure-runtime --check` are unchanged.
+
 ## ADR-039: P6 Live Run Capture CLI (`bin/p6-capture.mjs`)
 
 - **Context**: The live-p6 protocol requires every real run to be archived into a fixed two-location layout with a hand-written `meta.json`. Manual copying is error-prone, and a fabricated or guessed meta field would contaminate the A/B evidence class (ADR-008).
