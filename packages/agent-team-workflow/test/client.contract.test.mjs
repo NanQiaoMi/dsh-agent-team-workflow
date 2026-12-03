@@ -567,6 +567,11 @@ async function mountBoard(snapshot, options = {}) {
       const status = typeof reply.status === 'number' ? reply.status : 200
       return { ok: status >= 200 && status < 300, status, json: async () => reply.body }
     }
+    if (target.indexOf('/api/agent-team-workflow.workflows') !== -1) {
+      const reply = options !== null && typeof options === 'object' ? options.workflows : undefined
+      if (reply === undefined || reply === null) return { ok: false, status: 404, json: async () => ({ ok: false, error: 'no workflow route' }) }
+      return { ok: true, status: 200, json: async () => reply }
+    }
     return { ok: true, status: 200, json: async () => snapshot }
   }
   // The board keeps a 1200ms poll; tests drive refreshes explicitly instead.
@@ -2667,6 +2672,125 @@ test('docs/44 B2 efficiency: the token curve only holds samples polled by this p
     // Re-rendering the same snapshot does not add a point.
     tree = await board.render()
     assert.ok(textOf(findByClass(tree, 'atw-eff')[0]).includes('"n":2'))
+  } finally {
+    board.dispose()
+  }
+})
+
+// ---------------------------------------------------------------------------
+// docs/44 W3 (ADR-035): the workflow view renders `run.workflow` and a
+// read-only library fetched from the catalogue route only when opened.
+// ---------------------------------------------------------------------------
+
+const { buildRunWorkflow } = await import('../lib/dashboard/workflow.js')
+const WF = await import('../lib/workflow.js')
+
+function wfRun() {
+  const { template } = WF.normalizeWorkflowTemplate({
+    description: 'Design, build, verify',
+    stages: [
+      { id: 'design', title: 'Design', role: 'architect', gate: 'human', read_only: true },
+      { id: 'build-a', title: 'Build A', gate: 'peer-review', depends_on: ['design'] },
+      { id: 'build-b', title: 'Build B', gate: 'peer-review', depends_on: ['design'] },
+      { id: 'verify', title: 'Verify', role: 'verifier', gate: 'host-verify', depends_on: ['build-a', 'build-b'] },
+    ],
+  }, 'dbv')
+  const base = { owner: 'worker-a', blockedBy: [], reviewers: ['rev'], writeScopes: [], definitionOfDone: [], assignment: 'lead', complexity: 'normal', reviewDepth: 'auto' }
+  const { items } = WF.expandWorkflowTemplate(template, [{ ...base, id: 'fix', subject: 'Fix normalize' }])
+  items[0].status = 'approved'
+  items[1].status = 'running'
+  return buildRunWorkflow({ items, workflow: { name: 'dbv', source: 'project', template } })
+}
+
+const WF_LIBRARY = {
+  ok: true,
+  enabled: false,
+  templates: [
+    { name: 'dbv', source: 'project', valid: true, description: 'Design, build, verify', stages: [{ id: 'design', title: 'Design', role: 'architect', gate: 'human', dependsOn: [], readOnly: true }, { id: 'build', title: 'Build', role: 'implementer', gate: 'peer-review', dependsOn: ['design'], readOnly: false }], errors: [] },
+    { name: 'bad', source: 'config', valid: false, description: '', stages: [], errors: ['stages[0].gate "vote" must be one of ...'] },
+  ],
+  shadowed: ['dbv'],
+  presets: [{ name: 'fast-path', settings: { fastPath: true, maxReviewRounds: 1, defaultReviewDepth: 'light', thinkingDefaultBias: 'low', strictReviewRubric: false }, itemDefaults: {} }],
+}
+
+function findButton(tree, key) {
+  return collectElements(tree, (element) => element.type === 'button' && textOf(element) === 'k:' + key)[0]
+}
+
+test('docs/44 W3 workflow: a run without a template shows the empty note and fetches nothing', async () => {
+  const board = await mountBoard(withSnapshot({ run: { workflow: null } }), { workflows: WF_LIBRARY })
+  try {
+    const tree = await board.render()
+    const panels = findByClass(tree, 'atw-wf')
+    assert.equal(panels.length, 1, 'the workflow panel always renders')
+    assert.ok(textOf(panels[0]).includes('k:wf.none'))
+    assert.equal(findByClass(tree, 'atw-wf-stage').length, 0)
+    assert.equal(board.requests.filter((entry) => entry.url.includes('.workflows')).length, 0, 'the library is not fetched until opened')
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/44 W3 workflow: the run pipeline lays parallel stages in one column and colors progress', async () => {
+  const board = await mountBoard(withSnapshot({ run: { workflow: wfRun() } }))
+  try {
+    const tree = await board.render()
+    const panel = findByClass(tree, 'atw-wf')[0]
+    const columns = findByClass(panel, 'atw-wf-col').map((column) => findByClass(column, 'atw-wf-stage').map((stage) => stage.props['data-stage']))
+    assert.deepEqual(columns, [['design'], ['build-a', 'build-b'], ['verify']])
+    assert.equal(findByClass(panel, 'atw-wf-arrow').length, 2)
+    const stage = (id) => findByClass(panel, 'atw-wf-stage').find((entry) => entry.props['data-stage'] === id)
+    assert.match(stage('design').props.className, /atw-wf-stage--done/)
+    assert.match(stage('build-a').props.className, /atw-wf-stage--active/)
+    assert.ok(textOf(stage('design')).includes('k:wf.gate.human'))
+    assert.ok(textOf(stage('verify')).includes('k:wf.gate.host-verify'))
+    const cells = findByClass(findByClass(panel, 'atw-wf-row')[0], 'atw-wf-cell').map((cell) => cell.props['data-status'])
+    assert.deepEqual(cells, ['approved', 'running', 'pending', 'pending'])
+    assert.ok(textOf(panel).includes('k:wf.parentDone{"done":1,"total":4}'))
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/44 W3 workflow: opening the library fetches the catalogue once and renders templates and presets', async () => {
+  const board = await mountBoard(withSnapshot({ run: { workflow: null } }), { workflows: WF_LIBRARY })
+  try {
+    let tree = await board.render()
+    findButton(tree, 'wf.libraryOpen').props.onClick()
+    tree = await board.render()
+    const calls = board.requests.filter((entry) => entry.url.includes('/api/agent-team-workflow.workflows'))
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].method, 'GET')
+    assert.ok(calls[0].url.includes('session=session-1'))
+    const lib = findByClass(tree, 'atw-wf-lib')[0]
+    const text = textOf(lib)
+    assert.ok(text.includes('k:wf.disabled'), 'the off switch is explained')
+    assert.deepEqual(findByClass(lib, 'atw-wf-template').map((card) => card.props['data-template']), ['dbv', 'bad'])
+    const bad = findByClass(lib, 'atw-wf-template')[1]
+    assert.ok(textOf(bad).includes('k:wf.invalid'))
+    assert.equal(findByClass(bad, 'atw-wf-errors').length, 1)
+    assert.ok(text.includes('k:wf.shadowed{"names":"dbv"}'))
+    const preset = findByClass(lib, 'atw-wf-preset')[0]
+    assert.ok(textOf(preset).includes('k:wf.preset.fastPath'))
+    // Polls do not refetch the library; Reload does.
+    await board.render()
+    assert.equal(board.requests.filter((entry) => entry.url.includes('.workflows')).length, 1)
+    findButton(tree, 'wf.libraryReload').props.onClick()
+    await board.render()
+    assert.equal(board.requests.filter((entry) => entry.url.includes('.workflows')).length, 2)
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/44 W3 workflow: a failed catalogue fetch shows the error instead of crashing', async () => {
+  const board = await mountBoard(withSnapshot({ run: { workflow: null } }))
+  try {
+    let tree = await board.render()
+    findButton(tree, 'wf.libraryOpen').props.onClick()
+    tree = await board.render()
+    assert.ok(textOf(findByClass(tree, 'atw-wf-lib')[0]).includes('k:wf.loadError{"error":"HTTP 404"}'))
+    assert.ok(!textOf(tree).includes('k:error.title'))
   } finally {
     board.dispose()
   }

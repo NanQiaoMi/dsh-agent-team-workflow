@@ -30,6 +30,7 @@ import {
 } from './collaboration.js'
 import { buildEfficiency } from './efficiency.js'
 import { buildDevkit, buildItem, buildRunGit } from './items-and-git.js'
+import { buildRunWorkflow } from './workflow.js'
 
 /**
  * Aggregate the token-usage snapshot captured at gate time (docs/19 §6).
@@ -389,6 +390,7 @@ function buildRun(state, context) {
     reliability: computeReliabilityMetrics(state),
     routing: buildRouting(context.routing ?? state.usage?.routing),
     efficiency: buildEfficiency(state, { now: context.now, routing: context.routing ?? state.usage?.routing, ledger: context.ledger, enabled: context.efficiency }),
+    workflow: buildRunWorkflow(state),
     artifacts: buildArtifacts(state.artifacts, context.artifacts),
   }
 }
