@@ -140,6 +140,12 @@ function selectBasePlan({ membership, state, settings }) {
       }
     }
     if (!state || state.phase === RUN_PHASE.PLANNED) {
+      // A committed run with items means planning is done: until the first
+      // report moves the phase on, the Lead only staffs and waits.
+      const planned = state !== null && state !== undefined && Array.isArray(state.items) && state.items.length > 0
+      if (planned && settings?.leadDowngradeAfterPlan !== false) {
+        return { tier: 'low', bias: 'low', ...modelMeta, role: resolvedRole, stage: 'coordinate', itemId: null, reason: 'lead-coordinate-after-plan' }
+      }
       return { tier: 'high', bias: 'high', ...modelMeta, role: resolvedRole, stage: 'plan', itemId: null, reason: 'lead-plan' }
     }
     if (state.phase === RUN_PHASE.CONVERGED || state.phase === RUN_PHASE.FINALIZED) {

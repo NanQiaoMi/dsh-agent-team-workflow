@@ -170,6 +170,8 @@
         reviewReuseHostVerify: false
         thinkingRouting: auto
         thinkingDefaultBias: low
+        # Lead plans at the high tier only until a run exists, then coordinates at low (escalations still raise it).
+        leadDowngradeAfterPlan: true
         # Parallel multi-reviewer dispatch & rubric-based review depth (auto | light | standard | deep).
         parallelReviews: true
         defaultReviewDepth: auto
