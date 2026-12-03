@@ -311,6 +311,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   thinkingRouting: 'auto',
   /** Default semantic bias for normal implementation items on models without 'medium' effort: 'low' | 'high'. */
   thinkingDefaultBias: 'low',
+  /** Route the Lead at the high planning tier only until a run exists; once team_flow_plan commits, it coordinates at low (escalations still raise it). */
+  leadDowngradeAfterPlan: true,
   /** Notify and accept multiple independent reviewers in parallel on the same report. */
   parallelReviews: true,
   /** Default review depth when not specified or auto-escalated: 'auto' | 'light' | 'standard' | 'deep'. */
@@ -553,6 +555,7 @@ export function resolveSettings(raw = {}) {
       return mode === 'role' || mode === 'off' ? mode : 'auto'
     })(),
     thinkingDefaultBias: readString(config.thinkingDefaultBias, DEFAULT_SETTINGS.thinkingDefaultBias, 16).toLowerCase() === 'high' ? 'high' : 'low',
+    leadDowngradeAfterPlan: readBool(config.leadDowngradeAfterPlan, DEFAULT_SETTINGS.leadDowngradeAfterPlan),
     parallelReviews: readBool(config.parallelReviews, DEFAULT_SETTINGS.parallelReviews),
     defaultReviewDepth: (() => {
       const d = readString(config.defaultReviewDepth, DEFAULT_SETTINGS.defaultReviewDepth, 16).toLowerCase()
@@ -645,6 +648,7 @@ export function runSettings(settings) {
     archiveApprovedItems: settings.archiveApprovedItems,
     thinkingRouting: settings.thinkingRouting,
     thinkingDefaultBias: settings.thinkingDefaultBias,
+    leadDowngradeAfterPlan: settings.leadDowngradeAfterPlan,
     parallelReviews: settings.parallelReviews,
     defaultReviewDepth: settings.defaultReviewDepth,
     strictReviewRubric: settings.strictReviewRubric,

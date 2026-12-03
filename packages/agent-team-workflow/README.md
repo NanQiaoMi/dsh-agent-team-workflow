@@ -90,6 +90,7 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `lazyStaffing` | `false` (`true` in patch) | 按需派发后续波次 worker 与待审阅 reviewer |
 | `thinkingRouting` | `auto` | 思考档位路由模式：`auto \| role \| off` |
 | `thinkingDefaultBias` | `low` | 无 `medium` 档位模型（如 DeepSeek）的默认实现语义偏向：`low \| high` |
+| `leadDowngradeAfterPlan` | `true` | Lead 仅在尚无运行计划时按 `high` 规划；`team_flow_plan` 建好计划后即按 `low` 协调（仲裁、合并冲突仍升到 `high`） |
 | `parallelReviews` | `true` | 向多审阅者并行派发并允许乱序独立提交审阅 |
 | `defaultReviewDepth` | `auto` | 默认审阅深度：`auto \| light \| standard \| deep` |
 | `strictReviewRubric` | `false` | 开启后 `deep` 深度批准必须携带显式 `dod_checks` |

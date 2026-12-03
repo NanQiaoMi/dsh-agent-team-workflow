@@ -265,3 +265,15 @@ This file records key architectural choices and trade-offs across the repository
   - Fan-out adds one reviewer Session.
   - The only new `state.json` fields are optional and additive: `git.earlyStartFrom` and `report.autoApproved`. Old records read unchanged.
   - Live wall-clock and token effects are **not measured yet**. They need the ADR-026 capture protocol (complete usage coverage, n=5 per arm) and must not be inferred from these structural tests.
+
+## ADR-030: Lead Leaves the Planning Tier Once the Plan Is Committed (P4)
+
+> ADR-025 to ADR-029 are reserved by unmerged branches (dual-system, P0–P3); this record keeps its number when they land.
+
+- **Decision**: `selectThinkingPlan` routes the Lead at the `high` planning tier only while no run with items exists. Once `team_flow_plan` commits items, the Lead moves to `low`, recorded as stage `coordinate` with reason `lead-coordinate-after-plan`, even though the run phase is still `planned`. The switch is `leadDowngradeAfterPlan` (default `true`, frozen into `runSettings`); setting it to `false` restores the old behavior.
+  - Arbitration still raises the Lead to `high`: blocking escalations, escalated items and worktree merge conflicts.
+  - An explicit `roles.lead.thinking` still wins.
+  - Budget pressure is unchanged.
+- **Rationale**: `createRun` leaves the phase at `planned` until the first `team_flow_report`, and the Lead branch treated that whole phase as planning. In the v2.6 live A/B (`docs/evidence/live-v26/*/state.json`, `usage.routing`), the model offers only `low`/`high`. The Lead spent 31/65 (before) and 33/83 (after) routed calls at `high`, much of it staffing and waiting after the plan was already written.
+  - The router re-selects after every board commit (`store.subscribe`), so the plan commit itself triggers the downgrade before the next step.
+- **Trade-off**: plan-approval decisions taken in the `planned` phase (`team_flow_plan_approval`) now run at `low`, the same tier the Lead already used for every decision once the run is executing. A `replace: true` re-plan that starts while an earlier run exists also runs at the coordination tier. No `state.json` shape changed. The live token effect is **not measured**: it needs the ADR-026 capture protocol and must not be inferred from the routing counts above.
