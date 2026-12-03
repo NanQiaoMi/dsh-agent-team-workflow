@@ -294,3 +294,21 @@ This file records key architectural choices and trade-offs across the repository
   - Items run sequentially for one worker, so wall-clock parallelism is lost in exchange for fewer Sessions.
   - No `state.json` shape changed: `approvedBy` gains the value `host:fast-path`, and `state.preset` may be `fast-path`.
   - The live token and time effects are **not measured**. They need the ADR-026 capture protocol, with a fast-path arm next to the team and solo arms.
+
+## ADR-032: Board Efficiency View Data (`boardEfficiency`, docs/44 B1)
+
+- **Context**: the board showed totals and averages (tokens at gate time, average implement/review time) but could not answer "where did the wall-clock go?", "is the Lead still busy?" or "did the P2–P5 optimizations fire?". Archived approved items also dropped their review timestamps, so finished work could not be measured at all.
+- **Decision**: add `lib/dashboard/efficiency.js`, a pure and total `buildEfficiency(state, { now, routing, ledger, enabled })`, and attach its result to `snapshot.run.efficiency`.
+  - **Phases**: per item, *wait* (creation → dependencies allow start), *implement* (ready → first report), *review* (each report round, first request → last verdict; the approving round runs to `approvedAt`), *rework* (change request → next report). An `earlyStartFrom` dependency releases at its first report instead of its approval.
+  - **Critical path**: from the item that ended last, walk back through the dependency that gated each start. The run split is `plan` (run start → first critical item created) + the critical items' phases + `finalize` (last approval → finalized/now). The six phases add up to the wall-clock; the largest is the `bottleneck`.
+  - **Members**: busy time per member (implement + rework for owners, review spans for reviewers), idle = wall − busy, model calls from the live routing snapshot, tokens = max(gate capture, live ledger).
+  - **Optimization counters**: low-risk auto-approvals, fast-path approvals, early-started items, verify cache hits and host verify runs (event counts are lower bounds once the 200-event cap is hit, flagged by `eventsTruncated`).
+  - **Live tokens**: the dashboard route now receives the P0 usage ledger; ledger samples are part of the ETag signature, so a new sample is not hidden by a revision-only 304.
+  - **Archive**: the archived review stub keeps `requestedAt` / `submittedAt` (two strings per review).
+  - **Switch**: plugin-level `boardEfficiency` (default `true`, like `routeCaching`; not frozen into run settings). `false` returns `efficiency: null` and skips the ledger read.
+- **Rationale**: every number derives from timestamps the engine already writes, so no new state writes or events are needed on the hot path. The block is read-only and cannot change workflow behaviour, which is why it ships enabled.
+- **Trade-off / limits**:
+  - Busy time is an upper bound: a review span includes the reviewer's queue time, and implement time includes dispatch latency before the worker's first turn. The board has no "worker started" timestamp.
+  - Lead wake counts are not recorded on the board; Lead model calls (routing) are the proxy.
+  - `state.json` shape is unchanged except the two archived review timestamps; old states simply measure archived reviews as 0.
+- **Evidence (structural, ADR-008)**: `measure-runtime.mjs` adds a 50-item / 10-wave / 5,000-event board: snapshot 100,500 B (budget 125,000), efficiency block 10,931 B (budget 14,000), critical path 10 items; snapshot build ≈ 2.5–4 ms and efficiency ≈ 0.7–1.1 ms (informational). These are not live-run numbers.

@@ -17,6 +17,7 @@ import test from 'node:test'
 import { resolveSettings } from '../lib/config.js'
 import { registerDashboardRoute, SNAPSHOT_PATH } from '../lib/dashboard-route.js'
 import { createStore } from '../lib/store.js'
+import { createUsageLedger } from '../lib/telemetry.js'
 import * as W from '../lib/workflow.js'
 import { bridgeTeam } from './support/team-bridge.mjs'
 
@@ -403,5 +404,36 @@ test('an unchanged cache hit reuses the serialized body without JSON parse/strin
     assert.equal(parses, 0, 'a body-cache hit must not parse JSON')
     assert.equal(stringifies, 0, 'a body-cache hit must not re-serialize the board')
     assert.equal(JSON.parse(text).ok, true)
+  })
+})
+
+test('the efficiency view reads the token ledger and a new sample invalidates the ETag (docs/44 B1)', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createHarness(cwd)
+    const store = createStore({ ctx: harness.ctx, settings: SETTINGS })
+    await seedRun(harness, store)
+    const teamId = (await store.readState(harness.lead)).teamId
+    const usageLedger = createUsageLedger()
+    usageLedger.note(teamId, null, { name: 'impl', role: 'implementer' }, { uncachedInputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 })
+    const connection = createConnectionDouble()
+    registerDashboardRoute({ connection, ctx: harness.ctx, store, settings: SETTINGS, usageLedger })
+    const route = connection.registered[0]
+    const url = `http://localhost${SNAPSHOT_PATH}?session=session-lead`
+
+    const first = await route.fetch(new Request(url))
+    assert.equal(first.status, 200)
+    const etag = first.headers.get('etag')
+    const payload = await first.json()
+    assert.equal(payload.run.efficiency.members.find((member) => member.name === 'impl').tokens, 120)
+
+    usageLedger.note(teamId, null, { name: 'impl', role: 'implementer' }, { uncachedInputTokens: 400, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 })
+    const changed = await route.fetch(new Request(url, { headers: { 'if-none-match': etag } }))
+    assert.equal(changed.status, 200, 'a ledger sample must not be hidden by a revision-only 304')
+    assert.equal((await changed.json()).run.efficiency.members.find((member) => member.name === 'impl').tokens, 420)
+
+    const offConnection = createConnectionDouble()
+    registerDashboardRoute({ connection: offConnection, ctx: harness.ctx, store, settings: resolveSettings({ boardEfficiency: false }), usageLedger })
+    const off = await offConnection.registered[0].fetch(new Request(url))
+    assert.equal((await off.json()).run.efficiency, null, 'boardEfficiency: false drops the block')
   })
 })

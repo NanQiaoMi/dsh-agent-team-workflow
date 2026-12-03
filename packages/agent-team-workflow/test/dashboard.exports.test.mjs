@@ -30,6 +30,7 @@ test('lib/dashboard/ submodules stay within line budgets and remain strictly acy
   const files = (await readdir(dashboardDir)).filter((f) => f.endsWith('.js')).sort()
   assert.deepEqual(files, [
     'collaboration.js',
+    'efficiency.js',
     'items-and-git.js',
     'shared.js',
     'snapshot.js',

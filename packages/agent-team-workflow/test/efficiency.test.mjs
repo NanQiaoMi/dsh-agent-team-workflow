@@ -427,6 +427,9 @@ test('archiveApprovedItems evicts heavy evidence and reviews to cold storage and
     assert.deepEqual(liveItem.report.risks, [])
     assert.equal(liveItem.reviews[0].archived, true)
     assert.deepEqual(liveItem.reviews[0].findings, [])
+    // docs/44 B1: the archived stub keeps the review timestamps the efficiency view measures.
+    assert.ok(Number.isFinite(Date.parse(liveItem.reviews[0].requestedAt)), 'requestedAt survives archiving')
+    assert.ok(Number.isFinite(Date.parse(liveItem.reviews[0].submittedAt)), 'submittedAt survives archiving')
 
     // Cold storage record can be retrieved directly via store.readArchivedItem
     const archiveRecord = await store.readArchivedItem(lead, 'W1')

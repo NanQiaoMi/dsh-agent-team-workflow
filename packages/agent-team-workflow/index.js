@@ -376,7 +376,7 @@ export function apply(ctx, config = {}) {
 
   ctx.inject(['connection'], (scope) => {
     scope.effect(
-      () => registerDashboardRoute({ connection: scope.connection, ctx, roster, store, settings, thinkingRouter }),
+      () => registerDashboardRoute({ connection: scope.connection, ctx, roster, store, settings, thinkingRouter, usageLedger }),
       'agent-team-workflow: live board route',
     )
     scope.effect(

@@ -23,6 +23,8 @@ import { fileURLToPath } from 'node:url'
 import { clearGitSnapshotCache, getGitSnapshot } from '../../dsh-git-graph/lib/git-engine.js'
 import { createToolSandbox } from '../../tool-guard-kit/index.js'
 import { resolveSettings } from '../lib/config.js'
+import { buildSnapshot } from '../lib/dashboard.js'
+import { buildEfficiency } from '../lib/dashboard/efficiency.js'
 import { registerDashboardRoute, SNAPSHOT_PATH } from '../lib/dashboard-route.js'
 import { createOrchestrator } from '../lib/orchestrator.js'
 import { createStore } from '../lib/store.js'
@@ -36,6 +38,9 @@ const CHECK = process.argv.includes('--check')
 const WRITE = process.argv.includes('--write')
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const NOW = '2026-11-29T00:00:00.000Z'
+// docs/44 P-a ceilings: measured 100,500 B (snapshot) / 10,931 B (efficiency) + ~25% headroom.
+const SNAPSHOT_BYTES_BUDGET = 125_000
+const EFFICIENCY_BYTES_BUDGET = 14_000
 
 /** Run one child process and normalize its result. */
 function realExec(file, args, options = {}) {
@@ -575,6 +580,63 @@ async function scenarioDashboardCache() {
 }
 
 /** Transcript projection: 5,000 events must cost O(limit), not O(N). */
+/**
+ * Board snapshot cost on a large run (docs/44 P-a): 50 items in 10 dependent
+ * waves, each reviewed twice (one change request), plus 5,000 events pushed
+ * through the production `appendEvent` cap. Byte sizes are deterministic and
+ * gated; build times are informational.
+ */
+function scenarioBoardSnapshot() {
+  const base = Date.parse(NOW)
+  const at = (seconds) => new Date(base + seconds * 1000).toISOString()
+  const items = Array.from({ length: 50 }, (_, index) => {
+    const wave = Math.floor(index / 5)
+    const start = 60 + wave * 300
+    const review = (round, offset, verdict) => ({
+      round, reportSeq: round, reviewer: `rev-${(index % 3) + 1}`, requestedBy: `worker-${(index % 4) + 1}`,
+      requestedAt: at(start + offset), status: 'submitted', verdict, summary: 'checked', findings: [], evidenceChecked: ['ran tests'],
+      submittedAt: at(start + offset + 40),
+    })
+    return makeItem(`B${index + 1}`, `worker-${(index % 4) + 1}`, {
+      blockedBy: wave === 0 ? [] : [`B${(wave - 1) * 5 + 1}`, `B${(wave - 1) * 5 + 2}`],
+      status: W.ITEM_STATUS.APPROVED,
+      createdAt: NOW,
+      reportedAt: at(start + 200),
+      approvedAt: at(start + 250),
+      approvedBy: `rev-${(index % 3) + 1}`,
+      reviewSeq: 2,
+      reviews: [review(1, 100, 'request_changes'), review(2, 200, 'approve')],
+      report: { summary: 'done', files: [`src/B${index + 1}/a.js`], commands: [{ command: 'npm test', exitCode: 0, note: null }], evidence: ['ok'], openQuestions: [], risks: [], deviation: null },
+    })
+  })
+  const state = makeState({ runId: 'bench-board', settings: resolveSettings({ gitEnabled: false }), items })
+  state.finalizedAt = at(60 + 10 * 300 + 30)
+  for (let index = 0; index < 5000; index += 1) {
+    W.appendEvent(state, { at: at(index % 3000), type: index % 7 === 0 ? 'verify/cache-hit' : 'bench/event', actor: 'bench', detail: `${index}` })
+  }
+  const routing = Object.fromEntries([['lead', { role: 'lead', calls: 40 }], ...Array.from({ length: 4 }, (_, i) => [`worker-${i + 1}`, { role: 'implementer', calls: 25 }])])
+  const input = { state, team: { me: { name: 'lead', role: 'lead' }, members: [], tasks: [] }, artifacts: null, routing, ledger: [], now: state.finalizedAt, diagnostics: { boardSource: 'file', warnings: [] } }
+  const snapshotTimes = []
+  const efficiencyTimes = []
+  let snapshot = null
+  let efficiency = null
+  for (let iteration = 0; iteration < 20; iteration += 1) {
+    let started = performance.now()
+    snapshot = buildSnapshot(input)
+    snapshotTimes.push(performance.now() - started)
+    started = performance.now()
+    efficiency = buildEfficiency(state, { now: state.finalizedAt, routing })
+    efficiencyTimes.push(performance.now() - started)
+  }
+  return {
+    snapshotBytes: Buffer.byteLength(JSON.stringify(snapshot), 'utf8'),
+    efficiencyBytes: Buffer.byteLength(JSON.stringify(efficiency), 'utf8'),
+    criticalPathItems: efficiency.criticalPath.items.length,
+    snapshotMs: median(snapshotTimes),
+    efficiencyMs: median(efficiencyTimes),
+  }
+}
+
 async function scenarioTranscriptTail() {
   const events = Array.from({ length: 5000 }, (_, index) => ({
     seq: index,
@@ -678,6 +740,13 @@ addRow('dashboard.route.304-clone-work', dashboard.cloneWork, 'clones', 0, 0)
 addRow('dashboard.route.devkit-created', dashboard.devkitCreated, 'dirs', 0, 0)
 addRow('dashboard.route.body-bytes', dashboard.bodyBytes, 'B', null)
 
+const board = scenarioBoardSnapshot()
+addRow('dashboard.snapshot.bytes.50-items', board.snapshotBytes, 'B', SNAPSHOT_BYTES_BUDGET)
+addRow('dashboard.efficiency.bytes.50-items', board.efficiencyBytes, 'B', EFFICIENCY_BYTES_BUDGET)
+addRow('dashboard.efficiency.critical-path.50-items', board.criticalPathItems, 'items', 10, 10)
+addRow('dashboard.snapshot-ms.50-items', Math.round(board.snapshotMs * 10) / 10, 'ms', null)
+addRow('dashboard.efficiency-ms.50-items', Math.round(board.efficiencyMs * 100) / 100, 'ms', null)
+
 const transcript = await scenarioTranscriptTail()
 addRow('transcript.tail-scan.5000-events', transcript.indexReads, 'reads', 50, 40)
 addRow('transcript.tail-scan-ms', Math.round(transcript.ms * 1000) / 1000, 'ms', null)
@@ -721,6 +790,7 @@ if (WRITE) {
   lines.push('- `provision.*` and `approval.*` targets come from PR-3 (batch provisioning, deferred worktree creation, presync short-circuit). The plan\'s "≤6 git subprocesses per approval" is per worktree; this scenario approves 2 items, so its v2.5 target is 12. The approval loop reuses one combined root/branch probe and one run-branch HEAD read for the whole batch, so only per-item dirty checks, merges, and the second item\'s required presync remain (11 calls). The provision scenario provisions serially (`worktreeProvisionConcurrency: 1`) because a concurrent `git worktree add` retry, which production handles, would move this subprocess-count gate with runner timing instead of code. Provisioning now resolves the root once with `gitRepoContext` and passes it to every `gitWorktreeAdd`, so four adds cost 1 probe + 1 run-head read + 4 adds (6 calls) instead of 3 status probes + 4 per-add root probes + 1 run-head read.')
   lines.push('- `store.peek-vs-clone` and `guard.hotpath` patch `JSON.parse` / `JSON.stringify` / `structuredClone` and count calls: 1,000 peeks and 1,000 static guard checks must do zero deep-clone work, and every peek must return the same in-memory reference.')
   lines.push('- `dashboard.route.*` warms one board GET, then sends `If-None-Match`: the 304 path must perform 0 `readState` calls and 0 clone/serialize work, and a GET must never create `.agentteam/devkit` (read-only devkit).')
+  lines.push('- `dashboard.snapshot.*` / `dashboard.efficiency.*` (docs/44 P-a) build one board snapshot for 50 approved items in 10 dependent waves (two review rounds each) after 5,000 events went through the production event cap. Bytes are deterministic and gated; the critical path must walk all 10 waves; build times are informational.')
   lines.push('- `transcript.tail-scan` counts numeric index reads through a Proxy: a 5,000-event transcript with `limit: 40` reads only the tail, so the count stays near 40 instead of 5,000.')
   lines.push('- `git-graph.*` counts real git subprocesses through a PATH shim: one fresh snapshot is ≤4 calls, and an immediate fingerprint/TTL hit is ≤1 (target 0).')
   lines.push('- Budgets are regression ceilings measured today, not the v2.5 targets. PR-2/PR-3 tighten them as each optimization lands.')

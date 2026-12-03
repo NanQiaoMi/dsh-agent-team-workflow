@@ -139,6 +139,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   stateReadCache: true,
   /** ETag/304, zero-copy body reuse and read-only devkit reads for the board/member routes. */
   routeCaching: true,
+  /** Efficiency view data on the board: critical path, phase split, member busy time, optimization counters (docs/44 B1). */
+  boardEfficiency: true,
   /** Host-local tool cards via presentCall/presentResult; opt-in until Probe-2 passes live. */
   richToolPresentation: false,
   /**
@@ -488,6 +490,7 @@ export function resolveSettings(raw = {}) {
     writeArtifacts: readBool(config.writeArtifacts, DEFAULT_SETTINGS.writeArtifacts),
     stateReadCache: readBool(config.stateReadCache, DEFAULT_SETTINGS.stateReadCache),
     routeCaching: readBool(config.routeCaching, DEFAULT_SETTINGS.routeCaching),
+    boardEfficiency: readBool(config.boardEfficiency, DEFAULT_SETTINGS.boardEfficiency),
     richToolPresentation: readBool(config.richToolPresentation, DEFAULT_SETTINGS.richToolPresentation),
     toolSurfaceStrategy: ['defer', 'stable', 'dynamic'].includes(readString(config.toolSurfaceStrategy, '', 16))
       ? readString(config.toolSurfaceStrategy, '', 16)
