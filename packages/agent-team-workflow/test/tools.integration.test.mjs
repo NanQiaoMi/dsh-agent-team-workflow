@@ -582,26 +582,35 @@ test('writeArtifacts:false keeps the run in memory without touching the workspac
 
 test('a member that both owns work and reviews is spawned once with both duties', () => {
   return withWorkspace(async (cwd) => {
+    const planArgs = {
+      objective: 'Cross review',
+      acceptance_criteria: ['works'],
+      items: [
+        { id: 'W1', subject: 'A', owner: 'impl', write_scopes: ['src/a/'], definition_of_done: ['a done'], reviewers: ['rev'] },
+        { id: 'W2', subject: 'B', owner: 'rev', write_scopes: ['src/b/'], definition_of_done: ['b done'], reviewers: ['impl'] },
+      ],
+      replace: true,
+    }
+    // Polling Lead (legacy guidance) is still told to spawn each member once.
+    const pollingSettings = resolveSettings({ leadQuiescence: false })
     const harness = createHarness(cwd)
-    const store = createStore({ ctx: harness.ctx, settings })
-    const tools = buildTools({ ctx: harness.ctx, settings, store, version: 'test' })
-    const planned = await byName(tools, 'team_flow_plan').execute(
-      {
-        objective: 'Cross review',
-        acceptance_criteria: ['works'],
-        items: [
-          { id: 'W1', subject: 'A', owner: 'impl', write_scopes: ['src/a/'], definition_of_done: ['a done'], reviewers: ['rev'] },
-          { id: 'W2', subject: 'B', owner: 'rev', write_scopes: ['src/b/'], definition_of_done: ['b done'], reviewers: ['impl'] },
-        ],
-      },
-      { agent: harness.lead, signal: EXEC_SIGNAL },
-    )
+    const store = createStore({ ctx: harness.ctx, settings: pollingSettings })
+    const tools = buildTools({ ctx: harness.ctx, settings: pollingSettings, store, version: 'test' })
+    const planned = await byName(tools, 'team_flow_plan').execute(planArgs, { agent: harness.lead, signal: EXEC_SIGNAL })
     assert.equal(planned.spawn.length, 2)
     assert.deepEqual(planned.reviewer_spawn, [], 'no member needs a second spawn')
     const revBrief = planned.spawn.find((entry) => entry.name === 'rev')
     assert.match(revBrief.prompt, /Additional duty: independent reviewer/)
     assert.match(revBrief.prompt, /W1/)
     assert.match(planned.next_actions.join(' '), /Spawn rev, impl once/)
+
+    // Quiet Lead (default): the plugin already staffed them, so no spawn order.
+    const quietHarness = createHarness(cwd)
+    const quietStore = createStore({ ctx: quietHarness.ctx, settings })
+    const quietTools = buildTools({ ctx: quietHarness.ctx, settings, store: quietStore, version: 'test' })
+    const quiet = await byName(quietTools, 'team_flow_plan').execute(planArgs, { agent: quietHarness.lead, signal: EXEC_SIGNAL })
+    assert.equal(quiet.spawn.length, 2, 'spawn briefs are still returned')
+    assert.doesNotMatch(quiet.next_actions.join(' '), /Spawn rev, impl once|Spawn wave 1 owners now/)
   })
 })
 
@@ -738,7 +747,7 @@ test('status detail exposes the report and review records a reviewer needs', () 
 test('a forked worker context is reported when the plugin is configured that way', () => {
   return withWorkspace(async (cwd) => {
     const harness = createHarness(cwd)
-    const forkSettings = resolveSettings({ workerContext: 'fork' })
+    const forkSettings = resolveSettings({ workerContext: 'fork', leadQuiescence: false })
     const store = createStore({ ctx: harness.ctx, settings: forkSettings })
     const tools = buildTools({ ctx: harness.ctx, settings: forkSettings, store, version: 'test' })
     harness.addTeammate('impl')

@@ -163,6 +163,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
    * confirmed; live round savings are unmeasured, so this stays opt-in.
    */
   autoConcludeTerminalTools: false,
+  /**
+   * Lead quiescence (P2): while the orchestrator drives dispatch, steer the
+   * Lead to end its turn instead of polling `wait_agent`/`team_flow_status`,
+   * end its turn after a fully auto-staffed plan and after finalization, and
+   * tell it that the [TEAM_FINALIZED] notice needs no reply. Off restores the
+   * polling guidance. Only effective when `autoOrchestrate` is on.
+   */
+  leadQuiescence: true,
   /** Reject an approving review that declares no inspection evidence at all. */
   requireReviewEvidence: true,
   /** Minutes an open proposal waits for votes before lazy settlement; 0 disables it. */
@@ -312,7 +320,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   /** Require explicit dod_checks on deep-depth approvals. */
   strictReviewRubric: false,
   /** Let standard-depth reviewers reuse a matching host-verified snapshot after sampling one check. */
-  reviewReuseHostVerify: false,
+  reviewReuseHostVerify: true,
+  /** Let a downstream item start once every unapproved dependency is in review with a passing host verify (it still reports only after approval). */
+  earlyDownstreamStart: false,
+  /** Approve a first report without peer review when it is auto-classified light, touches no high-risk file, and host verify passed. */
+  autoApproveLowRisk: false,
+  /** Split one reviewer's same-wave items across up to N reviewers at plan time (1 = no split). */
+  reviewerFanout: 1,
 })
 
 function clampInt(value, fallback, min, max) {
@@ -471,6 +485,7 @@ export function resolveSettings(raw = {}) {
     autoNotify: readBool(config.autoNotify, DEFAULT_SETTINGS.autoNotify),
     suppressNoOpWakeups: readBool(config.suppressNoOpWakeups, DEFAULT_SETTINGS.suppressNoOpWakeups),
     autoConcludeTerminalTools: readBool(config.autoConcludeTerminalTools, DEFAULT_SETTINGS.autoConcludeTerminalTools),
+    leadQuiescence: readBool(config.leadQuiescence, DEFAULT_SETTINGS.leadQuiescence),
     requireReviewEvidence: readBool(config.requireReviewEvidence, DEFAULT_SETTINGS.requireReviewEvidence),
     proposalTimeoutMinutes: clampInt(config.proposalTimeoutMinutes, DEFAULT_SETTINGS.proposalTimeoutMinutes, 0, 1440),
     autoStaff: readBool(config.autoStaff, DEFAULT_SETTINGS.autoStaff),
@@ -548,6 +563,9 @@ export function resolveSettings(raw = {}) {
     })(),
     strictReviewRubric: readBool(config.strictReviewRubric, DEFAULT_SETTINGS.strictReviewRubric),
     reviewReuseHostVerify: readBool(config.reviewReuseHostVerify, DEFAULT_SETTINGS.reviewReuseHostVerify),
+    earlyDownstreamStart: readBool(config.earlyDownstreamStart, DEFAULT_SETTINGS.earlyDownstreamStart),
+    autoApproveLowRisk: readBool(config.autoApproveLowRisk, DEFAULT_SETTINGS.autoApproveLowRisk),
+    reviewerFanout: clampInt(config.reviewerFanout, DEFAULT_SETTINGS.reviewerFanout, 1, 4),
   })
 }
 
@@ -610,6 +628,7 @@ export function runSettings(settings) {
     autoWakeReviewers: settings.autoWakeReviewers,
     autoNotifyConverged: settings.autoNotifyConverged,
     autoFinalize: settings.autoFinalize,
+    leadQuiescence: settings.leadQuiescence,
     externalReviewGate: settings.externalReviewGate,
     maxActiveWorkers: settings.maxActiveWorkers,
     watchdogIntervalSeconds: settings.watchdogIntervalSeconds,
@@ -634,5 +653,8 @@ export function runSettings(settings) {
     defaultReviewDepth: settings.defaultReviewDepth,
     strictReviewRubric: settings.strictReviewRubric,
     reviewReuseHostVerify: settings.reviewReuseHostVerify,
+    earlyDownstreamStart: settings.earlyDownstreamStart,
+    autoApproveLowRisk: settings.autoApproveLowRisk,
+    reviewerFanout: settings.reviewerFanout,
   }
 }

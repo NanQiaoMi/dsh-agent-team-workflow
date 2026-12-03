@@ -9,6 +9,7 @@
 
 import { ITEM_STATUS, pendingReviewFor, RUN_PHASE } from "./workflow.js"
 import { computeBudgetPressure } from "./thinking-effort.js"
+import { resolveMemberRole } from "./member-role.js"
 
 export const THINKING_TIERS = Object.freeze(['off', 'low', 'medium', 'high', 'max'])
 export const ITEM_COMPLEXITIES = Object.freeze(['trivial', 'normal', 'complex'])
@@ -73,12 +74,14 @@ function selectBasePlan({ membership, state, settings }) {
   const pendingReviewItem = items.find((it) => pendingReviewFor(it, memberName) !== null) ?? null
 
   const assignedRole = typeof state?.roleAssignments?.[memberName] === 'string' ? state.roleAssignments[memberName] : ''
+  // The active item decides first; otherwise the board-level role (shared with
+  // the prompt policy and tool matrix) keeps an idle reviewer a reviewer and a
+  // finished owner an implementer instead of the runtime's generic `teammate`.
   const resolvedRole =
     assignedRole ||
     primaryOwned?.role ||
     (pendingReviewItem !== null ? 'reviewer' : '') ||
-    membership?.role ||
-    'implementer'
+    resolveMemberRole(membership, state, { fallback: 'implementer' })
 
   const roleConfig = settings?.roles?.[resolvedRole] ?? {}
   const explicitRoleTier =

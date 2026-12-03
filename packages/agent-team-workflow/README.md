@@ -94,7 +94,10 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `parallelReviews` | `true` | 向多审阅者并行派发并允许乱序独立提交审阅 |
 | `defaultReviewDepth` | `auto` | 默认审阅深度：`auto \| light \| standard \| deep` |
 | `strictReviewRubric` | `false` | 开启后 `deep` 深度批准必须携带显式 `dod_checks` |
-| `reviewReuseHostVerify` | `false` | `standard` 评审在快照 SHA 与当前 HEAD 一致且覆盖全部验证命令时提示可复用主机快照（仍须抽样检查） |
+| `reviewReuseHostVerify` | `true` | `standard` 评审在快照 SHA 与当前 HEAD 一致且覆盖全部验证命令时提示可复用主机快照（仍须抽样检查） |
+| `earlyDownstreamStart` | `false` | 未批准的上游均已进入评审且主机验证通过时，下游提前开工（Worktree 合入上游分支）；下游仍须等上游批准后才能报告 |
+| `autoApproveLowRisk` | `false` | 首次报告被自动判为 `light`、不涉及高风险文件且主机验证通过时直接批准，跳过同伴评审 |
+| `reviewerFanout` | `1` | 规划时把同一波次里同一审阅者的多个工作项分给最多 N 个审阅者（`1` 表示不分流，范围 1–4） |
 | `autoWorktree` | `true` | 隔离开启时为已规划/新建工作项自动创建 Worktree |
 | `lazyWorktreeProvision` | `true` | 仅预建已解锁波次 Worktree，Wave 1+ 等上游合入后按最新 `runBranch` 懒创建 |
 | `deferWorktreeProvision` | `true` | 新解锁的 Worktree 交由编排器在派发时批量创建，而非审批时同步创建 |
@@ -124,6 +127,7 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `compactToolHistory` | `true` | 只读工具结果超过 8000 字符或同 `rev` 重复调用时，在生成时替换为紧凑摘要（不改写历史前缀） |
 | `suppressNoOpWakeups` | `true` | 批准某成员的最后一项且其无其他待办/待审时，只写看板与事件流，不再发消息唤醒空转一轮 |
 | `autoConcludeTerminalTools` | `false` | 汇报/评审成功且无其他待办时调用 `exec.concludeTurn()` 结束本轮（Probe-5 仅 host 侧验证，保持 opt-in） |
+| `leadQuiescence` | `true` | 编排器自动派发时（`autoOrchestrate` 开启）引导 Lead 结束本轮而不是轮询 `wait_agent`/`team_flow_status`；自动派人全部成功后不再要求手动派人并结束 Lead 本轮；收尾后结束 Lead 本轮，已收尾的 run 再调 gate 不会被改写。关闭则恢复轮询式引导 |
 | `briefContextDigest` | `true` | 派发 worker 时在简报中附上只读工作区速查图（≤12 个范围内文件、测试命令、devkit 模块，≤700 字符） |
 | `structuredFailureDiagnostics` | `true` | 验证/合并失败时在相同字符预算内保留关键报错行（断言、堆栈、冲突标记），而不是只留尾部 |
 | `orphanWorktreeGc` | `true` | 规划替换或收尾时清理目录已消失的 worktree 注册与超过 1 小时的 `.agentteam` 临时文件 |

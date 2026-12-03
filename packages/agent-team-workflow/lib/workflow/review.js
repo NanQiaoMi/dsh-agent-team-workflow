@@ -2,7 +2,7 @@
  * Report submission, mutual review lifecycle, and escalation arbitration.
  */
 
-import { validateReviewSubmission } from '../review-policy.js'
+import { classifyDiffRisk, validateReviewSubmission } from '../review-policy.js'
 import {
   appendEvent,
   findItem,
@@ -153,6 +153,34 @@ export function openReview(item, reviewer, options) {
 }
 
 /**
+ * Decide whether a first report may skip peer review (`autoApproveLowRisk`):
+ * the item must never have been reviewed, the auto-classified depth must be
+ * `light` with no high-risk file, and the host verify must have passed every
+ * command on the reported snapshot.
+ * @param item - item being reported (its new report already attached).
+ * @param settings - run settings.
+ * @returns `{ reasons, sha }` or null.
+ */
+export function lowRiskAutoApproval(item, settings) {
+  if (settings?.autoApproveLowRisk !== true || item?.needsReview === false) return null
+  if ((item.reviews ?? []).some((review) => review.status === 'submitted')) return null
+  const report = item.report
+  if (!Array.isArray(report?.files) || report.files.length === 0) return null
+  const hv = report.hostVerified
+  if (hv?.ok !== true || !Array.isArray(hv.commands) || hv.commands.length === 0) return null
+  if (!hv.commands.every((entry) => entry?.exitCode === 0 || entry?.allowedFailure === true)) return null
+  const risk = classifyDiffRisk({ files: report.files, item, settings })
+  if (risk.autoDetected !== true || risk.depth !== 'light' || risk.highRiskFiles.length > 0) return null
+  return { reasons: risk.reasons, sha: typeof hv.sha === 'string' ? hv.sha : null }
+}
+
+/** @returns whether the current report was approved by the host's low-risk path. */
+export function isAutoApproved(item) {
+  const marker = item?.report?.autoApproved
+  return marker !== null && typeof marker === 'object'
+}
+
+/**
  * Apply one work report from an item owner.
  * @param state - run state (mutated).
  * @param input - `{ itemId, caller, report, now, settings }`.
@@ -182,7 +210,9 @@ export function applyReport(state, input) {
   })
   if (unapprovedBlockers.length > 0) {
     throw new WorkflowError(
-      `item "${item.id}" depends on ${unapprovedBlockers.join(', ')}, which is not approved yet. Wait for the dependency, or have the Lead accept its risk with a gate override, before reporting.`,
+      input.settings?.earlyDownstreamStart === true
+        ? `item "${item.id}" depends on ${unapprovedBlockers.join(', ')}, which is still in review. Keep your work as is and end your turn: you will get a [DEPENDENCY_APPROVED] notice when it is approved, then report again.`
+        : `item "${item.id}" depends on ${unapprovedBlockers.join(', ')}, which is not approved yet. Wait for the dependency, or have the Lead accept its risk with a gate override, before reporting.`,
       'WORKFLOW_DEPENDENCY_NOT_APPROVED',
     )
   }
@@ -212,12 +242,17 @@ export function applyReport(state, input) {
   appendEvent(state, { at: now, type: 'item/reported', actor: input.caller, detail: `${item.id}: ${report.summary.slice(0, 160)}` })
 
   const opened = []
-  if (item.needsReview === false) {
+  const autoApproval = lowRiskAutoApproval(item, input.settings)
+  if (item.needsReview === false || autoApproval !== null) {
     item.status = ITEM_STATUS.APPROVED
     item.approvedAt = now
-    item.approvedBy = 'self'
+    item.approvedBy = autoApproval === null ? 'self' : 'host:low-risk'
     item.pendingReviewer = null
     item.pendingReviewers = []
+    if (autoApproval !== null) {
+      item.report.autoApproved = { at: now, reasons: autoApproval.reasons, sha: autoApproval.sha }
+      appendEvent(state, { at: now, type: 'item/auto-approved', actor: 'host', detail: `${item.id}: low-risk (${autoApproval.reasons.join(', ')}), host verify ${autoApproval.sha?.slice(0, 7) ?? 'passed'}` })
+    }
   } else {
     // A new report invalidates earlier verdicts by construction (they bind to
     // the previous reportSeq), so every declared reviewer must sign this
