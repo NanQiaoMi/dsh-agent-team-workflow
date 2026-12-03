@@ -17,7 +17,7 @@
 - `next_actions` 是权威作业单。
 
 - **实时监控看板（Web 端）**：`lib/dashboard.js`（零 import 聚合）+ `lib/dashboard-route.js` + `client.js`（`conversation.view` 团队看板），包含执行波次图、协作拓扑、事件流、门禁、阶段耗时指标、模型与思考路由面板及详情抽屉（含审阅标准/复杂度元数据）。
-- **场景预设（`team_flow_plan { preset }`）**：内置 `fast-fix`、`feature`、`pr-review`、`deep-audit` 四类工作流预设，自动配置返修预算、思考默认偏向、审阅深度与 DoD 严格度，并允许单工作项显式覆盖。
+- **场景预设（`team_flow_plan { preset }`）**：内置 `fast-fix`、`feature`、`pr-review`、`deep-audit`、`fast-path` 五类工作流预设，自动配置返修预算、思考默认偏向、审阅深度与 DoD 严格度，并允许单工作项显式覆盖。`fast-path` 面向小任务：所有工作项交给一个 worker，主机验证代替同伴审阅。
 - **自适应思考与模型路由（`lib/thinking-router.js` + `lib/thinking-plan.js`）**：通过 `agent.model.select()` 在步与步之间（`agent/pre-step`、看板每次提交后、安装时）记录思考档位与可选角色模型，并结合 `ctx.llm.resolveModelInfo` 只选用模型声明过的档位；按成员角色（Lead 规划/仲裁/协调）、工作项复杂度（`complexity` / `thinking_tier`）、返工与审阅深度自动选档。DSH ≥ 0.2.1-rc.2 在 `agent/request` 之前已固定本步模型与档位，因此该瀑布仅用于遥测观测。
 - **分级 Review 与 PR 体系（`lib/review-policy.js`）**：按修改文件与 diff 行数自动分级 `light | standard | deep` 并匹配 6 类域 Rubric（`code | security | api | docs | tests | refactor`）；支持并行多审阅者通知与乱序提交、`dod_checks` 校验、`team_flow_git { action: "pr_inspect" }` PR 风险预检与结构化 Markdown PR Review 提交。
 - **事件驱动编排与动态补齐**：订阅 `agent/status` 空闲事件，单飞防重入与同成员消息合并，支持 `lazyStaffing` 与 `take_review` / `claim` 等职责变更后的增量工具动态补齐。
@@ -90,6 +90,7 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `lazyStaffing` | `false` (`true` in patch) | 按需派发后续波次 worker 与待审阅 reviewer |
 | `thinkingRouting` | `auto` | 思考档位路由模式：`auto \| role \| off` |
 | `thinkingDefaultBias` | `low` | 无 `medium` 档位模型（如 DeepSeek）的默认实现语义偏向：`low \| high` |
+| `fastPath` | `false` | 单 worker 快速路径：`team_flow_plan` 把所有工作项交给同一个 worker，不安排审阅者，主机验证通过才批准（需配置 `gitVerifyCommands`）；也可用 `preset: "fast-path"` 按次开启 |
 | `parallelReviews` | `true` | 向多审阅者并行派发并允许乱序独立提交审阅 |
 | `defaultReviewDepth` | `auto` | 默认审阅深度：`auto \| light \| standard \| deep` |
 | `strictReviewRubric` | `false` | 开启后 `deep` 深度批准必须携带显式 `dod_checks` |
@@ -139,7 +140,7 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 
 ```
 index.js            Cordis 插件入口（inject / apply / per-Agent 安装、按 toolSurfaceStrategy 维护工具面）
-lib/config.js       配置解析、默认值与场景预设（fast-fix / feature / pr-review / deep-audit）
+lib/config.js       配置解析、默认值与场景预设（fast-fix / feature / pr-review / deep-audit / fast-path）
 lib/store.js        黑板持久化：原子写 + 进程内锁 + 路径解析
 lib/roster.js       Team 花名册端口：基于 ctx.subagents 的身份 / 成员 / 消息 / 生成 / 中断
 lib/workflow.js     纯状态机：计划校验、版本绑定、并行返修轮、门禁、next_actions

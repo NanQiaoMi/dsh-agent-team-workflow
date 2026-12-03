@@ -217,3 +217,20 @@ This file records key architectural choices and trade-offs across the repository
   3. **Dual-channel decision write-back**: Lead can record decisions via `team_flow_gate { external_review: { action: 'approve' | 'reject', ... } }` (kept compact to preserve `tools.lead` payload budgets), and an external orchestrator can also invoke the zero-dependency CLI `bin/external-review.mjs <status|approve|reject>` for atomic `state.json` updates without spending an LLM turn. Rejections reopen target items to `changes_requested` with structured external review records.
 - **Rationale**: Enables heterogeneous multi-model collaboration (e.g. an external architect/reviewer inspecting real diffs and tests between waves or before finalization) while preserving zero impact when `externalReviewGate: 'off'` and staying within all architecture and payload budgets.
 - **Trade-off**: Adds one optional additive field `state.externalReview` (default `null`, omitted from `status.brief` when inactive for 0-byte overhead in `'off'` mode). Direct CLI writes increment `state.rev` atomically via temp-file rename and are designed to run while the headless session is paused at the checkpoint. In `wave` mode, `team_flow_plan` automatically enables lazy staffing for Wave 1+ workers, `team_flow_report` blocks downstream wave items while an earlier wave is awaiting approval, and external review records (`external: true`) do not consume the internal `maxReviewRounds` rework budget.
+
+## ADR-031: Single-Worker Fast Path (`preset: "fast-path"`, P5)
+
+> ADR-025 to ADR-030 are reserved by unmerged branches (dual-system, P0–P4); this record keeps its number when they land.
+
+- **Decision**: Add an opt-in fast path for small objectives, turned on by the run setting `fastPath` (default `false`, frozen into `runSettings`) or the new preset `fast-path`.
+  - **Preset settings**: `fastPath: true`, `maxReviewRounds: 1`, `defaultReviewDepth: 'light'`, low thinking bias, no strict rubric. Item defaults are `normal` complexity and `light` review. Workers get the preset tool pruning that `fast-fix` already uses.
+  - **Plan rewrite**: on a fast-path run, `team_flow_plan` gives every item to one worker and sets `reviewers: []` and `needsReview: false`. The worker is the first `workers[]` entry, otherwise the first item owner, otherwise `worker`. Dependencies and write scopes are kept. A `fast path: …` warning records the rewrite.
+  - **Host verify is required**: the plan is refused unless `gitVerifyCommands` is non-empty and `hostVerifyOnReport` is on.
+  - **Approval**: `applyReport` approves a fast-path report as `approvedBy: 'host:fast-path'` only when `report.hostVerified.ok` is true. Otherwise it throws `WORKFLOW_FAST_PATH_UNVERIFIED` before any mutation, and a `deviation` cannot stand in for verification. The Lead can still accept the risk with a gate override.
+  - **Unchanged**: outside the fast path, an item with `needs_review: false` keeps self-approval.
+- **Rationale**: in the v2.6 live A/B before arm (complete usage coverage), each extra member cost about as much as the Lead itself: worker about 0.39–0.52 M tokens, reviewer about 0.22–0.33 M, Lead about 0.37–0.58 M. On a three-item fixture, that fixed team cost dominates. A single worker keeps one warm context across the items. The host verify, which already runs on every report, becomes the approval gate, so the run keeps its report, worktree, merge and finalize gates.
+- **Trade-off**:
+  - The fast path gives up independent peer review. Correctness rests on the configured verification commands, so it suits small, well-tested tasks and is never on by default.
+  - Items run sequentially for one worker, so wall-clock parallelism is lost in exchange for fewer Sessions.
+  - No `state.json` shape changed: `approvedBy` gains the value `host:fast-path`, and `state.preset` may be `fast-path`.
+  - The live token and time effects are **not measured**. They need the ADR-026 capture protocol, with a fast-path arm next to the team and solo arms.
