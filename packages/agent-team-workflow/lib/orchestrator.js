@@ -52,7 +52,7 @@ import { runConvergencePhase } from './orchestrator/convergence.js'
  * @param options - `{ ctx, store, settings, tokenUsage }`
  * @returns orchestrator interface.
  */
-export function createOrchestrator({ ctx, roster = null, store, settings, tokenUsage = () => null, thinkingRouter = null, surfaceMetrics = null, now = () => Date.now() }) {
+export function createOrchestrator({ ctx, roster = null, store, settings, tokenUsage = () => null, thinkingRouter = null, surfaceMetrics = null, usageLedger = null, now = () => Date.now() }) {
   roster = roster ?? createRoster({ ctx })
   if (!settings?.autoOrchestrate) {
     return {
@@ -98,7 +98,9 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
   function readUsage(members, state = null, extras = {}) {
     const read = typeof tokenUsage === 'function' ? tokenUsage() : null
     if (typeof read !== 'function') return null
-    return computeUsage({ members, read, state, metrics: surfaceMetrics, ...extras })
+    const teamId = extras.teamId ?? state?.teamId ?? null
+    const ledger = teamId === null ? null : (usageLedger?.entries?.(teamId, state?.runId) ?? null)
+    return computeUsage({ members, read, state, metrics: surfaceMetrics, ledger, ...extras })
   }
 
   async function sendNotice(root, target, message) {

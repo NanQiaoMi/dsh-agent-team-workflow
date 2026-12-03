@@ -30,7 +30,7 @@ const MODEL_CACHE_MAX = 64
  * selection and telemetry hooks on Team members, caches model capabilities, and
  * tracks telemetry per Team run.
  */
-export function createThinkingRouter({ ctx, roster = null, store, settings, resolveModelInfo = () => null, tokenUsage = () => null } = {}) {
+export function createThinkingRouter({ ctx, roster = null, store, settings, resolveModelInfo = () => null, tokenUsage = () => null, usageLedger = null } = {}) {
   roster = roster ?? createRoster({ ctx })
   const modelCache = new Map() // `${provider}:${model}` -> { info, expiresAt }
   const lastDecision = new Map() // agentId -> { teamId, meta } for the next request
@@ -178,7 +178,8 @@ export function createThinkingRouter({ ctx, roster = null, store, settings, reso
       const members = rawMembers.length > 0
         ? rawMembers.map((m) => ({ name: m.name, role: m.role, agent: m.agent ?? (m.session ? { session: m.session } : agent) }))
         : [{ name: membership.name, role: membership.role, agent }]
-      return computeUsage({ members, read: inner, state })
+      const ledger = state?.teamId ? (usageLedger?.entries?.(state.teamId, state.runId) ?? null) : null
+      return computeUsage({ members, read: inner, state, ledger })
     } catch {
       return null
     }

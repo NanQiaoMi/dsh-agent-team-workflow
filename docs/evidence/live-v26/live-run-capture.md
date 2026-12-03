@@ -119,3 +119,22 @@ node bench/summarize-ab-runs.mjs \
 - 只有 3v3 采集完成且 `ab-summary.md` 生成后，才能把真实 live run 标记为 ✅，
   并在 README / 交付报告中引用；结构性 bench 数字不能替代该结论。
 - token 绝对值依赖模型与任务，跨仓库不可直接比较；本目录只对同一 fixture 的 before/after 负责。
+
+## 8. P0 测量修正后的补充要求（2026-12-02，ADR-026）
+
+2026-12-02 复核发现：v2.6 采集的 6 次 run **没有一次**采齐全部成员的 token。
+`state.usage` 只在 gate/finalize 时读取"仍在线"的成员，提前结束的 worker/reviewer 被静默跳过
+（before 组均缺 `worker-b`；after-1、after-3 只剩 `lead`）。因此原 `ab-summary.md` 的
+"总 Token −33%" 不成立。复核表见 [`ab-summary-p0-recheck.md`](ab-summary-p0-recheck.md)。
+
+此后每次采集必须满足：
+
+- 插件版本包含 ADR-026 的成员 token 账本；`state.usage.coverage.complete` 必须为 `true`。
+  不为 `true` 的 run，汇总脚本会把它的 Token / Cache 行排除（显示 `n/a`）并在 stderr 警告；
+  该 run 保留归档，但不计入 token 结论。
+- 每组至少 **5 次**完整 run（原为 3 次），汇报中位数与 min–max。
+- 增加第三组对照 **solo**：同一 fixture、同一模型，不启用 Team 模式和本插件，由单个 agent 完成。
+  solo 没有 `state.json`，它的墙钟与 token 从 DSH 会话用量手工记入 `meta.json`（注明来源），
+  与 Team 组分开列表，不能混进 `summarize-ab-runs.mjs` 的输出。
+- 新增的拆解指标（Σ 实现耗时、Σ 审阅耗时、Lead / 全部模型调用次数、finalize 之后 Lead 的动作数）
+  从事件日志与 `usage.routing` 还原，用于定位关键路径，不作为单独的收益结论。

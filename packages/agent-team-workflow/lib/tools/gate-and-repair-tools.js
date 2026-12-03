@@ -26,7 +26,7 @@ import {
   sendPeer,
 } from './shared.js'
 
-export function buildDomainTools({ ctx, roster, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, triggerOrchestrator }) {
+export function buildDomainTools({ ctx, roster, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, usageLedger = null, triggerOrchestrator }) {
   return [
     {
       name: 'team_flow_status',
@@ -271,8 +271,10 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
           // Capture token usage (when the Host exposes the token-meter projection)
           // so the gate can enforce budgets and the board can show real numbers.
           const readUsage = tokenUsage?.()
-          const routingSnapshot = thinkingRouter?.snapshot?.(current.teamId ?? store.teamIdOf?.(agent)) ?? null
-          const usage = computeUsage({ members, read: readUsage, state: current, now, routing: routingSnapshot, metrics: surfaceMetrics })
+          const usageTeamId = current.teamId ?? store.teamIdOf?.(agent)
+          const routingSnapshot = thinkingRouter?.snapshot?.(usageTeamId) ?? null
+          const ledger = usageLedger?.entries?.(usageTeamId, current.runId) ?? null
+          const usage = computeUsage({ members, read: readUsage, state: current, now, routing: routingSnapshot, metrics: surfaceMetrics, ledger })
           if (routingSnapshot !== null) usage.routing = routingSnapshot
           current.usage = usage
           gate = W.evaluateGates(current, { settings: current.settings, members, nativeTasks, overrides, now })
