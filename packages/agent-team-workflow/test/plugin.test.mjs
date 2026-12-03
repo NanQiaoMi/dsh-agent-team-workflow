@@ -963,3 +963,40 @@ test('slimmed tool schemas meet v2.2 budgets for lead and worker', () => {
   assert.ok(leadBytes <= 19000, `expected tools.lead <= 19000 bytes, got ${leadBytes}`)
   assert.ok(workerBytes <= 11000, `expected tools.worker <= 11000 bytes, got ${workerBytes}`)
 })
+
+test('P1: members spawned after the plan get the Worker or Reviewer protocol, not the generic one', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createContext(cwd)
+    apply(harness.ctx, { watchdogIntervalSeconds: 0 })
+    try {
+      const planTool = harness.tools.find((entry) => entry.agent === harness.lead.id && entry.name === 'team_flow_plan')
+      await planTool.definition.execute(
+        {
+          objective: 'P1 role resolution',
+          acceptance_criteria: ['Done'],
+          items: [{ id: 'W1', subject: 'Change', owner: 'builder', write_scopes: ['src/'], definition_of_done: ['done'], reviewers: ['checker'] }],
+        },
+        { agent: harness.lead, signal: new AbortController().signal },
+      )
+      const spawn = (name) => {
+        const agent = { id: `session-${name}`, session: { id: `session-${name}` } }
+        agent.ctx = harness.scopedFor(agent)
+        harness.membership.set(agent.id, { root: harness.lead, id: agent.id, name, role: 'teammate' })
+        harness.ctx.emit('agent/created', { agent })
+        return agent
+      }
+      const builder = spawn('builder')
+      const checker = spawn('checker')
+      const policyOf = (agent) => harness.sections.find((entry) => entry.agent === agent.id)?.text ?? ''
+      assert.match(policyOf(builder), /Worker Protocol/)
+      assert.match(policyOf(checker), /Reviewer Protocol/)
+      assert.doesNotMatch(policyOf(checker), /Plan & Staff \(Lead only\)/)
+      const checkerTools = harness.tools.filter((entry) => entry.agent === checker.id).map((entry) => entry.name)
+      assert.ok(checkerTools.includes('team_flow_review_submit'), 'the reviewer surface includes review submission')
+    } finally {
+      for (const dispose of harness.effects) {
+        if (typeof dispose === 'function') dispose()
+      }
+    }
+  })
+})

@@ -33,6 +33,7 @@ import { createOrchestrator } from './lib/orchestrator.js'
 import { filterToolsByRole, resolveAllowedToolNames, resolveFullRoleToolNames } from './lib/tool-matrix.js'
 import { createThinkingRouter } from './lib/thinking-router.js'
 import { pendingReviewFor } from './lib/workflow.js'
+import { resolveMemberRole } from './lib/member-role.js'
 
 export const name = 'agent-team-workflow'
 
@@ -89,17 +90,14 @@ export function apply(ctx, config = {}) {
   }
 
   /**
-   * The role used for protocol text and the tool matrix: a run-level
-   * assignment wins over the runtime's member role, so `team_flow_plan`'s
-   * `entries[].role` still shapes a member's surface on this runtime.
+   * The role used for protocol text and the tool matrix. The runtime reports
+   * every member as `teammate`, so the board decides (lib/member-role.js):
+   * explicit assignment, then owned items, then reviewer duty.
    * @param membership - Team identity `{ name, role }`.
    * @param state - cached run state, or null.
    * @returns the effective role name.
    */
-  const roleOf = (membership, state) => {
-    const assigned = state?.roleAssignments?.[membership.name]
-    return typeof assigned === 'string' && assigned.length > 0 ? assigned : membership.role
-  }
+  const roleOf = (membership, state) => resolveMemberRole(membership, state)
 
   let tools = []
 
@@ -123,7 +121,9 @@ export function apply(ctx, config = {}) {
       }
     }
     const duties = computeDuties(membership, state)
-    const memberRole = roleOf(membership, state)
+    // The role is fixed at install (it also chose the prompt policy); duties
+    // picked up later only add tools, they never switch the base matrix.
+    const memberRole = entry.role ?? roleOf(membership, state)
     const allowedNames = resolveAllowedToolNames({
       role: memberRole,
       duties,
@@ -277,7 +277,7 @@ export function apply(ctx, config = {}) {
     )
 
     const { dispose, toolDisposers } = install(agent, ctx, { settings, tools: scopedTools, store, policy, thinkingRouter })
-    installed.set(agent, { dispose, toolDisposers })
+    installed.set(agent, { dispose, toolDisposers, role: memberRole })
     // Warm the prompt-context summary so the first step already sees the run
     // instead of waiting for the member to call a tool. Best effort: a missing
     // or unreadable board is not an installation failure.
