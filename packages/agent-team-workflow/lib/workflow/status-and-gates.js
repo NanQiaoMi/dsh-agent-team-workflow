@@ -5,6 +5,7 @@
 import {
   ensureCollaboration,
   EXTERNAL_REVIEW_STATUS,
+  isLeadQuiescent,
   ITEM_STATUS,
   openBlockingProposals,
   pathInScope,
@@ -251,9 +252,10 @@ export function nextActions(state, input) {
   const collaboration = collaborationSummary(state, { me, role: input.role, members: input.members ?? [] })
 
   if (isLead) {
+    const quiet = isLeadQuiescent(input.settings ?? state.settings)
     for (const escalation of openBlocking) actions.push(`Resolve escalation ${escalation.id} ("${escalation.subject}") with team_flow_escalate {escalation_id:"${escalation.id}", resolution:"..."}.`)
     const needsOwner = state.items.filter((item) => item.status === ITEM_STATUS.PENDING || item.status === ITEM_STATUS.RUNNING)
-    if (needsOwner.length > 0) {
+    if (needsOwner.length > 0 && !quiet) {
       const names = [...new Set(needsOwner.map((item) => item.owner))]
       actions.push(`Ensure these owners are spawned and running: ${names.join(', ')}. Use the spawn prompts returned by team_flow_plan; message an inactive owner with send_message to resume it.`)
     }
@@ -280,8 +282,19 @@ export function nextActions(state, input) {
     if (openProposalList.length > 0) {
       actions.push(`Open proposals: ${openProposalList.map((proposal) => `${proposal.id}(${proposal.kind})`).join(', ')}. Let affected peers vote with team_flow_decide {action:"vote"}; arbitrate only ties or deadlocks.`)
     }
-    if (allApproved && openBlocking.length === 0) actions.push('All items are approved: run team_flow_gate {finalize:true} to evaluate the gates, write the report, and converge the run.')
-    else if (!allApproved) actions.push(`Wait for reviews using wait_agent, then re-read team_flow_status. Approved ${approved}/${state.items.length}.`)
+    const autoFinalize = (input.settings ?? state.settings)?.autoFinalize === true
+    if (allApproved && openBlocking.length === 0) {
+      actions.push(quiet && autoFinalize
+        ? 'All items are approved; auto-finalize runs the gates and writes the report. End your turn.'
+        : 'All items are approved: run team_flow_gate {finalize:true} to evaluate the gates, write the report, and converge the run.')
+    } else if (!allApproved) {
+      // Quiet Lead: the orchestrator dispatches, wakes and nudges members and
+      // messages the Lead only when a decision is needed, so polling just
+      // re-reads an unchanged board at full prompt cost.
+      actions.push(quiet
+        ? `Nothing needs you now (approved ${approved}/${state.items.length}). End your turn; the orchestrator dispatches work and messages you only for escalations, arbitration, gate failures or budget alerts. Do not poll with wait_agent or team_flow_status.`
+        : `Wait for reviews using wait_agent, then re-read team_flow_status. Approved ${approved}/${state.items.length}.`)
+    }
     return actions
   }
 

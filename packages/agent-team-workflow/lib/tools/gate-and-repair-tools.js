@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { renderReportMarkdown, reviewRequestMessageWithHead } from '../protocol.js'
+import { concludeTurnIfEnabled } from '../actionable.js'
 import { computeUsage } from '../telemetry.js'
 import * as W from '../workflow.js'
 import {
@@ -232,6 +233,23 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
                 : [`External review rejected items [${(decisionResult?.reopenedItems ?? []).join(', ')}]; orchestrator woke workers for rework.`],
           }
         }
+        // A finalized run is immutable: re-evaluating it would re-check reports
+        // against worktrees that were already cleaned up and append a spurious
+        // `gate/failed` after `run/finalized` (seen in the v2.6 A/B, after-3).
+        const existing = await store.readState(agent)
+        if (existing?.phase === W.RUN_PHASE.FINALIZED) {
+          const finalizedReport = existing.artifacts?.reportPath ?? null
+          if (W.isLeadQuiescent(existing.settings ?? settings)) concludeTurnIfEnabled(exec, true)
+          return {
+            pass: existing.gate?.pass ?? true,
+            finalized: true,
+            item_gates: existing.gate?.itemGates ?? [],
+            team_failures: existing.gate?.teamFailures ?? [],
+            integration_gate: existing.integrationGate ?? null,
+            report_path: finalizedReport,
+            next_actions: [`Run ${existing.runId} is already finalized${finalizedReport ? ` (report: ${finalizedReport})` : ''}. Nothing to gate; give the user the deliverable and end your turn.`],
+          }
+        }
         const overrides = (Array.isArray(args.overrides) ? args.overrides : []).map((override) => ({
           itemId: String(override?.item_id ?? ''),
           reason: String(override?.reason ?? '').trim(),
@@ -412,6 +430,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
           await pruneOrphanWorktrees({ cwd, state }).catch(() => null)
           state = (await store.readState(agent)) ?? state
         }
+        if (args.finalize === true && gate.pass && W.isLeadQuiescent(state.settings ?? settings)) concludeTurnIfEnabled(exec, true)
         const overrideArgs = overrides.map((override) => ({ item_id: override.itemId, reason: override.reason }))
         const nextActions =
           args.finalize === true && gate.pass

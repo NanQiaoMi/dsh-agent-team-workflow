@@ -15,6 +15,7 @@ import {
 import { buildWorkspaceQuickMap } from '../workspace-map.js'
 import * as W from '../workflow.js'
 import { autoProvisionWorktrees } from '../worktree-manager.js'
+import { concludeTurnIfEnabled } from '../actionable.js'
 import { pruneOrphanWorktrees } from '../worktree-gc.js'
 import {
   assertMemberName,
@@ -372,6 +373,16 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
           ...(leadReviews ? ['The Lead itself reviews at least one item; no extra spawn is needed for that.'] : []),
         ]
         const spawnContexts = [...new Set(workerSpawn.map((entry) => entry.context))].join('/')
+        const quietLead = W.isLeadQuiescent(effective)
+        // Every member the plan needs was spawned, woken or deferred by the
+        // plugin. Repeating "spawn X now" to a quiet Lead only invites a
+        // duplicate spawn through a tool the runtime no longer has.
+        const fullyStaffed =
+          autoSpawn &&
+          staffed.needs_spawn.length === 0 &&
+          staffed.failed.length === 0 &&
+          !(openItems.length > 0 && queueSpawn.length === 0)
+        const handStaffing = !(quietLead && fullyStaffed)
         const nextActions = [
           ...(staffed.spawned.length > 0 || staffed.woken.length > 0
             ? [`Team staffed automatically: spawned ${staffed.spawned.map((entry) => `${entry.name}(${entry.kind})`).join(', ') || '(none)'}; woke ${staffed.woken.join(', ') || '(none)'}.`]
@@ -385,22 +396,27 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
           ...(staffed.failed.length > 0
             ? [`Staffing failures: ${staffed.failed.map((entry) => `${entry.name}: ${entry.error}`).join('; ')}`]
             : []),
-          ...(workerSpawn.length > 0
+          ...(handStaffing && workerSpawn.length > 0
             ? [`Spawn wave 1 owners now: ${(validation.waves[0] ?? []).filter((id) => assignedItems.some((item) => item.id === id)).join(', ') || '(none)'}. Pass each returned spawn prompt verbatim with spawn_teammate and its own context value (${spawnContexts || settings.workerContext}).`]
             : []),
-          ...(openItems.length === 0
+          ...(openItems.length === 0 || !handStaffing
             ? []
             : [queueSpawn.length > 0
                 ? `Open queue: ${openItems.map((item) => item.id).join(', ')}. Spawn the worker pool (${poolNames.join(', ')}) with the returned queue prompts and let them claim items with team_flow_work {action:"claim"}; do not assign by hand.`
                 : `Open queue: ${openItems.map((item) => item.id).join(', ')}. Spawn workers yourself (pass workers:[...] next time for ready-made queue prompts) and tell them to claim with team_flow_work {action:"claim"}.`]),
-          ...(reviewerSpawn.length > 0 ? [`Spawn reviewers upfront so review notifications can reach them: ${reviewerSpawn.map((entry) => entry.name).join(', ')}.`] : []),
-          ...reviewerNotes,
-          'Then call wait_agent and re-read team_flow_status after each change; do not do the workers\' edits yourself.',
+          ...(handStaffing && reviewerSpawn.length > 0 ? [`Spawn reviewers upfront so review notifications can reach them: ${reviewerSpawn.map((entry) => entry.name).join(', ')}.`] : []),
+          ...(handStaffing ? reviewerNotes : reviewerNotes.filter((note) => !note.startsWith('Spawn '))),
+          quietLead
+            ? 'Then end your turn: the orchestrator dispatches, wakes and nudges members and messages you only when a decision is needed. Do not poll with wait_agent or team_flow_status, and do not do the workers\' edits yourself.'
+            : 'Then call wait_agent and re-read team_flow_status after each change; do not do the workers\' edits yourself.',
           ...validation.warnings,
           ...preflight.warnings,
         ]
         triggerOrchestrator(agent)
         refreshMemberTools?.(agent, null, state)
+        // Nothing left for the Lead to do by hand: end the turn instead of
+        // letting it start polling an orchestrated board.
+        if (!handStaffing) concludeTurnIfEnabled(exec, true)
         return {
           run_id: state.runId,
           phase: state.phase,
