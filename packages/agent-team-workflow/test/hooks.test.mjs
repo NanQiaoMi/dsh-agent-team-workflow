@@ -58,3 +58,36 @@ test('later handlers do not run once one vetoes', async () => {
   assert.equal(outcome.blocked, true)
   assert.equal(outcome.results.length, 1)
 })
+
+test('a hook that exits without reading stdin cannot raise an uncaught EPIPE', async () => {
+  // Writing the event JSON races the hook's exit: once the shell is gone the
+  // pipe is closed and the write fails with EPIPE. A payload larger than the
+  // pipe buffer makes the race deterministic; small payloads hit it under load.
+  const uncaught = []
+  const onUncaught = (error) => uncaught.push(error)
+  const listeners = process.listeners('uncaughtException')
+  process.removeAllListeners('uncaughtException')
+  process.on('uncaughtException', onUncaught)
+  try {
+    const outcomes = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        fireHooks({
+          handlers: [{ command: 'exit 2' }],
+          event: 'taskCreated',
+          payload: { blob: 'x'.repeat(512 * 1024) },
+          cwd: process.cwd(),
+          env: process.env,
+        }),
+      ),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    for (const outcome of outcomes) {
+      assert.equal(outcome.blocked, true, 'the exit code still decides the veto')
+      assert.equal(outcome.results[0].exitCode, 2)
+    }
+    assert.deepEqual(uncaught.map((error) => error.code ?? error.message), [])
+  } finally {
+    process.removeListener('uncaughtException', onUncaught)
+    for (const listener of listeners) process.on('uncaughtException', listener)
+  }
+})
