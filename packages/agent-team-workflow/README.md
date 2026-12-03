@@ -140,6 +140,7 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `leadStageToolPruning` | `true` | 按当前 run 状态裁剪 Lead 暂时用不到的工具 |
 | `preReportCheck` | `true` | 汇报前预检：命令非零退出码快速失败 |
 | `customWorkflows` | `false` | 自定义流程模板：开启后 `team_flow_plan` 可传 `workflow: "<模板名>"`，把每个条目按模板的阶段展开；不传时行为不变 |
+| `workflowEditor` | `false` | 看板流程编辑器：开启后，只有 Lead 会话能在「流程库」里新建 / 复制 / 编辑 / 删除项目模板（写入 `<artifacts>/workflows/`）；钩子命令和验证命令永远不能在看板里编辑 |
 | `workflows` | `{}` | 配置级流程模板 `{ 名字: { description?, settings?, stages: [...] } }`；项目内 `.agentteam/workflows/<名字>.json` 优先 |
 
 ### 自定义流程模板（ADR-033）
@@ -171,7 +172,9 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 
 `settings` 只能覆盖 `maxReviewRounds`、`defaultReviewDepth`、`thinkingDefaultBias`、`strictReviewRubric`、`parallelReviews`。模板不能包含钩子或验证命令；最多 8 个阶段，不支持条件分支（失败走现有的打回/返工）。运行开始时模板冻结进 `state.workflow`，运行中改模板不影响正在进行的运行。
 
-看板上的「流程」面板（ADR-035）显示本次运行所用模板的流程图和各阶段进度（每个条目一行，每格一个阶段）；点「查看流程库」会读取一次可用模板（项目文件 + 配置，无效模板列出原因）和 5 个内置预设，只读，不轮询。
+看板上的「流程」面板（ADR-035）显示本次运行所用模板的流程图和各阶段进度（每个条目一行，每格一个阶段）；点「查看流程库」会读取一次可用模板（项目文件 + 配置，无效模板列出原因）和 5 个内置预设，不轮询。
+
+打开 `workflowEditor` 后（ADR-036），Lead 会话的流程库里可以新建模板、复制任意模板、编辑或删除项目模板：增删阶段、上移/下移、设置角色 / 门禁 / 审查深度 / 只读 / 依赖 / 阶段说明，边改边校验并预览流程图。保存时服务端只接受模板字段，再用规划时的规则校验一遍，原子写入；文件在别处被改过时保存或删除会被拒绝并提示刷新。删除需要点两次确认。
 
 无 `Config` 导出（避免 schemastery 依赖）；配置在 `resolveSettings` 中收敛并夹紧范围，生效值回显在 `team_flow_status.settings`。
 

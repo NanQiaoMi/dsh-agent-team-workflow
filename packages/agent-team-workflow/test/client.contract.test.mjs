@@ -568,8 +568,11 @@ async function mountBoard(snapshot, options = {}) {
       return { ok: status >= 200 && status < 300, status, json: async () => reply.body }
     }
     if (target.indexOf('/api/agent-team-workflow.workflows') !== -1) {
-      const reply = options !== null && typeof options === 'object' ? options.workflows : undefined
+      const option = options !== null && typeof options === 'object' ? options.workflows : undefined
+      const reply = typeof option === 'function' ? option({ url: target, method, body }) : option
       if (reply === undefined || reply === null) return { ok: false, status: 404, json: async () => ({ ok: false, error: 'no workflow route' }) }
+      // A function may answer `{ status, body }` to exercise editor failures.
+      if (typeof option === 'function' && typeof reply.status === 'number') return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, json: async () => reply.body }
       return { ok: true, status: 200, json: async () => reply }
     }
     return { ok: true, status: 200, json: async () => snapshot }
@@ -2791,6 +2794,154 @@ test('docs/44 W3 workflow: a failed catalogue fetch shows the error instead of c
     tree = await board.render()
     assert.ok(textOf(findByClass(tree, 'atw-wf-lib')[0]).includes('k:wf.loadError{"error":"HTTP 404"}'))
     assert.ok(!textOf(tree).includes('k:error.title'))
+  } finally {
+    board.dispose()
+  }
+})
+
+// ---------------------------------------------------------------------------
+// docs/44 W4 (ADR-036): the workflow editor (create / copy / edit / delete).
+// ---------------------------------------------------------------------------
+
+const ED_DOC = { description: 'Design then build', stages: [{ id: 'design', title: 'Design', role: 'architect', gate: 'human', read_only: true }, { id: 'build', title: 'Build', gate: 'peer-review' }] }
+const ED_HASH = 'a'.repeat(32)
+
+function edLibrary(editable) {
+  return {
+    ok: true,
+    enabled: true,
+    editable,
+    templates: [
+      { name: 'dbv', source: 'project', path: '/p/.agentteam/workflows/dbv.json', hash: ED_HASH, document: ED_DOC, valid: true, description: ED_DOC.description, stages: [{ id: 'design', title: 'Design', role: 'architect', gate: 'human', dependsOn: [], readOnly: true }, { id: 'build', title: 'Build', role: 'implementer', gate: 'peer-review', dependsOn: ['design'], readOnly: false }], errors: [] },
+      { name: 'shared', source: 'config', path: null, hash: null, document: ED_DOC, valid: true, description: '', stages: [{ id: 'design', title: 'Design', role: 'architect', gate: 'human', dependsOn: [], readOnly: true }], errors: [] },
+    ],
+    shadowed: [],
+    presets: [],
+  }
+}
+
+/** Mount with the library open; `onPost` answers editor writes. */
+async function mountEditor(editable, onPost = () => ({ status: 200, body: { ok: true } })) {
+  const posts = []
+  const board = await mountBoard(withSnapshot({ run: { workflow: null } }), {
+    workflows: (request) => {
+      if (request.method === 'POST') {
+        posts.push(JSON.parse(request.body))
+        return onPost(JSON.parse(request.body))
+      }
+      return edLibrary(editable)
+    },
+  })
+  let tree = await board.render()
+  findButton(tree, 'wf.libraryOpen').props.onClick()
+  tree = await board.render()
+  return { board, posts, tree }
+}
+
+function cardOf(tree, name) {
+  return findByClass(tree, 'atw-wf-template').find((card) => card.props['data-template'] === name)
+}
+
+function fieldInput(scope, field) {
+  return collectElements(scope, (element) => element.type === 'input' && element.props['data-field'] === field)
+}
+
+test('docs/44 W4 editor: a read-only catalogue shows why and offers no write controls', async () => {
+  const { board, tree } = await mountEditor(false)
+  try {
+    assert.ok(textOf(findByClass(tree, 'atw-wf-lib')[0]).includes('k:wf.ed.readOnlyNote'))
+    for (const key of ['wf.ed.new', 'wf.ed.edit', 'wf.ed.copy', 'wf.ed.delete']) assert.equal(findButton(tree, key), undefined, key + ' is hidden')
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/44 W4 editor: project templates can be edited and deleted, config templates only copied', async () => {
+  const { board, tree } = await mountEditor(true)
+  try {
+    const project = cardOf(tree, 'dbv')
+    const config = cardOf(tree, 'shared')
+    assert.ok(findButton(project, 'wf.ed.edit') && findButton(project, 'wf.ed.copy') && findButton(project, 'wf.ed.delete'))
+    assert.equal(findButton(config, 'wf.ed.edit'), undefined)
+    assert.equal(findButton(config, 'wf.ed.delete'), undefined)
+    assert.ok(findButton(config, 'wf.ed.copy'))
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/44 W4 editor: a new template is validated live and saved with only template fields', async () => {
+  const { board, posts } = await mountEditor(true)
+  try {
+    let tree = await board.render()
+    findButton(tree, 'wf.ed.new').props.onClick()
+    tree = await board.render()
+    const editor = findByClass(tree, 'atw-wf-editor')[0]
+    assert.ok(textOf(editor).includes('k:wf.ed.noCommands'), 'the editor says commands are config-only')
+    // An empty name is refused before anything is sent.
+    assert.ok(textOf(findByClass(editor, 'atw-wf-problems')[0]).includes('k:wf.ed.err.name'))
+    assert.equal(findButton(editor, 'wf.ed.save').props.disabled, true)
+
+    fieldInput(tree, 'name')[0].props.onChange({ target: { value: 'review-flow' } })
+    tree = await board.render()
+    findButton(tree, 'wf.ed.addStage').props.onClick()
+    tree = await board.render()
+    fieldInput(tree, 'id')[1].props.onChange({ target: { value: 'Bad Id' } })
+    tree = await board.render()
+    assert.ok(textOf(findByClass(tree, 'atw-wf-problems')[0]).includes('k:wf.ed.err.id{"id":"Bad Id"}'))
+    fieldInput(tree, 'id')[1].props.onChange({ target: { value: 'review' } })
+    tree = await board.render()
+    assert.equal(findByClass(tree, 'atw-wf-problems').length, 0)
+    // Move "review" above "implement": the preview follows the default chain.
+    const rows = findByClass(tree, 'atw-wf-stage-edit')
+    findButton(rows[1], 'wf.ed.up').props.onClick()
+    tree = await board.render()
+    const preview = findByClass(findByClass(tree, 'atw-wf-editor')[0], 'atw-wf-stage').map((stage) => stage.props['data-stage'])
+    assert.deepEqual(preview, ['review', 'implement'])
+
+    findButton(tree, 'wf.ed.save').props.onClick()
+    tree = await board.render()
+    assert.equal(posts.length, 1)
+    assert.deepEqual(posts[0], { action: 'save', name: 'review-flow', expectedHash: null, template: { stages: [{ id: 'review', gate: 'peer-review' }, { id: 'implement', title: 'Implement', gate: 'peer-review' }] } })
+    assert.equal(findByClass(tree, 'atw-wf-editor').length, 0, 'a successful save closes the editor')
+    assert.equal(board.requests.filter((entry) => entry.url.includes('.workflows') && entry.method === 'GET').length, 2, 'and reloads the catalogue')
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/44 W4 editor: editing sends the catalogue hash; a conflict keeps the draft and explains', async () => {
+  const { board, posts } = await mountEditor(true, () => ({ status: 409, body: { ok: false, code: 'conflict', error: 'changed elsewhere', errors: [] } }))
+  try {
+    let tree = await board.render()
+    findButton(cardOf(tree, 'dbv'), 'wf.ed.edit').props.onClick()
+    tree = await board.render()
+    assert.equal(fieldInput(tree, 'name').length, 0, 'an existing template keeps its name')
+    const checkbox = collectElements(tree, (element) => element.type === 'input' && element.props.type === 'checkbox')[0]
+    assert.equal(checkbox.props.checked, true, 'read_only is loaded from the document')
+    findButton(tree, 'wf.ed.save').props.onClick()
+    tree = await board.render()
+    assert.equal(posts[0].expectedHash, ED_HASH)
+    assert.equal(posts[0].name, 'dbv')
+    assert.deepEqual(posts[0].template, ED_DOC)
+    assert.ok(textOf(findByClass(tree, 'atw-wf-editor')[0]).includes('k:wf.ed.conflict'))
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/44 W4 editor: delete needs a second confirmation and sends the hash', async () => {
+  const { board, posts } = await mountEditor(true)
+  try {
+    let tree = await board.render()
+    findButton(cardOf(tree, 'dbv'), 'wf.ed.delete').props.onClick()
+    tree = await board.render()
+    assert.equal(posts.length, 0, 'the first click only arms the delete')
+    const armed = cardOf(tree, 'dbv')
+    assert.ok(textOf(armed).includes('k:wf.ed.deleteHint{"path":"/p/.agentteam/workflows/dbv.json"}'))
+    collectElements(armed, (element) => element.type === 'button' && textOf(element).startsWith('k:wf.ed.deleteConfirm'))[0].props.onClick()
+    tree = await board.render()
+    assert.deepEqual(posts, [{ action: 'delete', name: 'dbv', expectedHash: ED_HASH }])
   } finally {
     board.dispose()
   }

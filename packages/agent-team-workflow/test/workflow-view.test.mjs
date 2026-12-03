@@ -142,13 +142,13 @@ function routeDeps(root, { live = true, member = true, settings = resolveSetting
 
 const get = (query, headers = {}) => new Request(`http://app.invalid${WORKFLOWS_PATH}${query}`, { headers })
 
-test('the catalogue route is GET-only, session-checked, and answers 304 when unchanged', async () => {
+test('the catalogue route is session-checked and answers 304 when unchanged', async () => {
   await withProject({ 'dbv.json': JSON.stringify(TEMPLATE) }, async (root) => {
     const deps = routeDeps(root)
     const registered = []
     registerWorkflowRoute({ connection: { fetch: { register: (entry) => registered.push(entry) } }, ...deps })
     assert.equal(registered[0].path, WORKFLOWS_PATH)
-    assert.deepEqual(registered[0].methods, ['GET'])
+    assert.deepEqual(registered[0].methods, ['GET', 'POST'])
 
     const ok = await handleWorkflowsRequest({ request: get('?session=lead-session'), ...deps })
     assert.equal(ok.status, 200)
@@ -166,8 +166,9 @@ test('the catalogue route is GET-only, session-checked, and answers 304 when unc
     const off = await handleWorkflowsRequest({ request: get('?session=lead-session'), ...routeDeps(root, { settings: resolveSettings({}) }) })
     assert.equal((await off.json()).enabled, false, 'the switch is reported, the catalogue is still readable')
 
-    const post = await handleWorkflowsRequest({ request: new Request(`http://app.invalid${WORKFLOWS_PATH}?session=lead-session`, { method: 'POST', body: '{}' }), ...deps })
-    assert.equal(post.status, 405)
+    assert.equal(body.editable, false, 'the editor switch is off by default')
+    const put = await handleWorkflowsRequest({ request: new Request(`http://app.invalid${WORKFLOWS_PATH}?session=lead-session`, { method: 'PUT', body: '{}' }), ...deps })
+    assert.equal(put.status, 405)
     assert.equal((await handleWorkflowsRequest({ request: get('?session=../etc'), ...deps })).status, 400)
     assert.equal((await handleWorkflowsRequest({ request: get(''), ...deps })).status, 400)
     assert.equal((await handleWorkflowsRequest({ request: get('?session=lead-session'), ...routeDeps(root, { live: false }) })).status, 404)

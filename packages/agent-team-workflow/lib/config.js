@@ -249,6 +249,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   customWorkflows: false,
   /** Config-level templates `{ name: { description?, settings?, stages: [...] } }`; project files in `<artifactsDir>/workflows/` win. */
   workflows: {},
+  /**
+   * Board workflow editor (docs/44 W4, ADR-036): lets the Lead session save and delete
+   * project templates from the board. Off by default; when off the catalogue is read-only.
+   */
+  workflowEditor: false,
   /** Require a short implementation plan (and its approval) before work starts. */
   planFirst: false,
   /** Auto-approve a submitted plan when nobody reviews it (official default). */
@@ -563,6 +568,7 @@ export function resolveSettings(raw = {}) {
     hooks: readHooks(config.hooks),
     customWorkflows: readBool(config.customWorkflows, DEFAULT_SETTINGS.customWorkflows),
     workflows: readWorkflows(config.workflows),
+    workflowEditor: readBool(config.workflowEditor, DEFAULT_SETTINGS.workflowEditor),
     planFirst: readBool(config.planFirst, DEFAULT_SETTINGS.planFirst),
     autoApprovePlan: readBool(config.autoApprovePlan, DEFAULT_SETTINGS.autoApprovePlan),
     planApprover: readString(config.planApprover, DEFAULT_SETTINGS.planApprover, 16) === 'peer' ? 'peer' : 'lead',
