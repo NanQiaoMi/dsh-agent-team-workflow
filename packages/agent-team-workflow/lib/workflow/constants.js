@@ -17,6 +17,46 @@ export const ITEM_STATUS = Object.freeze({
   ESCALATED: 'escalated',
 })
 
+/**
+ * Whether one dependency lets a downstream item *start* work. Approval or a
+ * recorded risk override always does; with `earlyDownstreamStart` an item in
+ * review whose host verify passed does too. Reporting still requires approval.
+ * @param dependency - upstream item (may be undefined).
+ * @param settings - run settings.
+ * @returns boolean.
+ */
+export function dependencyAllowsStart(dependency, settings) {
+  if (dependency === null || typeof dependency !== 'object') return false
+  if (dependency.status === ITEM_STATUS.APPROVED) return true
+  if (dependency.overrideReason !== null && dependency.overrideReason !== undefined) return true
+  return settings?.earlyDownstreamStart === true &&
+    dependency.status === ITEM_STATUS.IN_REVIEW &&
+    dependency.report?.hostVerified?.ok === true
+}
+
+/**
+ * Dependencies of one item that allow it to start only through
+ * `earlyDownstreamStart` (in review, not yet approved or overridden).
+ * @returns upstream items, in `blockedBy` order.
+ */
+export function earlyStartDependencies(state, item) {
+  const blockers = Array.isArray(item?.blockedBy) ? item.blockedBy : []
+  const items = Array.isArray(state?.items) ? state.items : []
+  return blockers
+    .map((id) => items.find((candidate) => candidate.id === id))
+    .filter((dependency) => dependency !== undefined &&
+      dependency.status !== ITEM_STATUS.APPROVED &&
+      (dependency.overrideReason === null || dependency.overrideReason === undefined) &&
+      dependencyAllowsStart(dependency, state?.settings))
+}
+
+/** @returns whether every dependency of one item lets it start (see `dependencyAllowsStart`). */
+export function dependenciesAllowStart(state, item) {
+  const blockers = Array.isArray(item?.blockedBy) ? item.blockedBy : []
+  const items = Array.isArray(state?.items) ? state.items : []
+  return blockers.every((id) => dependencyAllowsStart(items.find((candidate) => candidate.id === id), state?.settings))
+}
+
 /** Run lifecycle phases. */
 export const RUN_PHASE = Object.freeze({
   PLANNED: 'planned',

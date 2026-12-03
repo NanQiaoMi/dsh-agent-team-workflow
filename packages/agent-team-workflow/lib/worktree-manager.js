@@ -24,6 +24,10 @@ import {
 export { readRunHeadSha, readWorktreeHeadSha } from './worktree-git.js'
 export { runIntegrationVerify, toIntegrationGateRecord } from './integration-gate.js'
 
+// `${runId}:${itemId}` whose early-start upstream merge failed: those items
+// fall back to waiting for approval instead of retrying every pass.
+const earlyStartFailures = new Set()
+
 
 
 async function ensureRunBranch({ cwd, state, agent, store }) {
@@ -71,7 +75,10 @@ async function recordProvisionedWorktrees({ agent, store, provisioned }) {
           worktreePath: p.absolute,
           worktreeBranch: p.branch,
           worktreeBase: p.runBranch,
-          worktreeBaseSha: p.baseSha ?? null,
+          // An early-started worktree already carries unapproved upstream
+          // commits, so it must never skip the presync merge (no base SHA).
+          worktreeBaseSha: Array.isArray(p.earlyStartFrom) && p.earlyStartFrom.length > 0 ? null : (p.baseSha ?? null),
+          ...(Array.isArray(p.earlyStartFrom) && p.earlyStartFrom.length > 0 ? { earlyStartFrom: p.earlyStartFrom } : {}),
           worktreeCreatedAt: new Date().toISOString(),
         }
         W.appendEvent(current, {
@@ -86,6 +93,25 @@ async function recordProvisionedWorktrees({ agent, store, provisioned }) {
   })
 }
 
+
+/**
+ * Merge the branches of dependencies that are still in review into a new
+ * downstream worktree (earlyDownstreamStart). A conflict aborts the merge.
+ * @returns `{ ok, from: string[], error? }`
+ */
+async function mergeEarlyStartUpstreams({ state, item, worktreePath }) {
+  const upstreams = W.earlyStartDependencies(state, item)
+  if (upstreams.length === 0) return { ok: true, from: [] }
+  const from = []
+  for (const upstream of upstreams) {
+    const fromBranch = upstream.git?.worktreeBranch
+    if (typeof fromBranch !== 'string' || fromBranch.length === 0) continue
+    const synced = await G.gitWorktreeSync({ cwd: worktreePath, fromBranch, abortOnConflict: true, trustBranches: true })
+    if (synced.ok !== true) return { ok: false, from, error: `early start: merging ${upstream.id} (${fromBranch}) failed: ${synced.error ?? 'conflict'}` }
+    from.push(upstream.id)
+  }
+  return { ok: true, from }
+}
 
 /**
  * Create the run branch and isolated worktrees for eligible items in one batch.
@@ -119,9 +145,6 @@ export async function provisionWorktrees({ cwd, state, itemIds = null, agent, st
   const mode = state.settings.worktreeIsolation // 'parallel' | 'serial'
   const lazyWaves = state.settings.lazyWorktreeProvision !== false
   const requested = Array.isArray(itemIds) ? new Set(itemIds) : null
-  const approvedIds = new Set(
-    (state.items ?? []).filter((it) => it.status === W.ITEM_STATUS.APPROVED).map((it) => it.id),
-  )
 
   const branchRes = await ensureRunBranch({ cwd, state, agent, store })
   if (!branchRes.ok) return { ok: false, error: branchRes.error, provisioned: [], failures: [] }
@@ -134,10 +157,8 @@ export async function provisionWorktrees({ cwd, state, itemIds = null, agent, st
   for (const item of state.items ?? []) {
     if (requested !== null && !requested.has(item.id)) continue
     if (item.git?.worktreeBranch) continue
-    if (lazyWaves && requested === null) {
-      const blockers = Array.isArray(item.blockedBy) ? item.blockedBy : []
-      if (!blockers.every((bid) => approvedIds.has(bid))) continue
-    }
+    if (lazyWaves && requested === null && !W.dependenciesAllowStart(state, item)) continue
+    if (earlyStartFailures.has(`${state.runId}:${item.id}`) && W.earlyStartDependencies(state, item).length > 0) continue
     if (mode === 'serial') {
       const otherActive = state.items.find(
         (it) => it.id !== item.id && it.git?.worktreeBranch && !it.git?.worktreeMergedAt,
@@ -160,7 +181,16 @@ export async function provisionWorktrees({ cwd, state, itemIds = null, agent, st
     const branch = slug(`agentteam-wt/${state.runId}/${item.id}`)
     const added = await G.gitWorktreeAdd({ cwd, root: repoContext.root, path: relative, branch, startPoint: runBranch, reuseBranch })
     if (added.ok === true) {
-      provisioned.push({ id: item.id, relative, absolute: path.resolve(cwd, relative), branch, runBranch, baseSha })
+      const absolute = path.resolve(cwd, relative)
+      const early = await mergeEarlyStartUpstreams({ state, item, worktreePath: absolute })
+      if (early.ok !== true) {
+        earlyStartFailures.add(`${state.runId}:${item.id}`)
+        await G.gitWorktreeRemove({ cwd, root: repoContext.root, path: relative }).catch(() => null)
+        await execGit(repoContext.root, ['branch', '-D', branch]).catch(() => null)
+        failures.push({ id: item.id, error: early.error, earlyStart: true })
+        return
+      }
+      provisioned.push({ id: item.id, relative, absolute, branch, runBranch, baseSha, earlyStartFrom: early.from })
     } else {
       failures.push({ id: item.id, error: added.error ?? 'gitWorktreeAdd failed' })
     }
@@ -176,8 +206,10 @@ export async function provisionWorktrees({ cwd, state, itemIds = null, agent, st
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, candidates.length) }, () => worker()))
   // Concurrent `git worktree add` calls can race on repository metadata. Retry
-  // failures once at concurrency 1 before reporting them.
-  const retry = failures.splice(0)
+  // failures once at concurrency 1 before reporting them; an early-start merge
+  // failure is final for this pass (the item waits for approval instead).
+  const retry = failures.filter((failure) => failure.earlyStart !== true)
+  failures.splice(0, failures.length, ...failures.filter((failure) => failure.earlyStart === true))
   for (const failure of retry) {
     const item = candidates.find((candidate) => candidate.id === failure.id)
     if (item === undefined) continue

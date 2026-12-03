@@ -16,6 +16,7 @@ import { evaluateExternalCheckpoint } from './external-review.js'
 import {
   currentReportSeq,
   isApproving,
+  isAutoApproved,
   outstandingReviewers,
   pendingReview,
   pendingReviewerNames,
@@ -84,10 +85,12 @@ export function evaluateGates(state, input) {
     for (const warning of item.report?.sequenceWarnings ?? []) warnings.push(warning)
 
     const outstanding = outstandingReviewers(item)
-    if (item.needsReview !== false && outstanding.length > 0) {
+    const peerReviewRequired = item.needsReview !== false && !isAutoApproved(item)
+    if (peerReviewRequired && outstanding.length > 0) {
       failures.push(`review not approved by: ${outstanding.join(', ')}`)
     }
-    if (item.needsReview !== false && item.reviewers.length === 0) {
+    if (isAutoApproved(item)) warnings.push(`approved without peer review by the low-risk host path (${(item.report.autoApproved.reasons ?? []).join(', ') || 'light'})`)
+    if (peerReviewRequired && item.reviewers.length === 0) {
       failures.push('no peer reviewer was ever assigned; the owner must invite one with team_flow_work {action:"request_review"}')
     }
     if (planPending(state, item)) failures.push('plan-first item has no approved plan')

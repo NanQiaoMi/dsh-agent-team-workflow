@@ -171,6 +171,15 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
           )
         }
 
+        const fanned = W.fanOutReviewers(items, effective.reviewerFanout)
+        if (fanned.added.length > 0) {
+          items.splice(0, items.length, ...fanned.items)
+          for (const entry of fanned.added) {
+            if (roleAssignments[entry.from] !== undefined) roleAssignments[entry.name] = roleAssignments[entry.from]
+          }
+          validation.warnings.push(`reviewerFanout: added ${fanned.added.map((entry) => `${entry.name} (shares ${entry.from}'s same-wave reviews)`).join(', ')}`)
+        }
+
         const outcome = await store.lock(agent, async () => {
           const existing = await store.readState(agent)
           if (existing !== null && args.replace !== true) {
