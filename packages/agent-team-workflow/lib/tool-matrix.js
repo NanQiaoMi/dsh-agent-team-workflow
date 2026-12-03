@@ -5,7 +5,7 @@
  * reviewer prompt turns, while ensuring each role has exactly what it needs.
  */
 
-const PRUNABLE_PRESETS = new Set(['fast-fix', 'feature', 'pr-review'])
+const PRUNABLE_PRESETS = new Set(['fast-fix', 'feature', 'pr-review', 'fast-path'])
 
 export const ROLE_TOOL_MATRIX = Object.freeze({
   lead: [

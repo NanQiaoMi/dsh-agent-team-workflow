@@ -277,3 +277,20 @@ This file records key architectural choices and trade-offs across the repository
 - **Rationale**: `createRun` leaves the phase at `planned` until the first `team_flow_report`, and the Lead branch treated that whole phase as planning. In the v2.6 live A/B (`docs/evidence/live-v26/*/state.json`, `usage.routing`), the model offers only `low`/`high`. The Lead spent 31/65 (before) and 33/83 (after) routed calls at `high`, much of it staffing and waiting after the plan was already written.
   - The router re-selects after every board commit (`store.subscribe`), so the plan commit itself triggers the downgrade before the next step.
 - **Trade-off**: plan-approval decisions taken in the `planned` phase (`team_flow_plan_approval`) now run at `low`, the same tier the Lead already used for every decision once the run is executing. A `replace: true` re-plan that starts while an earlier run exists also runs at the coordination tier. No `state.json` shape changed. The live token effect is **not measured**: it needs the ADR-026 capture protocol and must not be inferred from the routing counts above.
+
+## ADR-031: Single-Worker Fast Path (`preset: "fast-path"`, P5)
+
+> ADR-025 to ADR-030 are reserved by unmerged branches (dual-system, P0–P4); this record keeps its number when they land.
+
+- **Decision**: Add an opt-in fast path for small objectives, turned on by the run setting `fastPath` (default `false`, frozen into `runSettings`) or the new preset `fast-path`.
+  - **Preset settings**: `fastPath: true`, `maxReviewRounds: 1`, `defaultReviewDepth: 'light'`, low thinking bias, no strict rubric. Item defaults are `normal` complexity and `light` review. Workers get the preset tool pruning that `fast-fix` already uses.
+  - **Plan rewrite**: on a fast-path run, `team_flow_plan` gives every item to one worker and sets `reviewers: []` and `needsReview: false`. The worker is the first `workers[]` entry, otherwise the first item owner, otherwise `worker`. Dependencies and write scopes are kept. A `fast path: …` warning records the rewrite.
+  - **Host verify is required**: the plan is refused unless `gitVerifyCommands` is non-empty and `hostVerifyOnReport` is on.
+  - **Approval**: `applyReport` approves a fast-path report as `approvedBy: 'host:fast-path'` only when `report.hostVerified.ok` is true. Otherwise it throws `WORKFLOW_FAST_PATH_UNVERIFIED` before any mutation, and a `deviation` cannot stand in for verification. The Lead can still accept the risk with a gate override.
+  - **Unchanged**: outside the fast path, an item with `needs_review: false` keeps self-approval.
+- **Rationale**: in the v2.6 live A/B before arm (complete usage coverage), each extra member cost about as much as the Lead itself: worker about 0.39–0.52 M tokens, reviewer about 0.22–0.33 M, Lead about 0.37–0.58 M. On a three-item fixture, that fixed team cost dominates. A single worker keeps one warm context across the items. The host verify, which already runs on every report, becomes the approval gate, so the run keeps its report, worktree, merge and finalize gates.
+- **Trade-off**:
+  - The fast path gives up independent peer review. Correctness rests on the configured verification commands, so it suits small, well-tested tasks and is never on by default.
+  - Items run sequentially for one worker, so wall-clock parallelism is lost in exchange for fewer Sessions.
+  - No `state.json` shape changed: `approvedBy` gains the value `host:fast-path`, and `state.preset` may be `fast-path`.
+  - The live token and time effects are **not measured**. They need the ADR-026 capture protocol, with a fast-path arm next to the team and solo arms.

@@ -79,7 +79,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
             },
           },
           replace: { type: 'boolean' },
-          preset: { type: 'string', enum: ['fast-fix', 'feature', 'pr-review', 'deep-audit'] },
+          preset: { type: 'string', enum: ['fast-fix', 'feature', 'pr-review', 'deep-audit', 'fast-path'] },
         },
         required: ['objective', 'acceptance_criteria', 'items'],
       },
@@ -127,6 +127,23 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
         }
         if (poolEntries.filter((entry) => entry.name.length > 0).length !== new Set(poolEntries.map((entry) => entry.name)).size) {
           throw new Error('workers repeats a member name')
+        }
+        const fastPathNotes = []
+        if (effective.fastPath === true) {
+          const verifyCommands = effective.gitVerifyCommands ?? settings.gitVerifyCommands
+          const hostVerifyOn = (effective.hostVerifyOnReport ?? settings.hostVerifyOnReport) !== false
+          if (!hostVerifyOn || !Array.isArray(verifyCommands) || verifyCommands.length === 0) {
+            throw new Error('team_flow_plan fast path needs host verification: configure gitVerifyCommands and keep hostVerifyOnReport on, or plan without preset "fast-path".')
+          }
+          const solo = poolNames[0] ?? items.find((entry) => typeof entry.owner === 'string' && entry.owner.length > 0)?.owner ?? 'worker'
+          assertMemberName(solo, 'fast-path worker')
+          for (const entry of items) {
+            entry.owner = solo
+            entry.assignment = 'lead'
+            entry.reviewers = []
+            entry.needsReview = false
+          }
+          fastPathNotes.push(`fast path: ${items.length} item(s) assigned to ${solo}; a passing host verify (${verifyCommands.join(', ')}) replaces peer review`)
         }
         const providerFor = (role) => {
           const configured = typeof role === 'string' && role.length > 0 ? settings.roles[role]?.provider : undefined
@@ -437,7 +454,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
           open_queue: openItems.map((item) => item.id),
           reviewer_spawn: reviewerSpawn,
           preflight_warnings: preflight.warnings,
-          warnings: [...archived.map((path) => `archived previous run state to ${path}`), ...validation.warnings, ...preflight.warnings],
+          warnings: [...archived.map((path) => `archived previous run state to ${path}`), ...fastPathNotes, ...validation.warnings, ...preflight.warnings],
           next_actions: nextActions,
         }
       },

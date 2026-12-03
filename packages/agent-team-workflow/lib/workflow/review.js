@@ -216,6 +216,13 @@ export function applyReport(state, input) {
       'WORKFLOW_DEPENDENCY_NOT_APPROVED',
     )
   }
+  // Checked before any mutation so a rejected report leaves the item untouched.
+  if (item.needsReview === false && input.settings?.fastPath === true && report.hostVerified?.ok !== true) {
+    throw new WorkflowError(
+      `item "${item.id}" runs on the fast path, where a passing host verify replaces peer review, but this report has ${report.hostVerified ? 'a failing' : 'no'} host verify. Fix the failing command(s) and report again (a deviation cannot stand in for verification), or ask the Lead to accept the risk with a gate override.`,
+      'WORKFLOW_FAST_PATH_UNVERIFIED',
+    )
+  }
   item.reportSeq = currentReportSeq(item) + 1
   if (input.handoffPacket !== undefined) {
     item.handoffPacket = input.handoffPacket
@@ -246,7 +253,9 @@ export function applyReport(state, input) {
   if (item.needsReview === false || autoApproval !== null) {
     item.status = ITEM_STATUS.APPROVED
     item.approvedAt = now
-    item.approvedBy = autoApproval === null ? 'self' : 'host:low-risk'
+    item.approvedBy = item.needsReview === false && input.settings?.fastPath === true
+      ? 'host:fast-path'
+      : autoApproval !== null ? 'host:low-risk' : 'self'
     item.pendingReviewer = null
     item.pendingReviewers = []
     if (autoApproval !== null) {

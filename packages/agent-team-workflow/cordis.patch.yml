@@ -182,6 +182,8 @@
         # Lead plans at the high tier only until a run exists, then coordinates at low (escalations still raise it).
         leadDowngradeAfterPlan: true
         # Parallel multi-reviewer dispatch & rubric-based review depth (auto | light | standard | deep).
+        # Single-worker fast path: one worker owns every item and a passing host verify replaces peer review (preset "fast-path" turns it on per run).
+        fastPath: false
         parallelReviews: true
         defaultReviewDepth: auto
         strictReviewRubric: false

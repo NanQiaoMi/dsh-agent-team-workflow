@@ -11,7 +11,7 @@
 export { WORKFLOW_VERSION } from './workflow.js'
 
 /** Named workflow presets selectable via `team_flow_plan { preset }`. */
-export const WORKFLOW_PRESET_NAMES = Object.freeze(['fast-fix', 'feature', 'pr-review', 'deep-audit'])
+export const WORKFLOW_PRESET_NAMES = Object.freeze(['fast-fix', 'feature', 'pr-review', 'deep-audit', 'fast-path'])
 
 /** Preset overrides for run settings and per-item defaults. */
 export const WORKFLOW_PRESETS = Object.freeze({
@@ -52,6 +52,22 @@ export const WORKFLOW_PRESETS = Object.freeze({
     itemDefaults: Object.freeze({
       complexity: 'normal',
       reviewDepth: 'auto',
+    }),
+  }),
+  // Single-worker fast path (P5, ADR-031): one worker owns every item and the
+  // host verify replaces peer review. `team_flow_plan` applies the rewrite.
+  'fast-path': Object.freeze({
+    settings: Object.freeze({
+      fastPath: true,
+      maxReviewRounds: 1,
+      defaultReviewDepth: 'light',
+      thinkingDefaultBias: 'low',
+      strictReviewRubric: false,
+      parallelReviews: true,
+    }),
+    itemDefaults: Object.freeze({
+      complexity: 'normal',
+      reviewDepth: 'light',
     }),
   }),
   'deep-audit': Object.freeze({
@@ -313,6 +329,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   thinkingDefaultBias: 'low',
   /** Route the Lead at the high planning tier only until a run exists; once team_flow_plan commits, it coordinates at low (escalations still raise it). */
   leadDowngradeAfterPlan: true,
+  /** Single-worker fast path: team_flow_plan gives every item to one worker and a passing host verify replaces peer review (also set by preset "fast-path"). */
+  fastPath: false,
   /** Notify and accept multiple independent reviewers in parallel on the same report. */
   parallelReviews: true,
   /** Default review depth when not specified or auto-escalated: 'auto' | 'light' | 'standard' | 'deep'. */
@@ -556,6 +574,7 @@ export function resolveSettings(raw = {}) {
     })(),
     thinkingDefaultBias: readString(config.thinkingDefaultBias, DEFAULT_SETTINGS.thinkingDefaultBias, 16).toLowerCase() === 'high' ? 'high' : 'low',
     leadDowngradeAfterPlan: readBool(config.leadDowngradeAfterPlan, DEFAULT_SETTINGS.leadDowngradeAfterPlan),
+    fastPath: readBool(config.fastPath, DEFAULT_SETTINGS.fastPath),
     parallelReviews: readBool(config.parallelReviews, DEFAULT_SETTINGS.parallelReviews),
     defaultReviewDepth: (() => {
       const d = readString(config.defaultReviewDepth, DEFAULT_SETTINGS.defaultReviewDepth, 16).toLowerCase()
@@ -649,6 +668,7 @@ export function runSettings(settings) {
     thinkingRouting: settings.thinkingRouting,
     thinkingDefaultBias: settings.thinkingDefaultBias,
     leadDowngradeAfterPlan: settings.leadDowngradeAfterPlan,
+    fastPath: settings.fastPath,
     parallelReviews: settings.parallelReviews,
     defaultReviewDepth: settings.defaultReviewDepth,
     strictReviewRubric: settings.strictReviewRubric,
