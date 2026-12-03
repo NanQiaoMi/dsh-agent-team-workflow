@@ -440,6 +440,46 @@ window.__ModuleLoader__.load({
       'wf.shadowed': '配置中的 {names} 被同名项目模板覆盖',
       'wf.presets': '内置预设',
       'wf.presetHint': '预设只调整审查轮数、深度与思考偏好，不拆分阶段',
+      'wf.ed.new': '新建模板',
+      'wf.ed.edit': '编辑',
+      'wf.ed.copy': '复制',
+      'wf.ed.delete': '删除',
+      'wf.ed.deleteConfirm': '确认删除 {name}',
+      'wf.ed.deleteHint': '会删除 {path}；若文件在 git 里可从 git 恢复',
+      'wf.ed.cancel': '取消',
+      'wf.ed.save': '保存',
+      'wf.ed.saving': '正在保存…',
+      'wf.ed.titleNew': '新建流程模板',
+      'wf.ed.titleEdit': '编辑 {name}',
+      'wf.ed.titleCopy': '复制为新模板',
+      'wf.ed.name': '模板名',
+      'wf.ed.description': '说明',
+      'wf.ed.stages': '阶段（最多 {n} 个）',
+      'wf.ed.addStage': '添加阶段',
+      'wf.ed.up': '上移',
+      'wf.ed.down': '下移',
+      'wf.ed.remove': '移除',
+      'wf.ed.id': '阶段 id',
+      'wf.ed.stageTitle': '标题',
+      'wf.ed.role': '角色',
+      'wf.ed.gate': '门禁',
+      'wf.ed.depth': '审查深度',
+      'wf.ed.readOnly': '只读（不分配写入范围）',
+      'wf.ed.customDeps': '自定义依赖（不勾选则依赖上一阶段）',
+      'wf.ed.instructions': '给该阶段 worker 的说明',
+      'wf.ed.preview': '预览',
+      'wf.ed.noCommands': '钩子命令与验证命令不能在看板里编辑，只能在插件配置里改',
+      'wf.ed.readOnlyNote': '编辑功能未开启（需打开 workflowEditor 开关，且只有 Lead 会话可编辑）',
+      'wf.ed.conflict': '文件已在别处被修改，请刷新流程库后再改',
+      'wf.ed.failed': '保存失败：{error}',
+      'wf.ed.err.name': '模板名只能用小写字母、数字和短横线，最长 40 个字符',
+      'wf.ed.err.count': '阶段数必须在 1 到 {n} 之间',
+      'wf.ed.err.id': '阶段 id「{id}」只能用小写字母、数字和短横线，最长 16 个字符',
+      'wf.ed.err.dup': '阶段 id「{id}」重复',
+      'wf.ed.err.dep': '阶段「{id}」依赖了不存在的阶段「{dep}」',
+      'wf.ed.err.self': '阶段「{id}」不能依赖自己',
+      'wf.ed.err.cycle': '阶段之间的依赖形成了环',
+      'wf.ed.err.role': '阶段「{id}」的角色只能用小写字母、数字和短横线',
       'wf.preset.rounds': '审查 ≤{n} 轮',
       'wf.preset.depth': '深度 {depth}',
       'wf.preset.bias': '思考 {bias}',
@@ -914,6 +954,46 @@ window.__ModuleLoader__.load({
       'wf.shadowed': 'config {names} shadowed by a project template of the same name',
       'wf.presets': 'Built-in presets',
       'wf.presetHint': 'Presets only tune review rounds, depth and thinking bias; they do not split stages',
+      'wf.ed.new': 'New template',
+      'wf.ed.edit': 'Edit',
+      'wf.ed.copy': 'Copy',
+      'wf.ed.delete': 'Delete',
+      'wf.ed.deleteConfirm': 'Confirm delete {name}',
+      'wf.ed.deleteHint': 'Deletes {path}; restore it from git if it was committed',
+      'wf.ed.cancel': 'Cancel',
+      'wf.ed.save': 'Save',
+      'wf.ed.saving': 'Saving…',
+      'wf.ed.titleNew': 'New workflow template',
+      'wf.ed.titleEdit': 'Edit {name}',
+      'wf.ed.titleCopy': 'Copy as a new template',
+      'wf.ed.name': 'Template name',
+      'wf.ed.description': 'Description',
+      'wf.ed.stages': 'Stages (at most {n})',
+      'wf.ed.addStage': 'Add stage',
+      'wf.ed.up': 'Up',
+      'wf.ed.down': 'Down',
+      'wf.ed.remove': 'Remove',
+      'wf.ed.id': 'Stage id',
+      'wf.ed.stageTitle': 'Title',
+      'wf.ed.role': 'Role',
+      'wf.ed.gate': 'Gate',
+      'wf.ed.depth': 'Review depth',
+      'wf.ed.readOnly': 'Read-only (no write scope)',
+      'wf.ed.customDeps': 'Custom dependencies (unchecked: the previous stage)',
+      'wf.ed.instructions': 'Instructions for this stage\'s worker',
+      'wf.ed.preview': 'Preview',
+      'wf.ed.noCommands': 'Hook and verify commands cannot be edited on the board; change them in the plugin config',
+      'wf.ed.readOnlyNote': 'Editing is off (turn on the workflowEditor switch; only the Lead session can edit)',
+      'wf.ed.conflict': 'The file was changed elsewhere; reload the library and edit again',
+      'wf.ed.failed': 'Save failed: {error}',
+      'wf.ed.err.name': 'Template names use lowercase letters, digits and hyphens, at most 40 characters',
+      'wf.ed.err.count': 'A template needs 1 to {n} stages',
+      'wf.ed.err.id': 'Stage id "{id}" must use lowercase letters, digits and hyphens, at most 16 characters',
+      'wf.ed.err.dup': 'Stage id "{id}" is repeated',
+      'wf.ed.err.dep': 'Stage "{id}" depends on unknown stage "{dep}"',
+      'wf.ed.err.self': 'Stage "{id}" cannot depend on itself',
+      'wf.ed.err.cycle': 'Stage dependencies form a cycle',
+      'wf.ed.err.role': 'The role of stage "{id}" must use lowercase letters, digits and hyphens',
       'wf.preset.rounds': '≤{n} review rounds',
       'wf.preset.depth': 'depth {depth}',
       'wf.preset.bias': 'thinking {bias}',
@@ -2486,7 +2566,18 @@ window.__ModuleLoader__.load({
 .atw-wf-card{display:flex;flex-direction:column;gap:6px;padding:9px 11px;border-radius:8px;background:color-mix(in oklab,var(--atw-fill) 55%,transparent)}
 .atw-wf-card-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;font-weight:600}
 .atw-wf-errors{margin:0;padding-left:18px;font-size:12px;color:var(--atw-error)}
-.atw-wf-actions{display:flex;gap:6px;align-items:center}
+.atw-wf-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.atw-wf-editor{display:flex;flex-direction:column;gap:10px;padding:11px;border-radius:8px;border:1px solid var(--atw-hairline-soft)}
+.atw-wf-field{display:flex;flex-direction:column;gap:3px;min-width:0;font-size:11px;color:var(--atw-muted)}
+.atw-wf-input{box-sizing:border-box;width:100%;min-height:30px;padding:5px 9px;border:1px solid var(--atw-hairline-soft);border-radius:6px;background:var(--atw-paper);color:var(--atw-ink);font:inherit;font-size:12px}
+.atw-wf-input:focus-visible{outline:none;border-color:var(--atw-hairline);box-shadow:0 0 0 1px var(--atw-hairline)}
+.atw-wf-textarea{min-height:52px;resize:vertical}
+.atw-wf-stage-edit{display:flex;flex-direction:column;gap:7px;padding:9px;border-radius:8px;background:color-mix(in oklab,var(--atw-fill) 55%,transparent)}
+.atw-wf-stage-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:7px}
+.atw-wf-check{display:flex;gap:5px;align-items:center;font-size:12px;color:var(--atw-ink)}
+.atw-wf-deps{display:flex;flex-wrap:wrap;gap:8px}
+.atw-btn--danger{background:color-mix(in oklab,var(--atw-error) 14%,var(--atw-paper));color:var(--atw-error)}
+.atw-wf-problems{margin:0;padding-left:18px;font-size:12px;color:var(--atw-warn)}
 .atw-eff-axis{display:flex;justify-content:space-between;color:var(--atw-muted);font-size:10px;font-variant-numeric:tabular-nums}
 .atw-eff-table{display:flex;flex-direction:column;min-width:0}
 .atw-eff-line{display:grid;grid-template-columns:minmax(96px,1.6fr) repeat(5,minmax(0,1fr));gap:12px;align-items:center;padding:7px 0;border-bottom:1px solid var(--atw-hairline-soft);font-size:13px;line-height:1.43}
@@ -5711,6 +5802,303 @@ window.__ModuleLoader__.load({
       return chips
     }
 
+    // ---------------------------------------------------------------------
+    // Workflow editor (docs/44 W4, ADR-036): create, copy, edit and delete
+    // project templates. Only template fields are editable (never hooks or
+    // verify commands); the Host validates again and writes atomically.
+    // ---------------------------------------------------------------------
+
+    const WORKFLOW_GATES = ['peer-review', 'host-verify', 'human', 'none']
+    const WORKFLOW_DEPTHS = ['auto', 'light', 'standard', 'deep']
+    const WORKFLOW_MAX_STAGES = 8
+    const WORKFLOW_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+    /** Monotonic key so stage rows keep their identity while ids are edited. */
+    let workflowStageSeq = 0
+
+    function draftStage(raw) {
+      workflowStageSeq += 1
+      const source = isRecord(raw) ? raw : {}
+      const stage = {}
+      for (const key of Object.keys(source)) stage[key] = source[key]
+      stage._key = 'st' + workflowStageSeq
+      return stage
+    }
+
+    /** @returns an editor draft from a catalogue entry (or a blank one). */
+    function makeWorkflowDraft(mode, entry) {
+      const doc = entry && isRecord(entry.document) ? entry.document : null
+      const stages = doc !== null && Array.isArray(doc.stages) ? doc.stages.filter(isRecord).map(draftStage) : [draftStage({ id: 'implement', title: 'Implement', gate: 'peer-review' })]
+      const baseName = entry ? str(entry.name) : ''
+      return {
+        mode,
+        name: mode === 'copy' ? (baseName + '-copy').slice(0, 40) : baseName,
+        hash: mode === 'edit' && entry && typeof entry.hash === 'string' ? entry.hash : null,
+        description: doc !== null ? str(doc.description) : '',
+        settings: doc !== null && isRecord(doc.settings) ? doc.settings : null,
+        stages,
+      }
+    }
+
+    /** @returns the stage dependencies as the Host will read them. */
+    function draftDeps(stages) {
+      return stages.map((stage, index) => (Array.isArray(stage.depends_on) ? stage.depends_on.map((dep) => str(dep)) : index === 0 ? [] : [str(stages[index - 1].id)]))
+    }
+
+    /** Live validation mirroring the Host's rules; the Host validates again on save. */
+    function workflowDraftProblems(tr, draft) {
+      const problems = []
+      if (draft.mode !== 'edit' && (!WORKFLOW_NAME_RE.test(draft.name) || draft.name.length > 40)) problems.push(tr('wf.ed.err.name'))
+      const stages = draft.stages
+      if (stages.length === 0 || stages.length > WORKFLOW_MAX_STAGES) problems.push(tr('wf.ed.err.count', { n: WORKFLOW_MAX_STAGES }))
+      const ids = stages.map((stage) => str(stage.id))
+      const seen = {}
+      ids.forEach((id, index) => {
+        if (!WORKFLOW_NAME_RE.test(id) || id.length > 16) problems.push(tr('wf.ed.err.id', { id }))
+        else if (seen[id]) problems.push(tr('wf.ed.err.dup', { id }))
+        seen[id] = true
+        const role = str(stages[index].role)
+        if (role !== '' && !WORKFLOW_NAME_RE.test(role)) problems.push(tr('wf.ed.err.role', { id }))
+      })
+      const deps = draftDeps(stages)
+      deps.forEach((list, index) => {
+        for (const dep of list) {
+          if (dep === ids[index]) problems.push(tr('wf.ed.err.self', { id: ids[index] }))
+          else if (!seen[dep]) problems.push(tr('wf.ed.err.dep', { id: ids[index], dep }))
+        }
+      })
+      if (workflowOrder(ids, deps) === null) problems.push(tr('wf.ed.err.cycle'))
+      return problems
+    }
+
+    /** @returns stage indexes in dependency order, or null on a cycle. */
+    function workflowOrder(ids, deps) {
+      const index = {}
+      ids.forEach((id, position) => {
+        index[id] = position
+      })
+      const mark = {}
+      const out = []
+      const visit = (position) => {
+        if (mark[position] === 2) return true
+        if (mark[position] === 1) return false
+        mark[position] = 1
+        for (const dep of deps[position]) if (Object.prototype.hasOwnProperty.call(index, dep) && !visit(index[dep])) return false
+        mark[position] = 2
+        out.push(position)
+        return true
+      }
+      for (let position = 0; position < ids.length; position += 1) if (!visit(position)) return null
+      return out
+    }
+
+    /** @returns the template body sent to the Host (editor-only keys removed). */
+    function draftDocument(draft) {
+      const doc = {}
+      if (draft.description.trim() !== '') doc.description = draft.description.trim()
+      if (draft.settings !== null) doc.settings = draft.settings
+      doc.stages = draft.stages.map((stage) => {
+        const out = {}
+        for (const key of Object.keys(stage)) if (key !== '_key' && stage[key] !== '' && stage[key] !== false) out[key] = stage[key]
+        return out
+      })
+      return doc
+    }
+
+    function editorField(label, control, key) {
+      return h('label', { key, className: 'atw-wf-field' }, label, control)
+    }
+
+    function textInput(value, onChange, extra) {
+      const props = { className: 'atw-wf-input', type: 'text', value, onChange: (event) => onChange(event && event.target ? str(event.target.value) : '') }
+      if (extra) for (const key of Object.keys(extra)) props[key] = extra[key]
+      return h('input', props)
+    }
+
+    function selectInput(value, options, labelOf, onChange) {
+      return h(
+        'select',
+        { className: 'atw-wf-input', value, onChange: (event) => onChange(event && event.target ? str(event.target.value) : value) },
+        options.map((option) => h('option', { key: option, value: option }, labelOf(option))),
+      )
+    }
+
+    function checkInput(checked, label, onChange, key) {
+      return h(
+        'label',
+        { key, className: 'atw-wf-check' },
+        h('input', { type: 'checkbox', checked, onChange: (event) => onChange(Boolean(event && event.target && event.target.checked)) }),
+        label,
+      )
+    }
+
+    function renderStageEditor(view, draft, stage, index) {
+      const tr = view.tr
+      const update = (patch) =>
+        view.actions.updateWorkflowDraft((current) => ({
+          ...current,
+          stages: current.stages.map((entry) => {
+            if (entry._key !== stage._key) return entry
+            const next = { ...entry }
+            for (const key of Object.keys(patch)) {
+              if (patch[key] === undefined) delete next[key]
+              else next[key] = patch[key]
+            }
+            return next
+          }),
+        }))
+      const move = (delta) =>
+        view.actions.updateWorkflowDraft((current) => {
+          const stages = current.stages.slice()
+          const from = stages.findIndex((entry) => entry._key === stage._key)
+          const to = from + delta
+          if (from < 0 || to < 0 || to >= stages.length) return current
+          const moved = stages.splice(from, 1)[0]
+          stages.splice(to, 0, moved)
+          return { ...current, stages }
+        })
+      const remove = () => view.actions.updateWorkflowDraft((current) => ({ ...current, stages: current.stages.filter((entry) => entry._key !== stage._key) }))
+      const custom = Array.isArray(stage.depends_on)
+      const others = draft.stages.filter((entry) => entry._key !== stage._key).map((entry) => str(entry.id)).filter((id) => id !== '')
+      const deps = custom ? stage.depends_on.map((dep) => str(dep)) : []
+      return h(
+        'div',
+        { key: stage._key, className: 'atw-wf-stage-edit', 'data-stage-index': index },
+        h(
+          'div',
+          { className: 'atw-wf-actions' },
+          h('span', { className: 'atw-wf-sub' }, String(index + 1) + '. ' + (str(stage.title) || str(stage.id) || '—')),
+          h('button', { key: 'up', className: 'atw-btn atw-btn--ghost', type: 'button', disabled: index === 0, onClick: () => move(-1) }, tr('wf.ed.up')),
+          h('button', { key: 'down', className: 'atw-btn atw-btn--ghost', type: 'button', disabled: index === draft.stages.length - 1, onClick: () => move(1) }, tr('wf.ed.down')),
+          h('button', { key: 'remove', className: 'atw-btn atw-btn--ghost', type: 'button', disabled: draft.stages.length <= 1, onClick: remove }, tr('wf.ed.remove')),
+        ),
+        h(
+          'div',
+          { className: 'atw-wf-stage-grid' },
+          editorField(tr('wf.ed.id'), textInput(str(stage.id), (value) => update({ id: value }), { maxLength: 16, 'data-field': 'id' }), 'id'),
+          editorField(tr('wf.ed.stageTitle'), textInput(str(stage.title), (value) => update({ title: value }), { maxLength: 60, 'data-field': 'title' }), 'title'),
+          editorField(tr('wf.ed.role'), textInput(str(stage.role), (value) => update({ role: value }), { maxLength: 40, placeholder: 'implementer', 'data-field': 'role' }), 'role'),
+          editorField(tr('wf.ed.gate'), selectInput(str(stage.gate, 'peer-review'), WORKFLOW_GATES, (gate) => tr('wf.gate.' + gate), (value) => update({ gate: value })), 'gate'),
+          editorField(tr('wf.ed.depth'), selectInput(str(stage.review_depth, 'auto'), WORKFLOW_DEPTHS, (depth) => depth, (value) => update({ review_depth: value === 'auto' ? undefined : value })), 'depth'),
+        ),
+        checkInput(stage.read_only === true, tr('wf.ed.readOnly'), (checked) => update({ read_only: checked ? true : undefined }), 'ro'),
+        checkInput(custom, tr('wf.ed.customDeps'), (checked) => update({ depends_on: checked ? (index === 0 ? [] : [str(draft.stages[index - 1].id)]) : undefined }), 'custom'),
+        custom
+          ? h(
+              'div',
+              { key: 'deps', className: 'atw-wf-deps' },
+              others.map((id) =>
+                checkInput(deps.indexOf(id) !== -1, id, (checked) => update({ depends_on: checked ? deps.concat([id]) : deps.filter((dep) => dep !== id) }), 'dep-' + id),
+              ),
+            )
+          : null,
+        editorField(
+          tr('wf.ed.instructions'),
+          h('textarea', {
+            className: 'atw-wf-input atw-wf-textarea',
+            value: str(stage.instructions),
+            maxLength: 1000,
+            onChange: (event) => update({ instructions: event && event.target ? str(event.target.value) : '' }),
+          }),
+          'instructions',
+        ),
+      )
+    }
+
+    function renderWorkflowEditor(view) {
+      const tr = view.tr
+      const draft = view.workflowDraft
+      const problems = workflowDraftProblems(tr, draft)
+      const saving = view.workflowSaveState !== null && view.workflowSaveState.busy === true
+      const title = draft.mode === 'edit' ? tr('wf.ed.titleEdit', { name: draft.name }) : draft.mode === 'copy' ? tr('wf.ed.titleCopy') : tr('wf.ed.titleNew')
+      const out = [
+        h('div', { key: 'head', className: 'atw-wf-card-head' }, title),
+        h('div', { key: 'nocmd', className: 'atw-muted' }, tr('wf.ed.noCommands')),
+      ]
+      if (draft.mode !== 'edit') {
+        out.push(editorField(tr('wf.ed.name'), textInput(draft.name, (value) => view.actions.updateWorkflowDraft((current) => ({ ...current, name: value })), { maxLength: 40, 'data-field': 'name' }), 'name'))
+      }
+      out.push(
+        editorField(
+          tr('wf.ed.description'),
+          h('textarea', {
+            className: 'atw-wf-input atw-wf-textarea',
+            value: draft.description,
+            maxLength: 400,
+            onChange: (event) => view.actions.updateWorkflowDraft((current) => ({ ...current, description: event && event.target ? str(event.target.value) : '' })),
+          }),
+          'description',
+        ),
+      )
+      out.push(h('div', { key: 'ssub', className: 'atw-wf-sub' }, tr('wf.ed.stages', { n: WORKFLOW_MAX_STAGES })))
+      draft.stages.forEach((stage, index) => out.push(renderStageEditor(view, draft, stage, index)))
+      out.push(
+        h(
+          'div',
+          { key: 'add', className: 'atw-wf-actions' },
+          h(
+            'button',
+            {
+              className: 'atw-btn atw-btn--ghost',
+              type: 'button',
+              disabled: draft.stages.length >= WORKFLOW_MAX_STAGES,
+              onClick: () => view.actions.updateWorkflowDraft((current) => ({ ...current, stages: current.stages.concat([draftStage({ id: 'stage-' + (current.stages.length + 1), gate: 'peer-review' })]) })),
+            },
+            tr('wf.ed.addStage'),
+          ),
+        ),
+      )
+      if (problems.length > 0) {
+        out.push(h('ul', { key: 'problems', className: 'atw-wf-problems' }, problems.map((problem, index) => h('li', { key: index }, problem))))
+      } else {
+        const ids = draft.stages.map((stage) => str(stage.id))
+        const deps = draftDeps(draft.stages)
+        const order = workflowOrder(ids, deps) || []
+        const preview = order.map((position) => ({ id: ids[position], title: str(draft.stages[position].title, ids[position]), role: str(draft.stages[position].role, 'implementer'), gate: str(draft.stages[position].gate, 'peer-review'), dependsOn: deps[position], readOnly: draft.stages[position].read_only === true, counts: null }))
+        out.push(h('div', { key: 'psub', className: 'atw-wf-sub' }, tr('wf.ed.preview')))
+        out.push(renderPipeline(tr, preview, 'draft-pipe'))
+      }
+      const saveState = view.workflowSaveState
+      if (saveState !== null && saveState.busy !== true) {
+        const message = saveState.conflict === true ? tr('wf.ed.conflict') : tr('wf.ed.failed', { error: str(saveState.error) })
+        out.push(h('div', { key: 'saveerr', className: 'atw-wf-save-error atw-muted' }, message))
+        const errors = Array.isArray(saveState.errors) ? saveState.errors : []
+        if (errors.length > 0) out.push(h('ul', { key: 'hosterrs', className: 'atw-wf-errors' }, errors.map((entry, index) => h('li', { key: index }, str(entry)))))
+      }
+      out.push(
+        h(
+          'div',
+          { key: 'actions', className: 'atw-wf-actions' },
+          h('button', { key: 'save', className: 'atw-btn atw-btn--primary', type: 'button', disabled: problems.length > 0 || saving, onClick: view.actions.saveWorkflowDraft }, saving ? tr('wf.ed.saving') : tr('wf.ed.save')),
+          h('button', { key: 'cancel', className: 'atw-btn atw-btn--ghost', type: 'button', onClick: view.actions.cancelWorkflowDraft }, tr('wf.ed.cancel')),
+        ),
+      )
+      return h('div', { key: 'editor', className: 'atw-wf-editor' }, out)
+    }
+
+    /** @returns the edit/copy/delete controls for one catalogue entry. */
+    function templateControls(view, template) {
+      const tr = view.tr
+      const name = str(template.name)
+      const project = template.source === 'project' && typeof template.hash === 'string'
+      const hasDoc = isRecord(template.document)
+      if (view.workflowDeleteArm === name && project) {
+        return h(
+          'div',
+          { key: 'ctl', className: 'atw-wf-actions' },
+          h('span', { key: 'hint', className: 'atw-muted' }, tr('wf.ed.deleteHint', { path: str(template.path) })),
+          h('button', { key: 'confirm', className: 'atw-btn atw-btn--danger', type: 'button', onClick: () => view.actions.deleteWorkflowTemplate(template) }, tr('wf.ed.deleteConfirm', { name })),
+          h('button', { key: 'cancel', className: 'atw-btn atw-btn--ghost', type: 'button', onClick: () => view.actions.armWorkflowDelete(null) }, tr('wf.ed.cancel')),
+        )
+      }
+      return h(
+        'div',
+        { key: 'ctl', className: 'atw-wf-actions' },
+        project && hasDoc ? h('button', { key: 'edit', className: 'atw-btn atw-btn--ghost', type: 'button', onClick: () => view.actions.openWorkflowDraft('edit', template) }, tr('wf.ed.edit')) : null,
+        hasDoc ? h('button', { key: 'copy', className: 'atw-btn atw-btn--ghost', type: 'button', onClick: () => view.actions.openWorkflowDraft('copy', template) }, tr('wf.ed.copy')) : null,
+        project ? h('button', { key: 'delete', className: 'atw-btn atw-btn--ghost', type: 'button', onClick: () => view.actions.armWorkflowDelete(name) }, tr('wf.ed.delete')) : null,
+      )
+    }
+
     function renderWorkflowLibrary(view) {
       const tr = view.tr
       const lib = view.workflowLibrary
@@ -5729,6 +6117,24 @@ window.__ModuleLoader__.load({
         return h('div', { key: 'lib', className: 'atw-wf-lib' }, out)
       }
       if (lib.enabled !== true) out.push(h('div', { key: 'off', className: 'atw-wf-disabled atw-muted' }, tr('wf.disabled')))
+      const editable = lib.editable === true
+      if (editable && view.workflowDraft !== null) {
+        out.push(renderWorkflowEditor(view))
+        return h('div', { key: 'lib', className: 'atw-wf-lib' }, out)
+      }
+      if (editable) {
+        out.push(
+          h(
+            'div',
+            { key: 'new', className: 'atw-wf-actions' },
+            h('button', { className: 'atw-btn', type: 'button', onClick: () => view.actions.openWorkflowDraft('create', null) }, tr('wf.ed.new')),
+          ),
+        )
+        const saveState = view.workflowSaveState
+        if (saveState !== null && saveState.busy !== true) out.push(h('div', { key: 'delerr', className: 'atw-wf-save-error atw-muted' }, saveState.conflict === true ? tr('wf.ed.conflict') : tr('wf.ed.failed', { error: str(saveState.error) })))
+      } else {
+        out.push(h('div', { key: 'ro', className: 'atw-wf-readonly atw-muted' }, tr('wf.ed.readOnlyNote')))
+      }
       out.push(h('div', { key: 'tsub', className: 'atw-wf-sub' }, tr('wf.templates')))
       const templates = (Array.isArray(lib.templates) ? lib.templates : []).filter(isRecord)
       if (templates.length === 0) out.push(h('div', { key: 'none', className: 'atw-muted' }, tr('wf.noTemplates')))
@@ -5749,6 +6155,7 @@ window.__ModuleLoader__.load({
             ),
             str(template.description) !== '' ? h('div', { key: 'desc', className: 'atw-muted' }, str(template.description)) : null,
             valid ? renderPipeline(tr, workflowStages(template.stages), 'pipe-' + name) : h('ul', { key: 'errs', className: 'atw-wf-errors' }, errors.map((entry, index) => h('li', { key: index }, entry))),
+            editable ? templateControls(view, template) : null,
           ),
         )
       }
@@ -5914,6 +6321,12 @@ window.__ModuleLoader__.load({
       const [workflowLibrary, setWorkflowLibrary] = React.useState(null)
       const [workflowLibraryError, setWorkflowLibraryError] = React.useState(null)
       const [workflowLibraryReload, setWorkflowLibraryReload] = React.useState(0)
+      /** Workflow editor (docs/44 W4): the open draft, the last save/delete outcome, the armed delete. */
+      const [workflowDraft, setWorkflowDraft] = React.useState(null)
+      const [workflowSaveState, setWorkflowSaveState] = React.useState(null)
+      const [workflowDeleteArm, setWorkflowDeleteArm] = React.useState(null)
+      /** Guards against a second POST while one editor write is in flight. */
+      const workflowWriteRef = React.useRef(false)
       /** Flow map zoom (CSS zoom keeps the scrollbars honest). */
       const [flowZoom, setFlowZoom] = React.useState(1)
 
@@ -6225,7 +6638,68 @@ window.__ModuleLoader__.load({
         }
       }, [workflowLibraryOpen, workflowLibraryReload, sessionId])
 
+      /** POST one editor change; success closes the editor and reloads the catalogue. */
+      const postWorkflowEdit = (payload) => {
+        if (workflowWriteRef.current || sessionId === '') return
+        workflowWriteRef.current = true
+        setWorkflowSaveState({ busy: true })
+        fetch(WORKFLOWS_PATH + '?session=' + encodeURIComponent(sessionId), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { accept: 'application/json', 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        })
+          .then((response) => {
+            if (!response) throw new Error('workflow editor unavailable')
+            const status = response.status !== undefined ? response.status : 200
+            return response.json().then(
+              (data) => ({ status, ok: response.ok === true, data }),
+              () => ({ status, ok: false, data: null }),
+            )
+          })
+          .then((result) => {
+            workflowWriteRef.current = false
+            if (result.ok && isRecord(result.data) && result.data.ok === true) {
+              setWorkflowSaveState(null)
+              setWorkflowDraft(null)
+              setWorkflowDeleteArm(null)
+              setWorkflowLibraryReload((value) => value + 1)
+              return
+            }
+            const data = isRecord(result.data) ? result.data : {}
+            setWorkflowDeleteArm(null)
+            setWorkflowSaveState({ busy: false, conflict: result.status === 409, error: str(data.error, 'HTTP ' + String(result.status)), errors: Array.isArray(data.errors) ? data.errors.slice(0, 12) : [] })
+          })
+          .catch((cause) => {
+            workflowWriteRef.current = false
+            setWorkflowSaveState({ busy: false, conflict: false, error: messageOf(cause), errors: [] })
+          })
+      }
+
       const actions = {
+        openWorkflowDraft: (mode, entry) => {
+          setWorkflowSaveState(null)
+          setWorkflowDeleteArm(null)
+          setWorkflowDraft(makeWorkflowDraft(mode, entry))
+        },
+        updateWorkflowDraft: (fn) => setWorkflowDraft((current) => (current === null ? null : fn(current))),
+        cancelWorkflowDraft: () => {
+          setWorkflowDraft(null)
+          setWorkflowSaveState(null)
+        },
+        saveWorkflowDraft: () => {
+          if (workflowDraft === null) return
+          if (workflowDraftProblems(tr, workflowDraft).length > 0) return
+          postWorkflowEdit({ action: 'save', name: workflowDraft.name, expectedHash: workflowDraft.hash, template: draftDocument(workflowDraft) })
+        },
+        armWorkflowDelete: (name) => {
+          setWorkflowSaveState(null)
+          setWorkflowDeleteArm(name)
+        },
+        deleteWorkflowTemplate: (template) => {
+          if (!isRecord(template) || workflowDeleteArm !== str(template.name)) return
+          postWorkflowEdit({ action: 'delete', name: str(template.name), expectedHash: template.hash })
+        },
         toggleWorkflowLibrary: () => setWorkflowLibraryOpen((value) => !value),
         reloadWorkflowLibrary: () => setWorkflowLibraryReload((value) => value + 1),
         refresh: () => {
@@ -6411,6 +6885,9 @@ window.__ModuleLoader__.load({
         workflowLibraryOpen,
         workflowLibrary,
         workflowLibraryError,
+        workflowDraft,
+        workflowSaveState,
+        workflowDeleteArm,
         copiedPath,
         lastUpdated,
         error,

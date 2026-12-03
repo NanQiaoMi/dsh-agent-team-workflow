@@ -318,7 +318,7 @@ test('applies workflow tools and prompt inputs only to Team members', () => {
     assert.deepEqual(snapshotRoute.methods, ['GET'])
     assert.deepEqual(memberRoute.methods, ['GET', 'POST'])
     const workflowRoute = harness.routes.find((route) => route.path === '/api/agent-team-workflow.workflows')
-    assert.deepEqual(workflowRoute?.methods, ['GET'], 'the workflow catalogue is read-only (docs/44 W3)')
+    assert.deepEqual(workflowRoute?.methods, ['GET', 'POST'], 'the workflow catalogue reads (W3) and takes guarded editor writes (W4)')
   })
 })
 

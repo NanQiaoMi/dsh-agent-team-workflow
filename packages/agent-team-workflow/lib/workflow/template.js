@@ -220,3 +220,47 @@ export function expandWorkflowTemplate(template, items) {
   }
   return { items: expanded, settings: { ...template.settings } }
 }
+
+/** Keys a template file may carry; anything else (hooks, verify commands, …) is refused by the editor. */
+export const WORKFLOW_TEMPLATE_KEYS = Object.freeze(['description', 'settings', 'stages'])
+/** Keys one stage may carry, with the same text limits `readStage` applies. */
+export const WORKFLOW_STAGE_KEYS = Object.freeze(['id', 'title', 'role', 'owner', 'gate', 'reviewers', 'review_depth', 'complexity', 'depends_on', 'read_only', 'instructions', 'definition_of_done'])
+const STAGE_TEXT_LIMITS = { id: 16, title: 60, role: 40, owner: 40, gate: 16, review_depth: 16, complexity: 16, instructions: 1000 }
+const STAGE_LIST_LIMITS = { reviewers: [40, 4], depends_on: [16, MAX_WORKFLOW_STAGES], definition_of_done: [300, 8] }
+
+/**
+ * Reduce a template to exactly the keys a template file may hold, keeping the
+ * author's shape (an absent `depends_on` stays absent, so the default chain
+ * still follows stage order). Unknown keys are reported, never copied.
+ * @param raw - a template object (from the board editor or a file).
+ * @returns `{ document, errors }`; `document` is null when `raw` is not an object.
+ */
+export function canonicalTemplateDocument(raw) {
+  const errors = []
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { document: null, errors: ['a workflow template must be a JSON object'] }
+  for (const key of Object.keys(raw)) if (!WORKFLOW_TEMPLATE_KEYS.includes(key)) errors.push(`"${key}" is not a template field (allowed: ${WORKFLOW_TEMPLATE_KEYS.join(', ')})`)
+  const document = {}
+  const description = text(raw.description, 400)
+  if (description) document.description = description
+  if (raw.settings !== undefined) document.settings = raw.settings !== null && typeof raw.settings === 'object' && !Array.isArray(raw.settings) ? { ...raw.settings } : raw.settings
+  const stages = Array.isArray(raw.stages) ? raw.stages : []
+  document.stages = stages.map((stage, index) => {
+    if (stage === null || typeof stage !== 'object' || Array.isArray(stage)) return stage
+    const out = {}
+    for (const key of Object.keys(stage)) if (!WORKFLOW_STAGE_KEYS.includes(key)) errors.push(`stages[${index}]."${key}" is not a stage field`)
+    for (const key of WORKFLOW_STAGE_KEYS) {
+      const value = stage[key]
+      if (value === undefined || value === null) continue
+      if (key in STAGE_TEXT_LIMITS) {
+        const clipped = text(value, STAGE_TEXT_LIMITS[key])
+        if (clipped) out[key] = clipped
+      } else if (key in STAGE_LIST_LIMITS) {
+        out[key] = textList(value, ...STAGE_LIST_LIMITS[key])
+      } else if (key === 'read_only') {
+        if (value === true) out.read_only = true
+      }
+    }
+    return out
+  })
+  return { document, errors }
+}

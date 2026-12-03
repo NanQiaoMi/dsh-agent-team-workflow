@@ -364,3 +364,29 @@ This file records key architectural choices and trade-offs across the repository
   - Presets are listed next to templates, not converted into templates (still the ADR-033 deviation).
   - No editing; W4 adds a guarded POST on this route and must still never write hooks or verify commands.
 - **Evidence**: `test/workflow-view.test.mjs` (run progress fold, malformed input, row cap, catalogue ordering/invalid/shadowed, preset copies, route method/session/live/membership/304) and four mount tests in `test/client.contract.test.mjs` (empty note without fetching, dependency columns and progress colors, library fetched once and on reload, fetch failure). No performance claim is made.
+
+## ADR-036: Board Workflow Template Editor (`workflowEditor`, docs/44 W4)
+
+- **Context**: ADR-035 (W3) shows templates read-only. docs/44 W4 asks for editing on the board, and D4 sets the boundary: an authenticated route, writes only under `.agentteam/workflows/`, a file-name whitelist, server-side schema validation, a size cap, atomic writes, and no editing of hook or verify commands. This is the first place the board writes files, so it is treated as a security change.
+- **Decision**:
+  - **Switch**: plugin-level `workflowEditor` (default `false`). While off, POST answers 403 and the catalogue reports `editable: false`.
+  - **Who**: only the Team's root session (the Lead's own conversation, `membership.root === agent`). Member boards stay read-only, so a worker cannot rewrite the rules of the run it is in.
+  - **Route**: `POST /api/agent-team-workflow.workflows?session=` with `{ action: 'save' | 'delete', name, template?, expectedHash }`. The body is capped at 64 KB. Errors map to 422 (invalid, with every reason), 409 (conflict), 404, and 403 (switch, caller, unsafe path).
+  - **Write path** (`lib/workflow-editor.js`, the only board write):
+    - The name is checked against the lower-kebab-case whitelist before any path is built, and the target is always `<artifactRoot>/workflows/<name>.json`.
+    - The workflows directory must be a real directory and the target a regular file. Symlinks are refused, so a write cannot be redirected.
+    - `canonicalTemplateDocument` (pure, `lib/workflow/template.js`) keeps only template keys (`description`, `settings`, `stages`) and stage keys, and clips text to the plan-time limits. Unknown keys are reported and refused, so hooks, verify commands and any other field cannot enter. `settings` stays limited to the five overridable knobs by `normalizeWorkflowTemplate`, which validates the document exactly as `team_flow_plan` will.
+    - The serialized body is capped at 32 KB and written to a random temporary file in the same directory, then moved into place. Create uses `link` (never overwrites); on file systems without hard links it falls back to an exclusive `wx` create. Update uses `rename`.
+    - **Optimistic concurrency**: the catalogue returns each project file's content hash. Create requires the file to be absent; update and delete require the current hash. An edit made in an editor or by git is never overwritten, and an unparseable file can still be replaced or deleted by its hash.
+  - **Board** (`client.js`): "New template", "Copy" (any template, including config ones, which become project templates), "Edit" and "Delete" (project only). Delete needs a second click that shows the file path. The editor covers name (new / copy only), description, and per stage id, title, role, gate, review depth, read-only, custom or default dependency, and instructions. Stages move with Up / Down; drag was replaced with the user's approval. Other stage fields in the file (owner, reviewers, definition_of_done, complexity) and `settings` are preserved untouched. Validation is live and mirrors the Host rules, the preview pipeline uses the W3 drawing, and Host errors are listed on failure.
+- **Security review** (done in this PR):
+  - Path traversal is blocked by the name whitelist; symlink redirection by `lstat` checks; command injection by the field whitelist (template files have no command fields at all).
+  - Clobbering is prevented by exclusive create plus hash checks; partial files by temporary file plus rename; oversized input by the 64 KB body and 32 KB file caps.
+  - **Residual risks**:
+    - (1) The check-then-rename window on update is not locked. A concurrent writer between the hash check and the rename can be overwritten. Only local processes can do that, and they already have file access.
+    - (2) "Lead-only" restricts which board can write. It is not a boundary against the user: Connection's Fetch fence authenticates the app's browser principal, and agents have no access to it.
+    - (3) Error messages carry absolute paths to the user's own board.
+    - (4) Stage `instructions` reach worker prompts. They are written by the user through the Lead's board, the same trust level as typing them to the Lead.
+- **Rationale**: one small write module with every rule in one place is easier to review than spreading checks over the route. Reusing the plan-time validator means the board can only save what a run would accept.
+- **Trade-off / limits**: renaming a template is "copy + delete". Settings are not editable on the board (preserved as-is). Conditional branches remain out of scope (ADR-033).
+- **Evidence**: `test/workflow-editor.test.mjs` (canonical document, atomic create with no leftovers, no-clobber and hash-checked update/delete, unparseable file replacement, name/field/validation refusal without touching disk, symlinked directory and file refused, switch / Lead-only / status mapping / body cap) and five mount tests in `test/client.contract.test.mjs` (read-only note, per-source controls, live validation + reorder + saved body, hash + conflict, two-step delete). No performance claim is made.

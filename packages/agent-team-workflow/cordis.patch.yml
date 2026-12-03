@@ -112,6 +112,9 @@
         # item through the template's stages. Off by default; project files in
         # .agentteam/workflows/<name>.json win over templates defined here.
         customWorkflows: false
+        # Board workflow editor (ADR-036): the Lead session may save/delete project templates
+        # from the board. Off by default; hooks and verify commands are never editable there.
+        workflowEditor: false
         workflows: {}
         # Plan-first workflow: items must submit a short plan before reporting.
         planFirst: false

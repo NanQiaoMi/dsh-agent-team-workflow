@@ -15,7 +15,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
 └── packages/
     ├── agent-team-workflow/        # Core multi-agent workflow plugin (@local/dsh-agent-team-workflow)
     │   ├── index.js                # Cordis plugin entrypoint, lifecycle, tool/prompt/sandbox wiring
-    │   ├── client.js               # Live dashboard webview bundle incl. efficiency & workflow views (ADR-034/035; must obey zero-require sandbox)
+    │   ├── client.js               # Live dashboard webview bundle incl. efficiency & workflow views + template editor (ADR-034/035/036; must obey zero-require sandbox)
     │   ├── cordis.patch.yml        # Default deployment patch overrides
     │   ├── bench/
     │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check)
@@ -59,7 +59,8 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── dashboard/          # Domain dashboard submodules (shared, items-and-git, collaboration, efficiency, workflow, snapshot)
     │   │   ├── dashboard-route.js  # Authenticated Connection route for dashboard state
     │   │   ├── member-route.js     # Authenticated Connection route for member transcript/view
-    │   │   ├── workflow-route.js   # Authenticated read-only workflow catalogue route: templates + presets (ADR-035)
+    │   │   ├── workflow-route.js   # Authenticated workflow catalogue route: GET templates + presets (ADR-035), Lead-only guarded POST save/delete (ADR-036)
+    │   │   ├── workflow-editor.js  # The board's only file-write path: whitelisted, validated, symlink-refusing, hash-checked atomic template save/delete (ADR-036)
     │   │   ├── git.js              # Thin barrel facade over lib/git/*.js (repo, PR, worktree)
     │   │   ├── git/                # repo.js, pr.js, worktree.js, core.js (shared helpers)
     │   │   ├── devkit.js           # Project devkit scanning & test command discovery (stub generation re-exported)
@@ -70,7 +71,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── member-role.js      # Single effective-role resolver (policy, tool matrix, thinking routing; ADR-027)
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 48 Node test suites (*.test.mjs)
+    │   └── test/                   # 49 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)

@@ -10,11 +10,12 @@
  * catalogue the board's workflow view shows (docs/44 W3, ADR-035).
  */
 
+import { createHash } from 'node:crypto'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { WORKFLOW_PRESETS, WORKFLOW_PRESET_NAMES } from './config.js'
-import { isWorkflowName, normalizeWorkflowTemplate } from './workflow/template.js'
+import { canonicalTemplateDocument, isWorkflowName, normalizeWorkflowTemplate } from './workflow/template.js'
 
 /** Directory under the artifact root that holds project templates. */
 export const WORKFLOW_DIR = 'workflows'
@@ -27,8 +28,23 @@ export function workflowTemplatePath(artifactRoot, name) {
   return join(artifactRoot, WORKFLOW_DIR, `${name}.json`)
 }
 
+/** @returns the content hash the editor uses to detect a file changed elsewhere (docs/44 W4). */
+export function templateBodyHash(body) {
+  return createHash('sha256').update(body).digest('hex').slice(0, 32)
+}
+
 /** Read one project template file; null when it does not exist. */
 async function readProjectTemplate(path) {
+  const file = await readProjectTemplateFile(path)
+  return file === null ? null : file.raw
+}
+
+/**
+ * Read one project template file with its content hash.
+ * @returns `{ raw, hash }`, or null when the file does not exist.
+ * @throws when it is unreadable, too large, or not JSON (the error carries `hash` when the body was read).
+ */
+export async function readProjectTemplateFile(path) {
   let body
   try {
     body = await readFile(path, 'utf8')
@@ -38,9 +54,9 @@ async function readProjectTemplate(path) {
   }
   if (Buffer.byteLength(body, 'utf8') > MAX_TEMPLATE_BYTES) throw new Error(`workflow template ${path} is larger than ${MAX_TEMPLATE_BYTES} bytes`)
   try {
-    return JSON.parse(body)
+    return { raw: JSON.parse(body), hash: templateBodyHash(body) }
   } catch (error) {
-    throw new Error(`workflow template ${path} is not valid JSON: ${error?.message ?? error}`)
+    throw Object.assign(new Error(`workflow template ${path} is not valid JSON: ${error?.message ?? error}`), { hash: templateBodyHash(body) })
   }
 }
 
@@ -83,14 +99,21 @@ export async function loadWorkflowTemplate({ name, settings, artifactRoot }) {
 /** Most templates listed per source (the board shows a short catalogue). */
 export const MAX_LISTED_TEMPLATES = 32
 
-/** @returns the board summary of one template (or of its validation errors). */
-function summarize(name, source, raw, path) {
+/**
+ * @returns the board summary of one template (or of its validation errors).
+ * `document` is the whitelisted file shape the editor starts from; `hash` is
+ * the project file's content hash (null for config entries).
+ */
+function summarize(name, source, raw, path, hash = null) {
   const { template, errors } = normalizeWorkflowTemplate(raw, name)
-  if (template === null) return { name, source, path, valid: false, description: '', settings: {}, stages: [], errors: errors.slice(0, 8) }
+  const { document } = canonicalTemplateDocument(raw)
+  if (template === null) return { name, source, path, hash, document, valid: false, description: '', settings: {}, stages: [], errors: errors.slice(0, 8) }
   return {
     name,
     source,
     path,
+    hash,
+    document,
     valid: true,
     description: template.description,
     settings: template.settings,
@@ -128,16 +151,16 @@ export async function listWorkflowTemplates({ settings, artifactRoot }) {
   if (typeof artifactRoot === 'string' && artifactRoot.length > 0) {
     for (const name of await projectTemplateNames(artifactRoot)) {
       const path = workflowTemplatePath(artifactRoot, name)
-      let raw
+      let file
       try {
-        raw = await readProjectTemplate(path)
+        file = await readProjectTemplateFile(path)
       } catch (error) {
-        templates.push({ name, source: 'project', path, valid: false, description: '', settings: {}, stages: [], errors: [error?.message ?? String(error)] })
+        templates.push({ name, source: 'project', path, hash: error?.hash ?? null, document: null, valid: false, description: '', settings: {}, stages: [], errors: [error?.message ?? String(error)] })
         seen.add(name)
         continue
       }
-      if (raw === null) continue
-      templates.push(summarize(name, 'project', raw, path))
+      if (file === null) continue
+      templates.push(summarize(name, 'project', file.raw, path, file.hash))
       seen.add(name)
     }
   }
