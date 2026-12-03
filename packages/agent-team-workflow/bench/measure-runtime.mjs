@@ -33,6 +33,7 @@ import * as G from '../lib/git.js'
 import { verifyWithCache } from '../lib/verify-cache.js'
 import * as W from '../lib/workflow.js'
 import { autoMergeApprovedWorktree, createApprovalMergeContext, provisionWorktrees } from '../lib/worktree-manager.js'
+import { mountClient } from './client-harness.mjs'
 
 const CHECK = process.argv.includes('--check')
 const WRITE = process.argv.includes('--write')
@@ -41,6 +42,10 @@ const NOW = '2026-11-29T00:00:00.000Z'
 // docs/44 P-a ceilings: measured 100,500 B (snapshot) / 10,931 B (efficiency) + ~25% headroom.
 const SNAPSHOT_BYTES_BUDGET = 125_000
 const EFFICIENCY_BYTES_BUDGET = 14_000
+// docs/45 P-b ceiling: measured 1,805 (finalized) / 1,832 (live) elements per board render + ~25% headroom.
+const CLIENT_RENDER_ELEMENTS_BUDGET = 2_300
+/** Panels a full 50-item board must render; their absence means an error card, not a cheaper board. */
+const CLIENT_REQUIRED_PANELS = ['atw-panel--flow', 'atw-panel--topo', 'atw-eff', 'atw-panel--events']
 
 /** Run one child process and normalize its result. */
 function realExec(file, args, options = {}) {
@@ -628,12 +633,72 @@ function scenarioBoardSnapshot() {
     efficiency = buildEfficiency(state, { now: state.finalizedAt, routing })
     efficiencyTimes.push(performance.now() - started)
   }
+  // A live variant of the same board: the last two waves still in flight and a
+  // populated roster, so the running-only panels render too (docs/45 P-b).
+  const live = structuredClone(state)
+  live.finalizedAt = null
+  live.phase = 'executing'
+  live.items.forEach((item, index) => {
+    if (index < 40) return
+    item.status = index < 45 ? W.ITEM_STATUS.IN_REVIEW : W.ITEM_STATUS.RUNNING
+    item.approvedAt = null
+    item.approvedBy = null
+    if (index >= 45) { item.reportedAt = null; item.report = null; item.reviews = []; item.reviewSeq = 0 }
+  })
+  const liveNow = at(60 + 9 * 300 + 120)
+  const roster = [
+    { name: 'lead', role: 'lead', status: 'running' },
+    ...Array.from({ length: 4 }, (_, i) => ({ name: `worker-${i + 1}`, role: 'implementer', status: i < 2 ? 'running' : 'inactive' })),
+    ...Array.from({ length: 3 }, (_, i) => ({ name: `rev-${i + 1}`, role: 'reviewer', status: i === 0 ? 'running' : 'inactive' })),
+  ]
+  const liveSnapshot = buildSnapshot({ ...input, state: live, team: { me: { name: 'lead', role: 'lead' }, members: roster, tasks: [] }, now: liveNow })
   return {
+    snapshot,
+    liveSnapshot,
     snapshotBytes: Buffer.byteLength(JSON.stringify(snapshot), 'utf8'),
     efficiencyBytes: Buffer.byteLength(JSON.stringify(efficiency), 'utf8'),
     criticalPathItems: efficiency.criticalPath.items.length,
     snapshotMs: median(snapshotTimes),
     efficiencyMs: median(efficiencyTimes),
+  }
+}
+
+/**
+ * Board webview render (docs/45 P-b): mount `client.js` on a settled snapshot
+ * and re-render it as React would on each poll that delivers a changed board.
+ * Element count is deterministic (gated); wall time is info only (ADR-008).
+ */
+/** Every `className` in a stub element tree. */
+function collectClassNames(node, found = []) {
+  if (node === null || typeof node !== 'object') return found
+  if (Array.isArray(node)) {
+    for (const child of node) collectClassNames(child, found)
+    return found
+  }
+  if (typeof node.props?.className === 'string') found.push(node.props.className)
+  collectClassNames(node.children, found)
+  return found
+}
+
+async function scenarioClientRender(snapshot) {
+  const board = await mountClient(snapshot)
+  try {
+    for (let warm = 0; warm < 5; warm += 1) board.render()
+    const samples = []
+    let elements = 0
+    let tree = null
+    for (let round = 0; round < 20; round += 1) {
+      const result = board.render()
+      samples.push(result.ms)
+      elements = result.elements
+      tree = result.tree
+    }
+    const classes = new Set(collectClassNames(tree))
+    const missing = CLIENT_REQUIRED_PANELS.filter((panel) => ![...classes].some((name) => name.split(' ').includes(panel)))
+    if (missing.length > 0) throw new Error(`client render bench: board is missing ${missing.join(', ')}; it rendered an error state`)
+    return { elements, ms: median(samples) }
+  } finally {
+    board.dispose()
   }
 }
 
@@ -746,6 +811,13 @@ addRow('dashboard.efficiency.bytes.50-items', board.efficiencyBytes, 'B', EFFICI
 addRow('dashboard.efficiency.critical-path.50-items', board.criticalPathItems, 'items', 10, 10)
 addRow('dashboard.snapshot-ms.50-items', Math.round(board.snapshotMs * 10) / 10, 'ms', null)
 addRow('dashboard.efficiency-ms.50-items', Math.round(board.efficiencyMs * 100) / 100, 'ms', null)
+
+const clientDone = await scenarioClientRender(board.snapshot)
+const clientLive = await scenarioClientRender(board.liveSnapshot)
+addRow('client.render.elements.50-items-done', clientDone.elements, 'elems', CLIENT_RENDER_ELEMENTS_BUDGET)
+addRow('client.render.elements.50-items-live', clientLive.elements, 'elems', CLIENT_RENDER_ELEMENTS_BUDGET)
+addRow('client.render-ms.50-items-done', Math.round(clientDone.ms * 100) / 100, 'ms', null)
+addRow('client.render-ms.50-items-live', Math.round(clientLive.ms * 100) / 100, 'ms', null)
 
 const transcript = await scenarioTranscriptTail()
 addRow('transcript.tail-scan.5000-events', transcript.indexReads, 'reads', 50, 40)
