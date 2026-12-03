@@ -410,6 +410,47 @@ window.__ModuleLoader__.load({
       'board.relPass': '通过',
       'board.relFail': '失败',
       'board.relSkipped': '未配置',
+      'eff.title': '效率',
+      'eff.empty': '暂无效率数据（还没有运行，或已关闭 boardEfficiency 开关）',
+      'eff.running': '运行中 · 已用 {wall}',
+      'eff.finished': '已结束 · 总耗时 {wall}',
+      'eff.bottleneck': '{phase}占 {share}，是最大瓶颈',
+      'eff.noBottleneck': '还没有可拆分的耗时',
+      'eff.split': '耗时拆分（沿关键路径，六段合计 = 总耗时）',
+      'eff.phase.plan': '规划',
+      'eff.phase.wait': '等待',
+      'eff.phase.implement': '实现',
+      'eff.phase.review': '审查',
+      'eff.phase.rework': '返工',
+      'eff.phase.finalize': '收尾',
+      'eff.timeline': '成员时间线',
+      'eff.timelineHint': '条内各阶段按时长依次排列（不代表真实先后）',
+      'eff.critical': '关键路径 {n} 项 · {ms}',
+      'eff.criticalLegend': '关键路径',
+      'eff.runningLegend': '进行中',
+      'eff.gatedBy': '被 {id} 卡住',
+      'eff.unassigned': '未分配',
+      'eff.timelineEmpty': '还没有工作项',
+      'eff.members': '成员负载',
+      'eff.colBusy': '忙碌',
+      'eff.colIdle': '空闲',
+      'eff.colShare': '忙碌占比',
+      'eff.colCalls': '模型调用',
+      'eff.colTokens': 'Token',
+      'eff.leadShare': 'Lead 调用占比 {share}（{lead} / {total}）',
+      'eff.optimizations': '优化生效',
+      'eff.optAutoApproved': '低风险自动批准 {n}',
+      'eff.optFastPath': '单人快速通道 {n}',
+      'eff.optEarlyStarted': '提前开工 {n}',
+      'eff.optVerifyCacheHits': '验证缓存命中 {n}',
+      'eff.optHostVerifyRuns': '主机验证 {n}',
+      'eff.optNone': '本次运行还没有触发优化',
+      'eff.lowerBound': '事件日志已截断，计数为下限',
+      'eff.tokens': 'Token 消耗',
+      'eff.tokensTotal': '总计',
+      'eff.tokensPerMinute': '每分钟',
+      'eff.historyNote': '曲线只包含本页面打开后轮询到的 {n} 个采样点（最多 {max} 个），刷新页面后清空',
+      'eff.historyWaiting': '至少两个采样点才能画曲线；本页面打开后才开始记录，刷新页面后清空',
       'drawer.reviewStandard': '审阅标准',
       'drawer.complexity': '复杂度',
       'pipeline.title': '协作流水线',
@@ -810,6 +851,47 @@ window.__ModuleLoader__.load({
       'board.relPass': 'pass',
       'board.relFail': 'fail',
       'board.relSkipped': 'skipped',
+      'eff.title': 'Efficiency',
+      'eff.empty': 'No efficiency data yet (no run, or the boardEfficiency switch is off)',
+      'eff.running': 'Running · {wall} elapsed',
+      'eff.finished': 'Finished · {wall} total',
+      'eff.bottleneck': '{phase} takes {share}, the biggest bottleneck',
+      'eff.noBottleneck': 'Nothing to split yet',
+      'eff.split': 'Time split (along the critical path; the six phases add up to the wall-clock)',
+      'eff.phase.plan': 'Plan',
+      'eff.phase.wait': 'Wait',
+      'eff.phase.implement': 'Implement',
+      'eff.phase.review': 'Review',
+      'eff.phase.rework': 'Rework',
+      'eff.phase.finalize': 'Finalize',
+      'eff.timeline': 'Member timeline',
+      'eff.timelineHint': 'Phases inside a bar are laid out by duration, not in their real order',
+      'eff.critical': 'Critical path: {n} item(s) · {ms}',
+      'eff.criticalLegend': 'Critical path',
+      'eff.runningLegend': 'In progress',
+      'eff.gatedBy': 'Blocked by {id}',
+      'eff.unassigned': 'Unassigned',
+      'eff.timelineEmpty': 'No work items yet',
+      'eff.members': 'Member load',
+      'eff.colBusy': 'Busy',
+      'eff.colIdle': 'Idle',
+      'eff.colShare': 'Busy share',
+      'eff.colCalls': 'Model calls',
+      'eff.colTokens': 'Tokens',
+      'eff.leadShare': 'Lead share of model calls: {share} ({lead} / {total})',
+      'eff.optimizations': 'Optimizations applied',
+      'eff.optAutoApproved': 'Low-risk auto-approved {n}',
+      'eff.optFastPath': 'Fast path {n}',
+      'eff.optEarlyStarted': 'Early start {n}',
+      'eff.optVerifyCacheHits': 'Verify cache hits {n}',
+      'eff.optHostVerifyRuns': 'Host verify runs {n}',
+      'eff.optNone': 'No optimization has fired in this run yet',
+      'eff.lowerBound': 'The event log is truncated; counts are lower bounds',
+      'eff.tokens': 'Token spend',
+      'eff.tokensTotal': 'Total',
+      'eff.tokensPerMinute': 'Per minute',
+      'eff.historyNote': 'The curve only holds the {n} sample(s) polled since this page opened (at most {max}); a reload clears it',
+      'eff.historyWaiting': 'Two samples are needed for a curve; recording starts when this page opens and a reload clears it',
       'drawer.reviewStandard': 'Review standard',
       'drawer.complexity': 'Complexity',
       'pipeline.title': 'Collaboration Pipeline',
@@ -2285,6 +2367,47 @@ window.__ModuleLoader__.load({
 .atw-timing-card{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:var(--atw-radius-nested);background:var(--atw-fill)}
 .atw-timing-label{font-size:11px;line-height:1.33;color:var(--atw-muted);text-transform:uppercase;letter-spacing:.04em}
 .atw-timing-value{font-size:15px;line-height:1.33;font-weight:600;font-variant-numeric:tabular-nums;color:var(--atw-ink)}
+.atw-panel.atw-eff{max-height:none;min-height:0}
+.atw-eff-body{display:flex;flex-direction:column;gap:18px;min-width:0}
+.atw-eff-bottleneck{font-size:15px;font-weight:600;line-height:1.4;color:var(--atw-ink)}
+.atw-eff-sub{color:var(--atw-muted);font-size:12px;font-weight:500;line-height:1.33;margin-bottom:6px}
+.atw-eff-phasebar{display:flex;height:14px;border-radius:999px;overflow:hidden;background:var(--atw-fill)}
+.atw-eff-seg{height:100%;min-width:2px}
+.atw-eff-seg--plan{background:var(--atw-idle)}
+.atw-eff-seg--wait{background:color-mix(in oklab,var(--atw-warn) 70%,var(--atw-paper))}
+.atw-eff-seg--implement{background:var(--atw-brand)}
+.atw-eff-seg--review{background:var(--atw-success)}
+.atw-eff-seg--rework{background:var(--atw-error)}
+.atw-eff-seg--finalize{background:color-mix(in oklab,var(--atw-idle) 55%,var(--atw-paper))}
+.atw-eff-legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:12px;line-height:1.33;color:var(--atw-muted)}
+.atw-eff-legend-item{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.atw-eff-swatch{display:inline-block;width:10px;height:10px;border-radius:3px}
+.atw-eff-swatch--critical{background:none;box-shadow:inset 0 0 0 2px var(--atw-ink)}
+.atw-eff-swatch--running{background:none;box-shadow:inset 0 0 0 1px var(--atw-muted);border-right:2px dashed var(--atw-muted)}
+.atw-eff-gantt{display:flex;flex-direction:column;gap:4px;min-width:0}
+.atw-eff-row{display:grid;grid-template-columns:minmax(80px,140px) minmax(0,1fr);gap:10px;align-items:start}
+.atw-eff-row-name{font-size:12px;font-weight:500;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.atw-eff-track{position:relative;border-radius:6px;background:color-mix(in oklab,var(--atw-fill) 60%,transparent)}
+.atw-eff-wait{position:absolute;height:16px;margin-top:2px;border-radius:4px;z-index:0;background:repeating-linear-gradient(135deg,color-mix(in oklab,var(--atw-warn) 35%,transparent) 0 4px,transparent 4px 8px)}
+.atw-eff-bar{position:absolute;display:flex;box-sizing:border-box;height:16px;margin-top:2px;min-width:3px;border-radius:4px;overflow:hidden;z-index:1;background:color-mix(in oklab,var(--atw-idle) 30%,var(--atw-paper));cursor:default}
+.atw-eff-bar--critical{box-shadow:0 0 0 2px var(--atw-ink);z-index:2}
+.atw-eff-bar--running{border-right:2px dashed var(--atw-ink)}
+.atw-eff-bar-label{position:absolute;left:5px;top:0;max-width:calc(100% - 8px);overflow:hidden;color:var(--atw-ink);text-shadow:0 0 3px var(--atw-paper),0 0 2px var(--atw-paper);font-size:10px;font-weight:600;line-height:16px;white-space:nowrap;text-overflow:ellipsis;pointer-events:none}
+.atw-eff-row-wrap{min-width:0}
+.atw-eff-axis{display:flex;justify-content:space-between;color:var(--atw-muted);font-size:10px;font-variant-numeric:tabular-nums}
+.atw-eff-table{display:flex;flex-direction:column;min-width:0}
+.atw-eff-line{display:grid;grid-template-columns:minmax(96px,1.6fr) repeat(5,minmax(0,1fr));gap:12px;align-items:center;padding:7px 0;border-bottom:1px solid var(--atw-hairline-soft);font-size:13px;line-height:1.43}
+.atw-eff-line:last-child{border-bottom:none}
+.atw-eff-line--head{color:var(--atw-muted);font-size:11px;font-weight:500;letter-spacing:.05em;text-transform:uppercase;padding-top:0}
+.atw-eff-cell{text-align:right;font-variant-numeric:tabular-nums}
+.atw-eff-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.atw-eff-role{color:var(--atw-muted);font-weight:400;margin-left:6px}
+.atw-eff-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.atw-eff-chip{padding:2px 10px;border-radius:999px;background:color-mix(in oklab,var(--atw-success) 14%,var(--atw-paper));color:var(--atw-ink);font-size:12px;font-weight:500;line-height:1.5}
+.atw-eff-note{color:var(--atw-muted);font-size:12px;line-height:1.43}
+.atw-eff-tokens{display:grid;grid-template-columns:repeat(2,minmax(120px,max-content)) minmax(160px,1fr);gap:12px;align-items:stretch}
+.atw-eff-spark{width:100%;height:48px;color:var(--atw-brand);border-radius:var(--atw-radius-nested);background:var(--atw-fill)}
+.atw-eff-spark polyline{fill:none;stroke:currentColor;stroke-width:1.5;vector-effect:non-scaling-stroke}
 .atw-routing-table{display:flex;flex-direction:column;gap:0;min-width:0}
 .atw-routing-line{display:grid;grid-template-columns:minmax(84px,1.2fr) minmax(72px,.9fr) minmax(96px,1.4fr) minmax(72px,.8fr) minmax(48px,.5fr);gap:10px;align-items:center;min-width:0;font-size:13px;line-height:1.43;padding:8px 0;border-bottom:1px solid var(--atw-hairline-soft)}
 .atw-routing-line:last-child{border-bottom:none}
@@ -4419,6 +4542,384 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ---------------------------------------------------------------------
+    // Efficiency view (docs/44 B2, ADR-034): renders `run.efficiency` (B1)
+    // ---------------------------------------------------------------------
+
+    /** Run-level phases, in pipeline order (mirrors lib/dashboard/efficiency.js). */
+    const EFFICIENCY_PHASES = ['plan', 'wait', 'implement', 'review', 'rework', 'finalize']
+    /** Phases drawn inside one timeline bar, in the order they are laid out. */
+    const BAR_PHASES = ['implement', 'review', 'rework']
+    /** Token samples kept for the sparkline; page-local, cleared on reload. */
+    const TOKEN_HISTORY_LIMIT = 120
+    /** Derived timeline model per efficiency object: polls that bring no change reuse it. */
+    const efficiencyModels = new WeakMap()
+
+    const percentOf = (part, whole) => (whole > 0 ? Math.max(0, Math.min(100, (part / whole) * 100)) : 0)
+    const shareText = (value) => String(Math.round(num(value, 0) * 100)) + '%'
+
+    /**
+     * Normalize `run.efficiency` and lay the timeline out into member rows and
+     * lanes. Pure; cached per source object so a 304/unchanged poll costs nothing.
+     * @returns the view model, or null when there is no efficiency block.
+     */
+    function efficiencyModel(raw) {
+      if (!isRecord(raw)) return null
+      const cached = efficiencyModels.get(raw)
+      if (cached !== undefined) return cached
+      const wall = Math.max(0, num(raw.wallMs, 0))
+      const phasesRaw = isRecord(raw.phases) ? raw.phases : {}
+      const phases = EFFICIENCY_PHASES.map((phase) => ({ phase, ms: Math.max(0, num(phasesRaw[phase], 0)) }))
+      const bottleneck = isRecord(raw.bottleneck) && EFFICIENCY_PHASES.indexOf(str(raw.bottleneck.phase)) !== -1
+        ? { phase: str(raw.bottleneck.phase), ms: num(raw.bottleneck.ms, 0), share: num(raw.bottleneck.share, 0) }
+        : null
+      const items = toArray(raw.items).filter(isRecord).slice(0, MAX_ITEMS).map((item) => {
+        const ready = Math.max(0, Math.min(wall, num(item.readyOffsetMs, 0)))
+        const endRaw = item.endOffsetMs === null || item.endOffsetMs === undefined ? Number.NaN : num(item.endOffsetMs, Number.NaN)
+        const running = !Number.isFinite(endRaw)
+        const end = running ? wall : Math.max(ready, Math.min(wall, endRaw))
+        return {
+          id: str(item.id, '?'),
+          owner: str(item.owner),
+          ready,
+          end,
+          running,
+          waitMs: Math.max(0, num(item.waitMs, 0)),
+          implementMs: Math.max(0, num(item.implementMs, 0)),
+          reviewMs: Math.max(0, num(item.reviewMs, 0)),
+          reworkMs: Math.max(0, num(item.reworkMs, 0)),
+          gatedBy: str(item.gatedBy),
+          critical: item.critical === true,
+        }
+      })
+      // One row per member; items of one member whose bars overlap stack into
+      // lanes. Wait stripes sit behind the bars, so they never open a lane.
+      const rowsByOwner = new Map()
+      for (const item of items.slice().sort((left, right) => left.ready - right.ready || left.end - right.end)) {
+        const row = rowsByOwner.get(item.owner) || { owner: item.owner, lanes: [] }
+        let lane = row.lanes.find((entry) => entry.end <= item.ready)
+        if (lane === undefined) {
+          lane = { end: 0, items: [] }
+          row.lanes.push(lane)
+        }
+        lane.items.push(item)
+        lane.end = Math.max(item.end, item.ready)
+        rowsByOwner.set(item.owner, row)
+      }
+      const rows = [...rowsByOwner.values()].sort((left, right) => (left.owner === '' ? 1 : right.owner === '' ? -1 : 0))
+      const critical = isRecord(raw.criticalPath) ? raw.criticalPath : {}
+      const opt = isRecord(raw.optimizations) ? raw.optimizations : {}
+      const calls = isRecord(raw.modelCalls) ? raw.modelCalls : {}
+      const tokens = isRecord(raw.tokens) ? raw.tokens : {}
+      const model = {
+        wall,
+        finished: raw.finished === true,
+        phases,
+        bottleneck,
+        rows,
+        itemCount: items.length,
+        critical: { count: toArray(critical.items).length, ms: num(critical.ms, 0) },
+        members: toArray(raw.members).filter(isRecord).slice(0, MAX_MEMBERS).map((member) => ({
+          name: str(member.name, '?'),
+          role: str(member.role),
+          busyMs: num(member.busyMs, 0),
+          idleMs: num(member.idleMs, 0),
+          busyShare: num(member.busyShare, 0),
+          modelCalls: num(member.modelCalls, 0),
+          tokens: num(member.tokens, 0),
+        })),
+        modelCalls: { lead: num(calls.lead, 0), total: num(calls.total, 0), leadShare: num(calls.leadShare, 0) },
+        tokens: { total: num(tokens.total, 0), perMinute: num(tokens.tokensPerMinute, 0) },
+        optimizations: {
+          autoApproved: num(opt.autoApproved, 0),
+          fastPath: num(opt.fastPath, 0),
+          earlyStarted: num(opt.earlyStarted, 0),
+          verifyCacheHits: num(opt.verifyCacheHits, 0),
+          hostVerifyRuns: num(opt.hostVerifyRuns, 0),
+          eventsTruncated: opt.eventsTruncated === true,
+        },
+      }
+      efficiencyModels.set(raw, model)
+      return model
+    }
+
+    /**
+     * Append one token sample when a new efficiency block arrives. The history
+     * lives only in this mounted board: nothing is persisted or back-filled.
+     * x is the run's own elapsed time (`wallMs`), y the cumulative token total.
+     */
+    function recordTokenSample(store, run) {
+      if (!isRecord(run) || !isRecord(run.efficiency)) return
+      const eff = run.efficiency
+      if (store.source === eff) return
+      store.source = eff
+      const runId = str(run.id)
+      if (runId !== store.runId) {
+        store.runId = runId
+        store.points = []
+      }
+      const x = num(eff.wallMs, Number.NaN)
+      const y = isRecord(eff.tokens) ? num(eff.tokens.total, Number.NaN) : Number.NaN
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return
+      const last = store.points.length > 0 ? store.points[store.points.length - 1] : null
+      if (last !== null && x <= last.x) return
+      store.points = store.points.concat([{ x, y }]).slice(-TOKEN_HISTORY_LIMIT)
+    }
+
+    function renderTokenSparkline(points) {
+      const first = points[0]
+      const last = points[points.length - 1]
+      const spanX = Math.max(1, last.x - first.x)
+      let minY = first.y
+      let maxY = first.y
+      for (const point of points) {
+        if (point.y < minY) minY = point.y
+        if (point.y > maxY) maxY = point.y
+      }
+      const spanY = Math.max(1, maxY - minY)
+      const coords = points
+        .map((point) => (((point.x - first.x) / spanX) * 100).toFixed(2) + ',' + (46 - ((point.y - minY) / spanY) * 44).toFixed(2))
+        .join(' ')
+      return h(
+        'svg',
+        { className: 'atw-eff-spark', viewBox: '0 0 100 48', preserveAspectRatio: 'none', role: 'img', 'aria-hidden': true },
+        h('polyline', { points: coords }),
+      )
+    }
+
+    function renderEfficiencyBar(view, item, wall) {
+      const tr = view.tr
+      const span = Math.max(0, item.end - item.ready)
+      const parts = []
+      if (item.waitMs > 0) {
+        const waitStart = Math.max(0, item.ready - item.waitMs)
+        parts.push(
+          h('div', {
+            key: 'wait',
+            className: 'atw-eff-wait',
+            style: { left: percentOf(waitStart, wall) + '%', width: percentOf(item.ready - waitStart, wall) + '%' },
+          }),
+        )
+      }
+      const segments = []
+      let used = 0
+      for (const phase of BAR_PHASES) {
+        const ms = item[phase + 'Ms']
+        if (ms <= 0 || span <= 0) continue
+        const width = Math.min(100 - used, percentOf(ms, span))
+        if (width <= 0) continue
+        used += width
+        segments.push(h('div', { key: phase, className: 'atw-eff-seg atw-eff-seg--' + phase, style: { width: width + '%' } }))
+      }
+      const title = [
+        item.id + (item.owner ? ' · ' + item.owner : ''),
+        tr('eff.phase.wait') + ' ' + formatDurationMs(item.waitMs),
+        tr('eff.phase.implement') + ' ' + formatDurationMs(item.implementMs),
+        tr('eff.phase.review') + ' ' + formatDurationMs(item.reviewMs),
+        tr('eff.phase.rework') + ' ' + formatDurationMs(item.reworkMs),
+      ]
+      if (item.gatedBy) title.push(tr('eff.gatedBy', { id: item.gatedBy }))
+      if (item.critical) title.push(tr('eff.criticalLegend'))
+      if (item.running) title.push(tr('eff.runningLegend'))
+      parts.push(
+        h(
+          'div',
+          {
+            key: 'bar',
+            className: 'atw-eff-bar' + (item.critical ? ' atw-eff-bar--critical' : '') + (item.running ? ' atw-eff-bar--running' : ''),
+            style: { left: percentOf(item.ready, wall) + '%', width: percentOf(span, wall) + '%' },
+            title: title.join('\n'),
+            'data-item': item.id,
+          },
+          segments,
+          h('span', { className: 'atw-eff-bar-label' }, item.id),
+        ),
+      )
+      return parts
+    }
+
+    function renderEfficiencyTimeline(view, model) {
+      const tr = view.tr
+      if (model.rows.length === 0) return h('div', { className: 'atw-muted' }, tr('eff.timelineEmpty'))
+      const rows = model.rows.map((row) =>
+        h(
+          'div',
+          { key: 'row-' + (row.owner || '-'), className: 'atw-eff-row' },
+          h('span', { className: 'atw-eff-row-name', title: row.owner || tr('eff.unassigned') }, row.owner || tr('eff.unassigned')),
+          h(
+            'div',
+            { className: 'atw-eff-track', style: { height: row.lanes.length * 20 + 'px' } },
+            row.lanes.map((lane, index) =>
+              h(
+                'div',
+                { key: 'lane-' + index, style: { position: 'absolute', left: 0, right: 0, top: index * 20 + 'px', height: '20px' } },
+                lane.items.map((item) => h('div', { key: item.id }, renderEfficiencyBar(view, item, model.wall))),
+              ),
+            ),
+          ),
+        ),
+      )
+      const ticks = [0, 0.25, 0.5, 0.75, 1].map((fraction) => h('span', { key: 'tick-' + fraction }, formatDurationMs(model.wall * fraction)))
+      return h('div', { className: 'atw-eff-gantt' }, rows, h('div', { className: 'atw-eff-row' }, h('span', null), h('div', { className: 'atw-eff-axis' }, ticks)))
+    }
+
+    /** @returns the efficiency view (docs/44 B2): always rendered, empty when no data. */
+    function renderEfficiencyPanel(view, run) {
+      const tr = view.tr
+      const model = efficiencyModel(run === null || run === undefined ? null : run.efficiency)
+      if (model === null) {
+        return h(
+          'section',
+          { className: 'atw-panel atw-eff' },
+          panelHead(tr('eff.title'), null),
+          h('div', { className: 'atw-panel-body' }, h('div', { className: 'atw-muted atw-eff-empty' }, tr('eff.empty'))),
+        )
+      }
+      const wallText = formatDurationMs(model.wall)
+      const head = panelHead(tr('eff.title'), model.finished ? tr('eff.finished', { wall: wallText }) : tr('eff.running', { wall: wallText }))
+
+      const bottleneck = h(
+        'div',
+        { key: 'bottleneck', className: 'atw-eff-bottleneck' },
+        model.bottleneck === null
+          ? tr('eff.noBottleneck')
+          : tr('eff.bottleneck', { phase: tr('eff.phase.' + model.bottleneck.phase), share: shareText(model.bottleneck.share) }),
+      )
+
+      const phaseSum = model.phases.reduce((sum, entry) => sum + entry.ms, 0)
+      const split = h(
+        'div',
+        { key: 'split', className: 'atw-eff-split' },
+        h('div', { className: 'atw-eff-sub' }, tr('eff.split')),
+        h(
+          'div',
+          { className: 'atw-eff-phasebar' },
+          model.phases
+            .filter((entry) => entry.ms > 0)
+            .map((entry) =>
+              h('div', {
+                key: entry.phase,
+                className: 'atw-eff-seg atw-eff-seg--' + entry.phase,
+                style: { width: percentOf(entry.ms, phaseSum) + '%' },
+                title: tr('eff.phase.' + entry.phase) + ' ' + formatDurationMs(entry.ms),
+              }),
+            ),
+        ),
+        h(
+          'div',
+          { className: 'atw-eff-legend' },
+          model.phases.map((entry) =>
+            h(
+              'span',
+              { key: entry.phase, className: 'atw-eff-legend-item' },
+              h('span', { className: 'atw-eff-swatch atw-eff-seg--' + entry.phase }),
+              tr('eff.phase.' + entry.phase) + ' ' + formatDurationMs(entry.ms) + ' · ' + String(Math.round(percentOf(entry.ms, model.wall))) + '%',
+            ),
+          ),
+        ),
+      )
+
+      const timeline = h(
+        'div',
+        { key: 'timeline', className: 'atw-eff-timeline' },
+        h('div', { className: 'atw-eff-sub' }, tr('eff.timeline') + ' · ' + tr('eff.critical', { n: model.critical.count, ms: formatDurationMs(model.critical.ms) })),
+        renderEfficiencyTimeline(view, model),
+        h(
+          'div',
+          { className: 'atw-eff-legend' },
+          h('span', { key: 'critical', className: 'atw-eff-legend-item' }, h('span', { className: 'atw-eff-swatch atw-eff-swatch--critical' }), tr('eff.criticalLegend')),
+          h('span', { key: 'running', className: 'atw-eff-legend-item' }, h('span', { className: 'atw-eff-swatch atw-eff-swatch--running' }), tr('eff.runningLegend')),
+          h('span', { key: 'wait', className: 'atw-eff-legend-item' }, h('span', { className: 'atw-eff-swatch atw-eff-seg--wait' }), tr('eff.phase.wait')),
+          h('span', { key: 'hint', className: 'atw-eff-legend-item' }, tr('eff.timelineHint')),
+        ),
+      )
+
+      const line = (key, className, cells) =>
+        h(
+          'div',
+          { key, className: 'atw-eff-line' + (className ? ' ' + className : '') },
+          h('span', { className: 'atw-eff-name' }, cells[0]),
+          cells.slice(1).map((cell, index) => h('span', { key: 'c' + index, className: 'atw-eff-cell' }, cell)),
+        )
+      const memberRows = [
+        line('head', 'atw-eff-line--head', ['', tr('eff.colBusy'), tr('eff.colIdle'), tr('eff.colShare'), tr('eff.colCalls'), tr('eff.colTokens')]),
+      ]
+      for (const member of model.members) {
+        // B1 measures busy time from item spans; the Lead owns none, so a zero
+        // there means "not measured", not "idle the whole run".
+        const unmeasured = member.role === 'lead' && member.busyMs === 0
+        memberRows.push(
+          line('m-' + member.name, '', [
+            [member.name, member.role ? h('span', { key: 'role', className: 'atw-eff-role' }, member.role) : null],
+            unmeasured ? '-' : formatDurationMs(member.busyMs),
+            unmeasured ? '-' : formatDurationMs(member.idleMs),
+            unmeasured ? '-' : shareText(member.busyShare),
+            String(member.modelCalls),
+            formatCount(member.tokens),
+          ]),
+        )
+      }
+      const members = h(
+        'div',
+        { key: 'members', className: 'atw-eff-members' },
+        h('div', { className: 'atw-eff-sub' }, tr('eff.members')),
+        h('div', { className: 'atw-eff-table' }, memberRows),
+        model.modelCalls.total > 0
+          ? h('div', { className: 'atw-eff-note atw-eff-lead' }, tr('eff.leadShare', { share: shareText(model.modelCalls.leadShare), lead: model.modelCalls.lead, total: model.modelCalls.total }))
+          : null,
+      )
+
+      const opt = model.optimizations
+      const chips = [
+        ['autoApproved', 'eff.optAutoApproved'],
+        ['fastPath', 'eff.optFastPath'],
+        ['earlyStarted', 'eff.optEarlyStarted'],
+        ['verifyCacheHits', 'eff.optVerifyCacheHits'],
+        ['hostVerifyRuns', 'eff.optHostVerifyRuns'],
+      ]
+        .filter((entry) => opt[entry[0]] > 0)
+        .map((entry) => h('span', { key: entry[0], className: 'atw-eff-chip', 'data-opt': entry[0] }, tr(entry[1], { n: opt[entry[0]] })))
+      const optimizations = h(
+        'div',
+        { key: 'opt', className: 'atw-eff-opt' },
+        h('div', { className: 'atw-eff-sub' }, tr('eff.optimizations')),
+        h(
+          'div',
+          { className: 'atw-eff-chips' },
+          chips.length > 0 ? chips : h('span', { className: 'atw-eff-note' }, tr('eff.optNone')),
+          opt.eventsTruncated ? h('span', { className: 'atw-eff-note atw-eff-lowerbound' }, tr('eff.lowerBound')) : null,
+        ),
+      )
+
+      const history = Array.isArray(view.tokenHistory) ? view.tokenHistory : []
+      const metric = (key, label, value) =>
+        h('div', { key, className: 'atw-timing-card' }, h('span', { className: 'atw-timing-label' }, label), h('span', { className: 'atw-timing-value' }, value))
+      const tokens = h(
+        'div',
+        { key: 'tokens', className: 'atw-eff-tokenblock' },
+        h('div', { className: 'atw-eff-sub' }, tr('eff.tokens')),
+        h(
+          'div',
+          { className: 'atw-eff-tokens' },
+          metric('total', tr('eff.tokensTotal'), formatCount(model.tokens.total)),
+          metric('tpm', tr('eff.tokensPerMinute'), formatCount(model.tokens.perMinute)),
+          history.length >= 2 ? renderTokenSparkline(history) : null,
+        ),
+        h(
+          'div',
+          { className: 'atw-eff-note atw-eff-history' },
+          history.length >= 2 ? tr('eff.historyNote', { n: history.length, max: TOKEN_HISTORY_LIMIT }) : tr('eff.historyWaiting'),
+        ),
+      )
+
+      return h(
+        'section',
+        { className: 'atw-panel atw-eff' },
+        head,
+        h('div', { className: 'atw-panel-body atw-eff-body' }, bottleneck, split, timeline, members, optimizations, tokens),
+      )
+    }
+
     function renderRoutingPanel(view, run) {
       const tr = view.tr
       const entries = run !== null && run !== undefined ? toArray(run.routing).filter(isRecord) : []
@@ -5003,6 +5504,7 @@ window.__ModuleLoader__.load({
       if (banner !== null) content.push(banner)
       content.push(h('div', { className: 'atw-main' }, renderFlowPanel(view, run, team), renderTopologyPanel(view, team, run)))
       content.push(h('div', { className: 'atw-collab' }, renderChannelPanel(view, run), renderProposalsPanel(view, run)))
+      content.push(h('div', { className: 'atw-eff-row-wrap' }, renderEfficiencyPanel(view, run)))
       content.push(
         h('div', { className: 'atw-usage-wrap' }, renderUsagePanel(view, run), renderTimingsPanel(view, run), renderReliabilityPanel(view, run), renderRoutingPanel(view, run)),
       )
@@ -5111,6 +5613,9 @@ window.__ModuleLoader__.load({
       const basePollRef = React.useRef(POLL_MS)
       /** Marker-id seat: stable per mount, unique across mounted boards. */
       const markerRef = React.useRef(null)
+      /** Page-local token samples for the efficiency sparkline (never persisted). */
+      const tokenHistoryRef = React.useRef(null)
+      if (tokenHistoryRef.current === null) tokenHistoryRef.current = { runId: null, source: null, points: [] }
       const copyTimerRef = React.useRef(null)
       /** Guards against a second POST while the first message is in flight. */
       const memberSendRef = React.useRef(null)
@@ -5543,6 +6048,7 @@ window.__ModuleLoader__.load({
       }
 
       const data = snapshot !== null ? snapshot : snapshotRef.current
+      recordTokenSample(tokenHistoryRef.current, isRecord(data) ? data.run : null)
       const view = {
         tr,
         paused,
@@ -5565,6 +6071,7 @@ window.__ModuleLoader__.load({
         now: Date.now(),
         markerId: markerRef.current,
         topoMarkerId: markerRef.current + '-topo',
+        tokenHistory: tokenHistoryRef.current.points,
         flowZoom,
         flowScrollRef,
         flowStageRef,
