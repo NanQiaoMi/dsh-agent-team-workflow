@@ -529,3 +529,14 @@ This file records key architectural choices and trade-offs across the repository
 - **Rationale**: the data is already recorded, so grouping on the client adds the comparison without a format change or a new route.
 - **Trade-off / limits**: groups compare different tasks, so a difference is a hint, not evidence. The route's 200-line cap bounds the sample.
 - **Evidence**: three client contract tests cover grouping, filtering, medians, the group comparison and the single-group case. `bench/client-harness.mjs` gains extra route bodies and a `click()` helper, and `measure-runtime --check` adds `client.render.elements.history-200-runs-grouped` (200 runs over 14 groups, two groups and two runs picked): 2352 elements, budget 2950 (≈ +25%). The row also fails if the chips, group table, group comparison, run comparison, chart or list are missing.
+
+## ADR-045: Report and Review Tools Split out of `execution-and-review.js` (docs/46 S1)
+
+- **Context**: `lib/tools/execution-and-review.js` had reached 743 of the 750-line module budget. It held three tools: `team_flow_report`, `team_flow_review_submit` and `team_flow_review_respond`. Any change to the report or review flow, including a default change following the P6 live A/B (docs/46 P6-d), would fail `check-architecture --check`.
+- **Decision**:
+  - `lib/tools/report-tool.js` holds `team_flow_report`; `lib/tools/review-tools.js` holds `team_flow_review_submit` and `team_flow_review_respond`. Both export `buildDomainTools`, like the other tool submodules. Tool bodies moved verbatim.
+  - `lib/tools/execution-and-review.js` stays as a 16-line aggregator. It returns the three tools in their original order and still re-exports `runHostVerifyIfEnabled`, which `test/verify-cache.test.mjs` imports from it. `lib/tools.js` is unchanged.
+  - The budget stays at 750 lines; it is not raised.
+- **Rationale**: splitting along tool boundaries gives the review flow room to change (report-tool 336 lines, review-tools 432) without a behavior change, and follows the earlier `escalate-tool.js` extraction.
+- **Trade-off / limits**: `report-tool.js` and `review-tools.js` still share some auto-commit and host-verify glue that was duplicated in the original file; deduplicating it would change code paths and is left out of this pure move.
+- **Evidence**: `measure-payloads.mjs` output is byte-identical before and after the split (diffed locally), so tool order, names and schemas are unchanged. `check-architecture --check` reports no cycles, and the existing test suites pass without edits.
