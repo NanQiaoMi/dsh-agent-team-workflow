@@ -2685,6 +2685,63 @@ test('docs/44 B2 efficiency: the token curve only holds samples polled by this p
   }
 })
 
+test('docs/45 B4 efficiency: recorded segments, measured Lead busy time and wakes, and the host token curve', async () => {
+  // A was dispatched at 20 s, in review 70–100 s, rework 100–130 s, review 130–155 s.
+  const state = effState()
+  state.items[0].timeline = [
+    { s: 'pending', at: effAt(10) },
+    { s: 'dispatched', at: effAt(20) },
+    { s: 'in_review', at: effAt(70) },
+    { s: 'changes_requested', at: effAt(100) },
+    { s: 'in_review', at: effAt(130) },
+    { s: 'approved', at: effAt(155) },
+  ]
+  state.timeline = {
+    members: { lead: { role: 'lead', busyMs: 46_000, wakes: 4, busySince: null } },
+    tokens: [[0, 100], [60, 400], [180, 900]],
+  }
+  const efficiency = buildEfficiency(state, { routing: EFF_ROUTING })
+  const board = await mountBoard(withSnapshot({ run: { efficiency } }))
+  try {
+    const tree = await board.render()
+    const panel = findByClass(tree, 'atw-eff')[0]
+    const bar = effBar(tree, 'A')
+    assert.equal(Number.parseFloat(bar.props.style.left).toFixed(2), (20 / 230 * 100).toFixed(2), 'the bar starts at the recorded dispatch')
+    const placed = findByClass(bar, 'atw-eff-seg--at')
+    assert.deepEqual(placed.map((seg) => seg.props.className.split(' ').at(-1)), ['atw-eff-seg--implement', 'atw-eff-seg--review', 'atw-eff-seg--rework', 'atw-eff-seg--review'], 'phases in their real order')
+    const span = 155 - 20
+    assert.equal(Number.parseFloat(placed[2].props.style.left).toFixed(2), ((100 - 20) / span * 100).toFixed(2), 'rework sits where it happened')
+    assert.equal(findByClass(effBar(tree, 'B'), 'atw-eff-seg--at').length, 0, 'an item without a timeline keeps the duration layout')
+    assert.ok(textOf(panel).includes('k:eff.timelineHint'), 'a partly recorded board keeps the generic hint')
+
+    const lines = findByClass(panel, 'atw-eff-line')
+    const lead = lines.slice(1).find((line) => textOf(findByClass(line, 'atw-eff-name')[0]).startsWith('lead'))
+    assert.equal(textOf(findByClass(lead, 'atw-eff-cell')[0]), '46s', 'the Lead busy time is shown once measured')
+    assert.ok(textOf(panel).includes('k:eff.leadWakes{"n":4}'))
+
+    assert.equal(findByClass(panel, 'atw-eff-spark').length, 1, 'the host series draws a curve on the first render')
+    assert.ok(textOf(panel).includes('k:eff.seriesNote{"n":3}'))
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/45 B4 efficiency: a fully recorded board says its phases are real', async () => {
+  const state = effState()
+  const stamps = { A: [20, 70, 155], B: [15, 50, 80], C: [160, 200, 200] }
+  for (const item of state.items) {
+    const [dispatched, review, approved] = stamps[item.id]
+    item.timeline = [{ s: 'dispatched', at: effAt(dispatched) }, { s: 'in_review', at: effAt(review) }, { s: 'approved', at: effAt(approved) }]
+  }
+  const board = await mountBoard(withSnapshot({ run: { efficiency: buildEfficiency(state, {}) } }))
+  try {
+    const text = textOf(findByClass(await board.render(), 'atw-eff')[0])
+    assert.ok(text.includes('k:eff.timelineHintRecorded'))
+  } finally {
+    board.dispose()
+  }
+})
+
 // ---------------------------------------------------------------------------
 // docs/44 W3 (ADR-035): the workflow view renders `run.workflow` and a
 // read-only library fetched from the catalogue route only when opened.

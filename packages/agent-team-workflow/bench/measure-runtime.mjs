@@ -712,6 +712,7 @@ function scenarioTimeline(board) {
     snapshotBytes: Buffer.byteLength(JSON.stringify(snapshot), 'utf8'),
     efficiencyBytes: Buffer.byteLength(JSON.stringify(snapshot.run.efficiency), 'utf8'),
     recorded: snapshot.run.efficiency.recorded === true,
+    snapshot,
   }
 }
 
@@ -877,6 +878,8 @@ const clientDone = await scenarioClientRender(board.snapshot)
 const clientLive = await scenarioClientRender(board.liveSnapshot)
 addRow('client.render.elements.50-items-done', clientDone.elements, 'elems', CLIENT_RENDER_ELEMENTS_BUDGET)
 addRow('client.render.elements.50-items-live', clientLive.elements, 'elems', CLIENT_RENDER_ELEMENTS_BUDGET)
+const clientTimeline = await scenarioClientRender(timeline.snapshot)
+addRow('client.render.elements.50-items-timeline', clientTimeline.elements, 'elems', CLIENT_RENDER_ELEMENTS_BUDGET)
 addRow('client.render-ms.50-items-done', Math.round(clientDone.ms * 100) / 100, 'ms', null)
 addRow('client.render-ms.50-items-live', Math.round(clientLive.ms * 100) / 100, 'ms', null)
 

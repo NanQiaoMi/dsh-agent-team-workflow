@@ -482,3 +482,14 @@ This file records key architectural choices and trade-offs across the repository
   - Lead wakes are counted, not attributed to a cause.
   - The webview does not draw the new fields yet; that is PR-2 (B4-d).
 - **Evidence** (structural, `measure-runtime --check`, ADR-008): 2,000 recorder commits over the 50-item board keep every item at 16 entries, the token ring at 72 points and the roster at 8 members; the recorded board adds 43,521 B to `state.json`; its snapshot is 112,196 B (existing 125,000 B budget) and its efficiency block 22,515 B, gated at 28,000 B (+25%). `test/efficiency-timeline.test.mjs` and a new orchestrator test cover stamping, bounds, run resets, the store hook and the fallback.
+
+## ADR-042: Efficiency View Draws the Recorded Timeline (docs/45 B4, PR-2)
+
+- **Context**: ADR-041 put real phase segments, measured member activity, Lead wakes and a host token ring into `run.efficiency`, but the webview still laid bar phases out by duration, showed "-" for the Lead and drew the token curve from page-local polls that a reload cleared.
+- **Decision** (`client.js` only; the data layer is unchanged):
+  - An item with `segments` gets a bar that starts at its first recorded phase. Each segment (`implement`, `review`, `rework`, `escalated`) is placed absolutely at its real offset, so a review → rework → review cycle reads in order. The wait stripe in front of it covers creation → dispatch. Items without segments keep the B2 duration layout.
+  - The legend says phases are real (`eff.timelineHintRecorded`) only when every item with phase time has segments. A mixed board keeps the B2 hint.
+  - The member table shows the Lead's busy, idle and share columns once its activity is measured (`activeMs` present). A new note shows the Lead wake count (`leadWakes`).
+  - With ≥ 2 host samples the token sparkline uses `tokens.series` and explains it (`eff.seriesNote`). Otherwise the page-local history and its notes stay as before (old boards, switch off).
+- **Rationale**: drawing what was recorded, and only claiming "real order" when it is, keeps old boards honest while new boards stop showing estimates.
+- **Evidence**: two new client contract tests cover dispatch-aligned bars, segment order and offsets, the mixed-board hint, the Lead row, the wake note and the host curve, plus the fully recorded hint. `measure-runtime` adds `client.render.elements.50-items-timeline`: 2,052 elements for the ADR-041 worst-case board under the existing 2,300 budget. The finalized and live rows are unchanged at 1,805 and 1,832.
