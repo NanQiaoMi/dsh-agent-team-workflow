@@ -46,6 +46,11 @@ P5 快速路径会改变任务拆分（所有条目交给一个 worker、不安�
 - 同一台机器、同一 DSH 版本、同一 provider / 模型、同一 thinking 配置。
   沿用 v2.6 采集的值：magpie `mistral/deepseek-v4-1-flash-1017`，thinking `auto` / bias `low`。
 - 同一 fixture：v2.6 用的 Node ESM 小项目，起点 commit `17ee30a`。
+  > **2026-12-05 更正**：`17ee30a` 所在的临时仓库（`/private/tmp/ab-runs/`）已被系统清理，无法复原。
+  > P6 改用按同一任务重建、并归档在本仓库的 fixture：[`fixture/files/`](fixture/files/)，
+  > 由 [`fixture/init.sh`](fixture/init.sh) 以固定作者与时间创建，起点 commit 恒为 `b78b866`（`b78b866767b8045c10eeb4e31e3f5b4c5cc5d0c7`）。
+  > 三组都用它，组间对比不受影响；但不得与 v2.6 的数字直接比较。`p6-capture` 仍按 `17ee30a` 核对，
+  > 因此 `meta.fixtureHead` 为 `null` 并给出警告，每次归档在 `notes` 中写明重建 fixture 与起点 `b78b866`。
 - 同一任务：[`task.txt`](task.txt)（与 v2.6 完全相同，3 个 item、2 个 worker、1 个 reviewer）。
 - 每份配置里除 `arm switches` 段以外的内容，与 v2.6 采集用的 overlay 逐行一致：
   `gitEnabled: true`、`worktreeIsolation: parallel`、`defaultReviewDepth: standard`、
@@ -60,6 +65,7 @@ P5 快速路径会改变任务拆分（所有条目交给一个 worker、不安�
    ```bash
    git -C <fixture> reset --hard 17ee30a && git -C <fixture> clean -fdx && git -C <fixture> worktree prune
    ```
+   重建后的 fixture 改为每次用全新目录：`docs/evidence/live-p6/fixture/init.sh <新目录>`（无需 reset）。
    （这里的 `reset --hard` 只作用于临时 fixture 仓库，不是本仓库。）
 2. 把对应组的 overlay 应用到 DSH 配置，重启 DSH 或在插件管理里刷新一次。
 3. 用 `task.txt` 的全文作为 Lead 的指令发起运行。
