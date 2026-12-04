@@ -516,3 +516,16 @@ This file records key architectural choices and trade-offs across the repository
   - precedence and shadowing work, `fastPath` is reserved, and item defaults are applied before expansion.
 
   Two client contract tests cover copying a built-in (fast path dropped, settings-only save body) and the empty-template refusal. `measure-payloads --check` output is identical to main, since no tool description or policy text changed.
+
+## ADR-044: Run History Grouped by Template (docs/45 W5-b, PR-2)
+
+- **Context**: ADR-037 records one summary line per ended run, and each line already carries `workflow` and `preset`. The history view showed all runs as one list, so a user could not ask "do runs on this template do better than runs without one?".
+- **Decision**:
+  - Client-only change in `client.js`. The history route, `history.jsonl` format and `state.json` are unchanged.
+  - Group key: `workflow` if set, else `preset`, else "auto" (no template). Groups are sorted by run count; at most 12 are shown, the rest are counted as hidden.
+  - Group chips filter the trend and the run list. Rows show a template badge.
+  - With two or more groups, a table shows each group's run count, finalized share and the median (min–max) of the history metrics. Statistics use finalized runs only; token figures also skip lines marked `complete: false` (ADR-026) and show their sample size.
+  - Picking two groups shows a comparison; the first pick is the baseline, deltas are toned better / worse. A caveat line states that these are indicative only: runs differ in task size, and conclusions still need archived live runs (ADR-008).
+- **Rationale**: the data is already recorded, so grouping on the client adds the comparison without a format change or a new route.
+- **Trade-off / limits**: groups compare different tasks, so a difference is a hint, not evidence. The route's 200-line cap bounds the sample.
+- **Evidence**: three client contract tests cover grouping, filtering, medians, the group comparison and the single-group case. `bench/client-harness.mjs` gains extra route bodies and a `click()` helper, and `measure-runtime --check` adds `client.render.elements.history-200-runs-grouped` (200 runs over 14 groups, two groups and two runs picked): 2352 elements, budget 2950 (≈ +25%). The row also fails if the chips, group table, group comparison, run comparison, chart or list are missing.

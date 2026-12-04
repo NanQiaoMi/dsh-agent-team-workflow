@@ -116,11 +116,28 @@ function createRuntime() {
   }
 }
 
+/** @returns the first element in a stub tree matching `predicate`, or null. */
+function findElement(node, predicate) {
+  if (node === null || typeof node !== 'object') return null
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findElement(child, predicate)
+      if (found !== null) return found
+    }
+    return null
+  }
+  if (node.props !== undefined && predicate(node)) return node
+  return findElement(node.children, predicate)
+}
+
 /**
  * Mount the board against one snapshot (delivered as parsed JSON, like the route).
- * @returns `{ render(), dispose() }`; `render()` returns `{ tree, elements, ms }`.
+ * @param options - `{ routes }`: extra Fetch bodies keyed by a path fragment
+ *   (for example `{ '.history': body }`); other plugin routes answer 404.
+ * @returns `{ render(), click(predicate), dispose() }`; `render()` returns
+ *   `{ tree, elements, ms }`, `click` presses the first matching element and settles.
  */
-export async function mountClient(snapshot) {
+export async function mountClient(snapshot, { routes = {} } = {}) {
   const runtime = createRuntime()
   const body = JSON.parse(JSON.stringify(snapshot))
   const saved = {
@@ -156,10 +173,13 @@ export async function mountClient(snapshot) {
     writable: true,
     value: { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} },
   })
+  const extra = Object.entries(routes).map(([fragment, value]) => [fragment, JSON.parse(JSON.stringify(value))])
   globalThis.fetch = async (url) => {
     if (String(url).includes('/api/agent-team-workflow.snapshot') || !String(url).includes('/api/agent-team-workflow.')) {
       return { ok: true, status: 200, headers: { get: () => null }, json: async () => body }
     }
+    const route = extra.find(([fragment]) => String(url).includes(fragment))
+    if (route !== undefined) return { ok: true, status: 200, headers: { get: () => null }, json: async () => route[1] }
     return { ok: false, status: 404, headers: { get: () => null }, json: async () => ({ ok: false }) }
   }
   globalThis.setInterval = () => 0
@@ -196,6 +216,12 @@ export async function mountClient(snapshot) {
   await runtime.settle(component, props)
   return {
     render: () => runtime.measure(component, props),
+    async click(predicate) {
+      const target = findElement(runtime.measure(component, props).tree, (element) => typeof element.props.onClick === 'function' && predicate(element))
+      if (target === null) throw new Error('client harness: nothing to click matched')
+      target.props.onClick()
+      await runtime.settle(component, props)
+    },
     dispose() {
       runtime.dispose()
       restore()
