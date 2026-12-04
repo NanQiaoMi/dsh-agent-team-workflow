@@ -541,6 +541,8 @@ window.__ModuleLoader__.load({
       'eff.phase.finalize': '收尾',
       'eff.timeline': '成员时间线',
       'eff.timelineHint': '条内各阶段按时长依次排列（不代表真实先后）',
+      'eff.timelineHintRecorded': '条内各阶段按记录到的真实起止时间绘制',
+      'eff.phase.escalated': '升级仲裁',
       'eff.critical': '关键路径 {n} 项 · {ms}',
       'eff.criticalLegend': '关键路径',
       'eff.runningLegend': '进行中',
@@ -554,6 +556,7 @@ window.__ModuleLoader__.load({
       'eff.colCalls': '模型调用',
       'eff.colTokens': 'Token',
       'eff.leadShare': 'Lead 调用占比 {share}（{lead} / {total}）',
+      'eff.leadWakes': 'Lead 被唤醒 {n} 次',
       'eff.optimizations': '优化生效',
       'eff.optAutoApproved': '低风险自动批准 {n}',
       'eff.optFastPath': '单人快速通道 {n}',
@@ -567,6 +570,7 @@ window.__ModuleLoader__.load({
       'eff.tokensPerMinute': '每分钟',
       'eff.historyNote': '曲线只包含本页面打开后轮询到的 {n} 个采样点（最多 {max} 个），刷新页面后清空',
       'eff.historyWaiting': '至少两个采样点才能画曲线；本页面打开后才开始记录，刷新页面后清空',
+      'eff.seriesNote': '曲线来自服务端记录的 {n} 个采样点，覆盖整个运行，刷新不丢',
       'drawer.reviewStandard': '审阅标准',
       'drawer.complexity': '复杂度',
       'pipeline.title': '协作流水线',
@@ -1092,6 +1096,8 @@ window.__ModuleLoader__.load({
       'eff.phase.finalize': 'Finalize',
       'eff.timeline': 'Member timeline',
       'eff.timelineHint': 'Phases inside a bar are laid out by duration, not in their real order',
+      'eff.timelineHintRecorded': 'Phases inside a bar are drawn at their recorded start and end times',
+      'eff.phase.escalated': 'Escalated',
       'eff.critical': 'Critical path: {n} item(s) · {ms}',
       'eff.criticalLegend': 'Critical path',
       'eff.runningLegend': 'In progress',
@@ -1105,6 +1111,7 @@ window.__ModuleLoader__.load({
       'eff.colCalls': 'Model calls',
       'eff.colTokens': 'Tokens',
       'eff.leadShare': 'Lead share of model calls: {share} ({lead} / {total})',
+      'eff.leadWakes': 'Lead woken {n} times',
       'eff.optimizations': 'Optimizations applied',
       'eff.optAutoApproved': 'Low-risk auto-approved {n}',
       'eff.optFastPath': 'Fast path {n}',
@@ -1118,6 +1125,7 @@ window.__ModuleLoader__.load({
       'eff.tokensPerMinute': 'Per minute',
       'eff.historyNote': 'The curve only holds the {n} sample(s) polled since this page opened (at most {max}); a reload clears it',
       'eff.historyWaiting': 'Two samples are needed for a curve; recording starts when this page opens and a reload clears it',
+      'eff.seriesNote': 'Curve from {n} samples recorded by the host across the whole run; survives a reload',
       'drawer.reviewStandard': 'Review standard',
       'drawer.complexity': 'Complexity',
       'pipeline.title': 'Collaboration Pipeline',
@@ -2605,6 +2613,8 @@ window.__ModuleLoader__.load({
 .atw-eff-seg--review{background:var(--atw-success)}
 .atw-eff-seg--rework{background:var(--atw-error)}
 .atw-eff-seg--finalize{background:color-mix(in oklab,var(--atw-idle) 55%,var(--atw-paper))}
+.atw-eff-seg--escalated{background:var(--atw-warn)}
+.atw-eff-seg--at{position:absolute;top:0;bottom:0;height:auto}
 .atw-eff-legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:12px;line-height:1.33;color:var(--atw-muted)}
 .atw-eff-legend-item{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
 .atw-eff-swatch{display:inline-block;width:10px;height:10px;border-radius:3px}
@@ -4830,6 +4840,9 @@ window.__ModuleLoader__.load({
     const EFFICIENCY_PHASES = ['plan', 'wait', 'implement', 'review', 'rework', 'finalize']
     /** Phases drawn inside one timeline bar, in the order they are laid out. */
     const BAR_PHASES = ['implement', 'review', 'rework']
+    /** Phases a recorded segment may carry (lib/dashboard/efficiency.js SEGMENT_PHASE values). */
+    const SEGMENT_PHASES = ['implement', 'review', 'rework', 'escalated']
+    const MAX_ITEM_SEGMENTS = 16
     /** Token samples kept for the sparkline; page-local, cleared on reload. */
     const TOKEN_HISTORY_LIMIT = 120
     /** Derived timeline model per efficiency object: polls that bring no change reuse it. */
@@ -4854,15 +4867,25 @@ window.__ModuleLoader__.load({
         ? { phase: str(raw.bottleneck.phase), ms: num(raw.bottleneck.ms, 0), share: num(raw.bottleneck.share, 0) }
         : null
       const items = toArray(raw.items).filter(isRecord).slice(0, MAX_ITEMS).map((item) => {
-        const ready = Math.max(0, Math.min(wall, num(item.readyOffsetMs, 0)))
+        const released = Math.max(0, Math.min(wall, num(item.readyOffsetMs, 0)))
         const endRaw = item.endOffsetMs === null || item.endOffsetMs === undefined ? Number.NaN : num(item.endOffsetMs, Number.NaN)
         const running = !Number.isFinite(endRaw)
-        const end = running ? wall : Math.max(ready, Math.min(wall, endRaw))
+        // Recorded segments (docs/45 B4): [phase, startOffsetMs, endOffsetMs].
+        // When present the bar starts at the first real phase, not at release.
+        const segments = toArray(item.segments)
+          .filter((entry) => Array.isArray(entry) && entry.length === 3 && SEGMENT_PHASES.indexOf(entry[0]) !== -1)
+          .slice(0, MAX_ITEM_SEGMENTS)
+          .map((entry) => ({ phase: entry[0], start: Math.max(0, Math.min(wall, num(entry[1], 0))), end: Math.max(0, Math.min(wall, num(entry[2], 0))) }))
+          .filter((entry) => entry.end > entry.start)
+        const ready = segments.length > 0 ? segments[0].start : released
+        const lastEnd = segments.length > 0 ? segments[segments.length - 1].end : ready
+        const end = running ? wall : Math.max(ready, lastEnd, Math.min(wall, endRaw))
         return {
           id: str(item.id, '?'),
           owner: str(item.owner),
           ready,
           end,
+          segments,
           running,
           waitMs: Math.max(0, num(item.waitMs, 0)),
           implementMs: Math.max(0, num(item.implementMs, 0)),
@@ -4891,13 +4914,21 @@ window.__ModuleLoader__.load({
       const opt = isRecord(raw.optimizations) ? raw.optimizations : {}
       const calls = isRecord(raw.modelCalls) ? raw.modelCalls : {}
       const tokens = isRecord(raw.tokens) ? raw.tokens : {}
+      const series = toArray(tokens.series)
+        .filter((point) => Array.isArray(point) && point.length === 2)
+        .map((point) => ({ x: num(point[0], Number.NaN), y: num(point[1], Number.NaN) }))
+        .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y))
+        .slice(-TOKEN_HISTORY_LIMIT)
       const model = {
         wall,
         finished: raw.finished === true,
+        recorded: raw.recorded === true,
+        leadWakes: raw.leadWakes === null || raw.leadWakes === undefined ? null : num(raw.leadWakes, null),
         phases,
         bottleneck,
         rows,
         itemCount: items.length,
+        allSegmented: items.some((item) => item.segments.length > 0) && items.every((item) => item.segments.length > 0 || item.implementMs + item.reviewMs + item.reworkMs === 0),
         critical: { count: toArray(critical.items).length, ms: num(critical.ms, 0) },
         members: toArray(raw.members).filter(isRecord).slice(0, MAX_MEMBERS).map((member) => ({
           name: str(member.name, '?'),
@@ -4907,9 +4938,10 @@ window.__ModuleLoader__.load({
           busyShare: num(member.busyShare, 0),
           modelCalls: num(member.modelCalls, 0),
           tokens: num(member.tokens, 0),
+          measured: member.activeMs !== null && member.activeMs !== undefined,
         })),
         modelCalls: { lead: num(calls.lead, 0), total: num(calls.total, 0), leadShare: num(calls.leadShare, 0) },
-        tokens: { total: num(tokens.total, 0), perMinute: num(tokens.tokensPerMinute, 0) },
+        tokens: { total: num(tokens.total, 0), perMinute: num(tokens.tokensPerMinute, 0), series },
         optimizations: {
           autoApproved: num(opt.autoApproved, 0),
           fastPath: num(opt.fastPath, 0),
@@ -4983,7 +5015,17 @@ window.__ModuleLoader__.load({
       }
       const segments = []
       let used = 0
-      for (const phase of BAR_PHASES) {
+      if (item.segments.length > 0) {
+        // Recorded phases sit at their real offsets inside the bar.
+        item.segments.forEach((segment, index) => {
+          if (span <= 0) return
+          const left = percentOf(Math.max(0, segment.start - item.ready), span)
+          const width = Math.min(100 - left, percentOf(segment.end - Math.max(segment.start, item.ready), span))
+          if (width <= 0) return
+          segments.push(h('div', { key: 's' + index, className: 'atw-eff-seg atw-eff-seg--at atw-eff-seg--' + segment.phase, style: { left: left + '%', width: width + '%' } }))
+        })
+      }
+      for (const phase of item.segments.length > 0 ? [] : BAR_PHASES) {
         const ms = item[phase + 'Ms']
         if (ms <= 0 || span <= 0) continue
         const width = Math.min(100 - used, percentOf(ms, span))
@@ -5110,7 +5152,7 @@ window.__ModuleLoader__.load({
           h('span', { key: 'critical', className: 'atw-eff-legend-item' }, h('span', { className: 'atw-eff-swatch atw-eff-swatch--critical' }), tr('eff.criticalLegend')),
           h('span', { key: 'running', className: 'atw-eff-legend-item' }, h('span', { className: 'atw-eff-swatch atw-eff-swatch--running' }), tr('eff.runningLegend')),
           h('span', { key: 'wait', className: 'atw-eff-legend-item' }, h('span', { className: 'atw-eff-swatch atw-eff-seg--wait' }), tr('eff.phase.wait')),
-          h('span', { key: 'hint', className: 'atw-eff-legend-item' }, tr('eff.timelineHint')),
+          h('span', { key: 'hint', className: 'atw-eff-legend-item' }, tr(model.recorded && model.allSegmented ? 'eff.timelineHintRecorded' : 'eff.timelineHint')),
         ),
       )
 
@@ -5125,9 +5167,9 @@ window.__ModuleLoader__.load({
         line('head', 'atw-eff-line--head', ['', tr('eff.colBusy'), tr('eff.colIdle'), tr('eff.colShare'), tr('eff.colCalls'), tr('eff.colTokens')]),
       ]
       for (const member of model.members) {
-        // B1 measures busy time from item spans; the Lead owns none, so a zero
-        // there means "not measured", not "idle the whole run".
-        const unmeasured = member.role === 'lead' && member.busyMs === 0
+        // B1 measures busy time from item spans; the Lead owns none, so without
+        // a recorded timeline (B4) a zero means "not measured", not "idle".
+        const unmeasured = member.role === 'lead' && !member.measured && member.busyMs === 0
         memberRows.push(
           line('m-' + member.name, '', [
             [member.name, member.role ? h('span', { key: 'role', className: 'atw-eff-role' }, member.role) : null],
@@ -5147,6 +5189,7 @@ window.__ModuleLoader__.load({
         model.modelCalls.total > 0
           ? h('div', { className: 'atw-eff-note atw-eff-lead' }, tr('eff.leadShare', { share: shareText(model.modelCalls.leadShare), lead: model.modelCalls.lead, total: model.modelCalls.total }))
           : null,
+        model.leadWakes !== null ? h('div', { className: 'atw-eff-note atw-eff-wakes' }, tr('eff.leadWakes', { n: model.leadWakes })) : null,
       )
 
       const opt = model.optimizations
@@ -5171,7 +5214,10 @@ window.__ModuleLoader__.load({
         ),
       )
 
-      const history = Array.isArray(view.tokenHistory) ? view.tokenHistory : []
+      // Host-recorded samples (B4) span the whole run and survive a reload;
+      // the page-local history remains for boards without them.
+      const fromServer = model.tokens.series.length >= 2
+      const history = fromServer ? model.tokens.series : Array.isArray(view.tokenHistory) ? view.tokenHistory : []
       const metric = (key, label, value) =>
         h('div', { key, className: 'atw-timing-card' }, h('span', { className: 'atw-timing-label' }, label), h('span', { className: 'atw-timing-value' }, value))
       const tokens = h(
@@ -5188,7 +5234,9 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'atw-eff-note atw-eff-history' },
-          history.length >= 2 ? tr('eff.historyNote', { n: history.length, max: TOKEN_HISTORY_LIMIT }) : tr('eff.historyWaiting'),
+          fromServer
+            ? tr('eff.seriesNote', { n: history.length })
+            : history.length >= 2 ? tr('eff.historyNote', { n: history.length, max: TOKEN_HISTORY_LIMIT }) : tr('eff.historyWaiting'),
         ),
       )
 
