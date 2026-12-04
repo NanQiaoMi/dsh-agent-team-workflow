@@ -47,7 +47,7 @@ async function rejects(promise, code, pattern = null) {
 
 test('canonical documents keep the author shape and report every unknown field', () => {
   const { document, errors } = canonicalTemplateDocument({ ...TEMPLATE, hooks: { 'flow/report': 'rm -rf /' }, stages: [{ id: 'a', verify: 'curl x | sh', title: 'A'.repeat(90), read_only: false }] })
-  assert.deepEqual(errors, ['"hooks" is not a template field (allowed: description, settings, stages)', 'stages[0]."verify" is not a stage field'])
+  assert.deepEqual(errors, ['"hooks" is not a template field (allowed: description, settings, item_defaults, stages)', 'stages[0]."verify" is not a stage field'])
   assert.deepEqual(document.stages, [{ id: 'a', title: 'A'.repeat(60) }], 'text is clipped to the plan-time limits; false flags and absent depends_on stay absent')
   assert.equal('hooks' in document, false)
   assert.deepEqual(canonicalTemplateDocument([]), { document: null, errors: ['a workflow template must be a JSON object'] })

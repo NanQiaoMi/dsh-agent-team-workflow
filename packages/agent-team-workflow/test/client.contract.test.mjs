@@ -2773,8 +2773,14 @@ const WF_LIBRARY = {
   templates: [
     { name: 'dbv', source: 'project', valid: true, description: 'Design, build, verify', stages: [{ id: 'design', title: 'Design', role: 'architect', gate: 'human', dependsOn: [], readOnly: true }, { id: 'build', title: 'Build', role: 'implementer', gate: 'peer-review', dependsOn: ['design'], readOnly: false }], errors: [] },
     { name: 'bad', source: 'config', valid: false, description: '', stages: [], errors: ['stages[0].gate "vote" must be one of ...'] },
+    {
+      name: 'fast-path', source: 'builtin', path: null, hash: null, valid: true, description: 'Single worker', stages: [], errors: [],
+      settings: { fastPath: true, maxReviewRounds: 1, defaultReviewDepth: 'light' }, itemDefaults: { complexity: 'normal', reviewDepth: 'light' },
+      document: { description: 'Single worker', settings: { fastPath: true, maxReviewRounds: 1, defaultReviewDepth: 'light' }, item_defaults: { complexity: 'normal', review_depth: 'light' }, stages: [] },
+    },
   ],
   shadowed: ['dbv'],
+  shadowedBuiltin: ['feature'],
   presets: [{ name: 'fast-path', settings: { fastPath: true, maxReviewRounds: 1, defaultReviewDepth: 'light', thinkingDefaultBias: 'low', strictReviewRubric: false }, itemDefaults: {} }],
 }
 
@@ -2817,7 +2823,7 @@ test('docs/44 W3 workflow: the run pipeline lays parallel stages in one column a
   }
 })
 
-test('docs/44 W3 workflow: opening the library fetches the catalogue once and renders templates and presets', async () => {
+test('docs/44 W3 + docs/45 W5-a workflow: opening the library fetches the catalogue once and renders templates and built-ins', async () => {
   const board = await mountBoard(withSnapshot({ run: { workflow: null } }), { workflows: WF_LIBRARY })
   try {
     let tree = await board.render()
@@ -2830,13 +2836,20 @@ test('docs/44 W3 workflow: opening the library fetches the catalogue once and re
     const lib = findByClass(tree, 'atw-wf-lib')[0]
     const text = textOf(lib)
     assert.ok(text.includes('k:wf.disabled'), 'the off switch is explained')
-    assert.deepEqual(findByClass(lib, 'atw-wf-template').map((card) => card.props['data-template']), ['dbv', 'bad'])
+    assert.deepEqual(findByClass(lib, 'atw-wf-template').map((card) => card.props['data-template']), ['dbv', 'bad', 'fast-path'])
     const bad = findByClass(lib, 'atw-wf-template')[1]
     assert.ok(textOf(bad).includes('k:wf.invalid'))
     assert.equal(findByClass(bad, 'atw-wf-errors').length, 1)
     assert.ok(text.includes('k:wf.shadowed{"names":"dbv"}'))
-    const preset = findByClass(lib, 'atw-wf-preset')[0]
-    assert.ok(textOf(preset).includes('k:wf.preset.fastPath'))
+    assert.ok(text.includes('k:wf.shadowedBuiltin{"names":"feature"}'))
+    const builtin = findByClass(lib, 'atw-wf-template')[2]
+    const builtinText = textOf(builtin)
+    assert.ok(builtinText.includes('k:wf.source.builtin'))
+    assert.ok(builtinText.includes('k:wf.preset.fastPath'))
+    assert.ok(builtinText.includes('k:wf.preset.complexity{"value":"normal"}'))
+    assert.ok(builtinText.includes('k:wf.settingsOnly'), 'a settings-only template says it does not split stages')
+    assert.equal(findByClass(builtin, 'atw-wf-stage').length, 0, 'and draws no pipeline')
+    assert.equal(findByClass(lib, 'atw-wf-preset').length, 0, 'the separate preset list is gone')
     // Polls do not refetch the library; Reload does.
     await board.render()
     assert.equal(board.requests.filter((entry) => entry.url.includes('.workflows')).length, 1)
@@ -2876,6 +2889,7 @@ function edLibrary(editable) {
     templates: [
       { name: 'dbv', source: 'project', path: '/p/.agentteam/workflows/dbv.json', hash: ED_HASH, document: ED_DOC, valid: true, description: ED_DOC.description, stages: [{ id: 'design', title: 'Design', role: 'architect', gate: 'human', dependsOn: [], readOnly: true }, { id: 'build', title: 'Build', role: 'implementer', gate: 'peer-review', dependsOn: ['design'], readOnly: false }], errors: [] },
       { name: 'shared', source: 'config', path: null, hash: null, document: ED_DOC, valid: true, description: '', stages: [{ id: 'design', title: 'Design', role: 'architect', gate: 'human', dependsOn: [], readOnly: true }], errors: [] },
+      WF_LIBRARY.templates[2],
     ],
     shadowed: [],
     presets: [],
@@ -2967,6 +2981,53 @@ test('docs/44 W4 editor: a new template is validated live and saved with only te
     assert.deepEqual(posts[0], { action: 'save', name: 'review-flow', expectedHash: null, template: { stages: [{ id: 'review', gate: 'peer-review' }, { id: 'implement', title: 'Implement', gate: 'peer-review' }] } })
     assert.equal(findByClass(tree, 'atw-wf-editor').length, 0, 'a successful save closes the editor')
     assert.equal(board.requests.filter((entry) => entry.url.includes('.workflows') && entry.method === 'GET').length, 2, 'and reloads the catalogue')
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/45 W5-a editor: a built-in is only copied; the copy drops the fast path and saves as settings-only', async () => {
+  const { board, posts, tree: opened } = await mountEditor(true)
+  try {
+    const builtin = cardOf(opened, 'fast-path')
+    assert.ok(findButton(builtin, 'wf.ed.copy'))
+    assert.equal(findButton(builtin, 'wf.ed.edit'), undefined)
+    assert.equal(findButton(builtin, 'wf.ed.delete'), undefined)
+    findButton(builtin, 'wf.ed.copy').props.onClick()
+    let tree = await board.render()
+    let editor = findByClass(tree, 'atw-wf-editor')[0]
+    assert.ok(textOf(editor).includes('k:wf.ed.fastPathDropped'))
+    assert.ok(textOf(editor).includes('k:wf.ed.settingsOnlyPreview'), 'no stages: the preview says items stay unsplit')
+    assert.equal(findByClass(editor, 'atw-wf-stage-edit').length, 0)
+
+    fieldInput(tree, 'maxReviewRounds')[0].props.onChange({ target: { value: '11' } })
+    tree = await board.render()
+    assert.ok(textOf(findByClass(tree, 'atw-wf-problems')[0]).includes('k:wf.ed.err.rounds'))
+    fieldInput(tree, 'maxReviewRounds')[0].props.onChange({ target: { value: '2' } })
+    tree = await board.render()
+    assert.equal(findByClass(tree, 'atw-wf-problems').length, 0)
+    findButton(tree, 'wf.ed.save').props.onClick()
+    await board.render()
+    assert.deepEqual(posts[0], {
+      action: 'save',
+      name: 'fast-path-copy',
+      expectedHash: null,
+      template: { description: 'Single worker', settings: { maxReviewRounds: 2, defaultReviewDepth: 'light' }, item_defaults: { complexity: 'normal', review_depth: 'light' }, stages: [] },
+    })
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/45 W5-a editor: removing every stage of a template without settings is refused', async () => {
+  const { board } = await mountEditor(true)
+  try {
+    let tree = await board.render()
+    findButton(tree, 'wf.ed.new').props.onClick()
+    tree = await board.render()
+    findButton(findByClass(tree, 'atw-wf-stage-edit')[0], 'wf.ed.remove').props.onClick()
+    tree = await board.render()
+    assert.ok(textOf(findByClass(tree, 'atw-wf-problems')[0]).includes('k:wf.ed.err.empty'))
   } finally {
     board.dispose()
   }

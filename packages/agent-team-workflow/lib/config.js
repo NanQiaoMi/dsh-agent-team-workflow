@@ -13,7 +13,7 @@
 /** Re-exported so callers can read the workflow version from either module. */
 export { WORKFLOW_VERSION } from './workflow.js'
 
-export { WORKFLOW_PRESET_NAMES, WORKFLOW_PRESETS, applyWorkflowPreset } from './config/presets.js'
+export { BUILTIN_WORKFLOWS, WORKFLOW_PRESET_NAMES, WORKFLOW_PRESETS, applyWorkflowPreset, isBuiltinWorkflow } from './config/presets.js'
 export { DEFAULT_SETTINGS } from './config/defaults.js'
 export { readWorktreeMode } from './config/readers.js'
 export { resolveSettings, runSettings } from './config/resolve.js'

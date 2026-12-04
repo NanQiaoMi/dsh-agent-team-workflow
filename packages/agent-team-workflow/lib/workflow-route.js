@@ -3,7 +3,8 @@
  *
  * GET: the board's workflow view fetches it when the view opens (and on
  * refresh, never on the 1.2s poll): the project and config templates a run
- * could name, validated, plus the built-in presets.
+ * could name (project, config, then the built-in settings-only templates,
+ * ADR-043), validated, plus the built-in presets in their legacy shape.
  *
  * POST (W4 editor): save or delete one project template. Refused unless the
  * `workflowEditor` switch is on and the caller is the Team's Lead session; the
@@ -46,7 +47,7 @@ export function registerWorkflowRoute({ connection, ctx, roster = null, store, s
 
 /**
  * Answer one catalogue or editor request; never rejects.
- * @returns GET: `{ ok, enabled, editable, templates, shadowed, presets }`;
+ * @returns GET: `{ ok, enabled, editable, templates, shadowed, shadowedBuiltin, presets }`;
  *   POST: `{ ok, action, name, hash? }`; or an error body.
  */
 export async function handleWorkflowsRequest({ request, ctx, roster, store, settings }) {
@@ -79,8 +80,8 @@ export async function handleWorkflowsRequest({ request, ctx, roster, store, sett
       if (!isLead) return jsonResponse(403, { ok: false, error: 'only the Lead session can edit workflow templates' })
       return await handleEdit(request, artifactRoot)
     }
-    const { templates, shadowed } = await listWorkflowTemplates({ settings, artifactRoot })
-    const payload = { ok: true, enabled: settings?.customWorkflows === true, editable, templates, shadowed, presets: summarizePresets() }
+    const { templates, shadowed, shadowedBuiltin } = await listWorkflowTemplates({ settings, artifactRoot })
+    const payload = { ok: true, enabled: settings?.customWorkflows === true, editable, templates, shadowed, shadowedBuiltin, presets: summarizePresets() }
     const etag = `"wf-${createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 16)}"`
     if (request.headers?.get?.('if-none-match') === etag) return new Response(null, { status: 304, headers: { 'cache-control': 'no-store', etag } })
     return jsonResponse(200, payload, etag)

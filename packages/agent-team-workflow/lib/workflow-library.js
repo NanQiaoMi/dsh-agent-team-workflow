@@ -3,7 +3,10 @@
  *
  * Sources, highest precedence first:
  * 1. the project: `<artifactsDir>/workflows/<name>.json` (can live in git);
- * 2. the plugin config: `workflows.<name>`.
+ * 2. the plugin config: `workflows.<name>`;
+ * 3. the built-in presets, written as settings-only templates (docs/45 W5-a,
+ *    ADR-043). With `custom: false` (the `customWorkflows` switch off) only
+ *    this source is consulted.
  * The name is validated before any path is built, so a lookup can never leave
  * the workflows directory. Parsing and validation are delegated to the pure
  * `normalizeWorkflowTemplate`. `listWorkflowTemplates` is the read-only
@@ -14,7 +17,7 @@ import { createHash } from 'node:crypto'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { WORKFLOW_PRESETS, WORKFLOW_PRESET_NAMES } from './config.js'
+import { BUILTIN_WORKFLOWS, WORKFLOW_PRESETS, WORKFLOW_PRESET_NAMES, isBuiltinWorkflow } from './config.js'
 import { canonicalTemplateDocument, isWorkflowName, normalizeWorkflowTemplate } from './workflow/template.js'
 
 /** Directory under the artifact root that holds project templates. */
@@ -62,23 +65,24 @@ export async function readProjectTemplateFile(path) {
 
 /**
  * Resolve one named template.
- * @param options - `{ name, settings, artifactRoot }`; `settings.workflows` is
- *   the config source and `artifactRoot` the project's artifact directory.
- * @returns `{ template, source: 'project' | 'config', path }`.
+ * @param options - `{ name, settings, artifactRoot, custom }`; `settings.workflows`
+ *   is the config source, `artifactRoot` the project's artifact directory, and
+ *   `custom: false` restricts the lookup to the built-in templates.
+ * @returns `{ template, source: 'project' | 'config' | 'builtin', path }`.
  * @throws when the name is invalid, unknown, or the template does not validate.
  */
-export async function loadWorkflowTemplate({ name, settings, artifactRoot }) {
+export async function loadWorkflowTemplate({ name, settings, artifactRoot, custom = true }) {
   const key = typeof name === 'string' ? name.trim() : ''
   if (!isWorkflowName(key)) throw new Error(`workflow "${key}" is not a valid template name (lower-kebab-case, at most 40 characters)`)
   let raw = null
   let source = null
   let path = null
-  if (typeof artifactRoot === 'string' && artifactRoot.length > 0) {
+  if (custom && typeof artifactRoot === 'string' && artifactRoot.length > 0) {
     path = workflowTemplatePath(artifactRoot, key)
     raw = await readProjectTemplate(path)
     if (raw !== null) source = 'project'
   }
-  if (raw === null) {
+  if (raw === null && custom) {
     const configured = settings?.workflows?.[key]
     if (configured !== undefined) {
       raw = configured
@@ -86,12 +90,17 @@ export async function loadWorkflowTemplate({ name, settings, artifactRoot }) {
       path = null
     }
   }
-  if (raw === null) {
-    const known = Object.keys(settings?.workflows ?? {})
-    const where = path === null ? 'the plugin config' : `${path} or the plugin config`
-    throw new Error(`workflow "${key}" was not found in ${where}${known.length > 0 ? ` (configured: ${known.join(', ')})` : ''}`)
+  if (raw === null && isBuiltinWorkflow(key)) {
+    raw = BUILTIN_WORKFLOWS[key]
+    source = 'builtin'
+    path = null
   }
-  const { template, errors } = normalizeWorkflowTemplate(raw, key)
+  if (raw === null) {
+    const known = custom ? Object.keys(settings?.workflows ?? {}) : []
+    const where = !custom ? 'the built-in templates' : path === null ? 'the plugin config or the built-in templates' : `${path}, the plugin config or the built-in templates`
+    throw new Error(`workflow "${key}" was not found in ${where}${known.length > 0 ? ` (configured: ${known.join(', ')})` : ''}; built-in: ${WORKFLOW_PRESET_NAMES.join(', ')}`)
+  }
+  const { template, errors } = normalizeWorkflowTemplate(raw, key, { builtin: source === 'builtin' })
   if (template === null) throw new Error(`workflow "${key}" (${source}) is invalid:\n- ${errors.join('\n- ')}`)
   return { template, source, path }
 }
@@ -105,9 +114,9 @@ export const MAX_LISTED_TEMPLATES = 32
  * the project file's content hash (null for config entries).
  */
 function summarize(name, source, raw, path, hash = null) {
-  const { template, errors } = normalizeWorkflowTemplate(raw, name)
+  const { template, errors } = normalizeWorkflowTemplate(raw, name, { builtin: source === 'builtin' })
   const { document } = canonicalTemplateDocument(raw)
-  if (template === null) return { name, source, path, hash, document, valid: false, description: '', settings: {}, stages: [], errors: errors.slice(0, 8) }
+  if (template === null) return { name, source, path, hash, document, valid: false, description: '', settings: {}, itemDefaults: {}, stages: [], errors: errors.slice(0, 8) }
   return {
     name,
     source,
@@ -117,6 +126,7 @@ function summarize(name, source, raw, path, hash = null) {
     valid: true,
     description: template.description,
     settings: template.settings,
+    itemDefaults: template.itemDefaults,
     stages: template.stages.map((stage) => ({ id: stage.id, title: stage.title, role: stage.role, gate: stage.gate, dependsOn: stage.dependsOn, readOnly: stage.readOnly })),
     errors: [],
   }
@@ -140,10 +150,12 @@ async function projectTemplateNames(artifactRoot) {
 
 /**
  * List every template a run could name, validated, without throwing.
- * A project file shadows a config entry of the same name (the same precedence
- * as `loadWorkflowTemplate`); the shadowed entry is reported as `shadowed`.
+ * A project file shadows a config entry of the same name, and either shadows
+ * a built-in (the same precedence as `loadWorkflowTemplate`); shadowed entries
+ * are reported as `shadowed` (config) and `shadowedBuiltin`.
  * @param options - `{ settings, artifactRoot }`.
- * @returns `{ templates, shadowed }`; invalid templates carry `errors`.
+ * @returns `{ templates, shadowed, shadowedBuiltin }`, project then config then
+ *   built-in; invalid templates carry `errors`.
  */
 export async function listWorkflowTemplates({ settings, artifactRoot }) {
   const templates = []
@@ -155,7 +167,7 @@ export async function listWorkflowTemplates({ settings, artifactRoot }) {
       try {
         file = await readProjectTemplateFile(path)
       } catch (error) {
-        templates.push({ name, source: 'project', path, hash: error?.hash ?? null, document: null, valid: false, description: '', settings: {}, stages: [], errors: [error?.message ?? String(error)] })
+        templates.push({ name, source: 'project', path, hash: error?.hash ?? null, document: null, valid: false, description: '', settings: {}, itemDefaults: {}, stages: [], errors: [error?.message ?? String(error)] })
         seen.add(name)
         continue
       }
@@ -172,8 +184,14 @@ export async function listWorkflowTemplates({ settings, artifactRoot }) {
       continue
     }
     templates.push(summarize(name, 'config', configured[name], null))
+    seen.add(name)
   }
-  return { templates, shadowed }
+  const shadowedBuiltin = []
+  for (const name of WORKFLOW_PRESET_NAMES) {
+    if (seen.has(name)) shadowedBuiltin.push(name)
+    else templates.push(summarize(name, 'builtin', BUILTIN_WORKFLOWS[name], null))
+  }
+  return { templates, shadowed, shadowedBuiltin }
 }
 
 /** @returns the built-in presets as read-only summaries (settings + item defaults). */

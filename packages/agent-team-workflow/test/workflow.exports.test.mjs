@@ -10,6 +10,7 @@ const LIB_DIR = join(HERE, '..', 'lib')
 
 const EXPECTED_EXPORTS = [
   'BLOCKING_PROPOSAL_KINDS',
+  'BUILTIN_ONLY_SETTING_KEYS',
   'CHANNEL_KINDS',
   'CHANNEL_LIMIT',
   'DEFAULT_LEASE_MINUTES',
@@ -38,6 +39,7 @@ const EXPECTED_EXPORTS = [
   'affectedMembersFor',
   'allReviewersApproved',
   'appendEvent',
+  'applyItemDefaults',
   'applyReport',
   'applyReviewRespond',
   'applyReviewSubmit',
@@ -73,6 +75,7 @@ const EXPECTED_EXPORTS = [
   'isAutoApproved',
   'isItemBlockedByExternalReview',
   'isLeadQuiescent',
+  'isSettingsOnlyTemplate',
   'isWorkflowName',
   'lastReviewOf',
   'lowRiskAutoApproval',
