@@ -137,7 +137,9 @@ Lead 会 `team_flow_plan` → 用返回的 spawn 简报 spawn 队友 → worker 
 
 配套插件 [`packages/dsh-git-graph/`](packages/dsh-git-graph/) 在对话头部 View 中提供实时提交拓扑图（DAG）与多 Agent Worktree 切换条：
 
-![Git Graph DAG 与多 Worktree 切换条视图（Fixture Snapshot）](docs/images/git-graph-view.png)
+![Git Graph DAG 与多 Worktree 切换条示意图（模拟数据）](docs/images/git-graph-view.png)
+
+> 示意图：用模拟数据（虚构的作者、提交与 SHA）合成，用于说明布局，不是真实运行截图；顶部页签与右上角标记只属于示意画面，部分文案与实际界面略有出入。
 
 - **Worktree 切换条**：自动识别 `agentteam-wt/<run>/<item>` 隔离工作树，展示脏状态圆点与相对主分支的 `↑n↓n` 进度，点击即可切换图谱焦点；
 - **提交 DAG 泳道**：展示未提交改动（`WORKING`）、合并节点（`MERGE`）及过滤栏（All Commits / Current Branch / Working Changes）。
