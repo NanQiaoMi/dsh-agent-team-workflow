@@ -54,7 +54,7 @@ import { runConvergencePhase } from './orchestrator/convergence.js'
  * @param options - `{ ctx, store, settings, tokenUsage }`
  * @returns orchestrator interface.
  */
-export function createOrchestrator({ ctx, roster = null, store, settings, tokenUsage = () => null, thinkingRouter = null, surfaceMetrics = null, usageLedger = null, now = () => Date.now() }) {
+export function createOrchestrator({ ctx, roster = null, store, settings, tokenUsage = () => null, thinkingRouter = null, surfaceMetrics = null, usageLedger = null, timeline = null, now = () => Date.now() }) {
   roster = roster ?? createRoster({ ctx })
   if (!settings?.autoOrchestrate) {
     return {
@@ -539,6 +539,14 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
       markNotified,
       actionsTaken,
     })
+    // Dispatch is a message, not a board change: hand it to the timeline
+    // recorder, which stamps the item on the next commit (docs/45 B4).
+    if (timeline !== null) {
+      const boardTeam = store.teamIdOf?.(root)
+      for (const action of actionsTaken) {
+        if (action?.type === 'wake-worker' || action?.type === 'lazy-spawn-worker') timeline.dispatched(boardTeam, action.itemId)
+      }
+    }
 
     // 3. Check escalated items and wake Lead for arbitration
     for (const item of state.items) {

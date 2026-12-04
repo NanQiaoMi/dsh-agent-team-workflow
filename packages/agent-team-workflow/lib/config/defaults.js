@@ -26,6 +26,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   routeCaching: true,
   /** Efficiency view data on the board: critical path, phase split, member busy time, optimization counters (docs/44 B1). */
   boardEfficiency: true,
+  /** Record real phase transitions, member busy spans, Lead wakes and a bounded token sample ring into the board (docs/45 B4). */
+  boardEfficiencyTimeline: true,
   /** Host-local tool cards via presentCall/presentResult; opt-in until Probe-2 passes live. */
   richToolPresentation: false,
   /**

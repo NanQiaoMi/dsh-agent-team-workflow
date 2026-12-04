@@ -243,6 +243,7 @@ async function handleSnapshotRequest({ request, ctx, roster, store, settings, th
       routing: liveRouting,
       ledger,
       efficiency: settings.boardEfficiency !== false,
+      timeline: settings.boardEfficiencyTimeline !== false,
       now: new Date().toISOString(),
       diagnostics,
     })

@@ -16,6 +16,7 @@ import { resolveSettings } from '../lib/config.js'
 import { createStore } from '../lib/store.js'
 import { createOrchestrator } from '../lib/orchestrator.js'
 import { buildTools } from '../lib/tools.js'
+import { createTimelineRecorder } from '../lib/timeline.js'
 import { bridgeTeam } from './support/team-bridge.mjs'
 
 function createHarness(cwd) {
@@ -189,6 +190,31 @@ test('orchestrator wakes inactive assigned workers for unblocked tasks', () => {
     assert.match(dispatchMsg.text, /AUTO_DISPATCH.*W1/)
     assert.match(dispatchMsg.text, /automatically claimed for you/)
     assert.equal(harness.tasks.find((t) => t.id === 'task-1')?.status, 'in_progress', 'backing task must be claimed automatically on wakeup')
+  })
+})
+
+test('orchestrator hands worker dispatches to the timeline recorder and the next commit stamps them (docs/45 B4)', () => {
+  return withWorkspace(async (cwd) => {
+    const harness = createHarness(cwd)
+    harness.members.push(
+      { name: 'worker-1', role: 'teammate', id: 'session-w1', status: 'inactive' },
+      { name: 'rev-1', role: 'teammate', id: 'session-rev', status: 'inactive' },
+    )
+    const settings = resolveSettings({ autoOrchestrate: true })
+    const timeline = createTimelineRecorder()
+    let store = null
+    store = createStore({ ctx: harness.ctx, settings, decorate: (agent, previous, next) => timeline.apply(store.teamIdOf(agent), previous, next) })
+    const orchestrator = createOrchestrator({ ctx: harness.ctx, store, settings, timeline })
+    const tools = buildTools({ ctx: harness.ctx, settings, store, version: 'test', orchestrator })
+    await tools.find((t) => t.name === 'team_flow_plan').execute(
+      { objective: 'Timeline', acceptance_criteria: ['Done'], items: [{ id: 'W1', subject: 'Task', owner: 'worker-1', reviewers: ['rev-1'], write_scopes: ['src/a/'], definition_of_done: ['Do W1'] }] },
+      { agent: harness.lead, signal: new AbortController().signal },
+    )
+    const res = await orchestrator.reconcile(harness.lead, { force: true })
+    assert.ok(res.actionsTaken.some((a) => a.type === 'wake-worker' && a.itemId === 'W1'))
+    const committed = await store.mutateState(harness.lead, (state) => state)
+    const statuses = committed.items[0].timeline.map((entry) => entry.s)
+    assert.deepEqual(statuses, ['pending', 'dispatched'])
   })
 })
 

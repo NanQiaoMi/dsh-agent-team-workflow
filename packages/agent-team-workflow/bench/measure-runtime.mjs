@@ -34,6 +34,7 @@ import { verifyWithCache } from '../lib/verify-cache.js'
 import * as W from '../lib/workflow.js'
 import { autoMergeApprovedWorktree, createApprovalMergeContext, provisionWorktrees } from '../lib/worktree-manager.js'
 import { mountClient } from './client-harness.mjs'
+import { TIMELINE_LIMITS, createTimelineRecorder } from '../lib/timeline.js'
 
 const CHECK = process.argv.includes('--check')
 const WRITE = process.argv.includes('--write')
@@ -42,6 +43,9 @@ const NOW = '2026-11-29T00:00:00.000Z'
 // docs/44 P-a ceilings: measured 100,500 B (snapshot) / 10,931 B (efficiency) + ~25% headroom.
 const SNAPSHOT_BYTES_BUDGET = 125_000
 const EFFICIENCY_BYTES_BUDGET = 14_000
+// docs/45 B4 ceiling (ADR-041): measured 22,515 B for the efficiency block of a
+// fully recorded 50-item board (every item at the 16-entry cap) + ~25% headroom.
+const EFFICIENCY_TIMELINE_BYTES_BUDGET = 28_000
 // docs/45 P-b ceiling: measured 1,805 (finalized) / 1,832 (live) elements per board render + ~25% headroom.
 const CLIENT_RENDER_ELEMENTS_BUDGET = 2_300
 /** Panels a full 50-item board must render; their absence means an error card, not a cheaper board. */
@@ -653,6 +657,8 @@ function scenarioBoardSnapshot() {
   ]
   const liveSnapshot = buildSnapshot({ ...input, state: live, team: { me: { name: 'lead', role: 'lead' }, members: roster, tasks: [] }, now: liveNow })
   return {
+    state,
+    input,
     snapshot,
     liveSnapshot,
     snapshotBytes: Buffer.byteLength(JSON.stringify(snapshot), 'utf8'),
@@ -660,6 +666,52 @@ function scenarioBoardSnapshot() {
     criticalPathItems: efficiency.criticalPath.items.length,
     snapshotMs: median(snapshotTimes),
     efficiencyMs: median(efficiencyTimes),
+  }
+}
+
+/**
+ * Efficiency timeline worst case (docs/45 B4, ADR-041): drive the recorder
+ * over the 50-item board through 2,000 commits — every item cycling through
+ * far more phase changes than it keeps, the whole roster toggling busy/idle,
+ * and the token total growing on every commit — then measure what persists
+ * and what the snapshot carries. All counts are deterministic.
+ */
+function scenarioTimeline(board) {
+  const base = Date.parse(board.state.createdAt)
+  let clock = base
+  let tokens = 0
+  const recorder = createTimelineRecorder({ now: () => clock, tokensTotal: () => tokens })
+  const statuses = [W.ITEM_STATUS.PENDING, W.ITEM_STATUS.IN_REVIEW, W.ITEM_STATUS.CHANGES_REQUESTED]
+  const roster = ['lead', 'worker-1', 'worker-2', 'worker-3', 'worker-4', 'rev-1', 'rev-2', 'rev-3']
+  let previous = null
+  let state = structuredClone(board.state)
+  for (const item of state.items) delete item.timeline
+  for (let commit = 0; commit < 2000; commit += 1) {
+    clock = base + commit * 1500
+    tokens += 2_000
+    const member = roster[commit % roster.length]
+    recorder.memberStatus('bench', { name: member, role: member === 'lead' ? 'lead' : 'teammate' }, commit % 2 === 0 ? 'running' : 'idle')
+    const item = state.items[commit % state.items.length]
+    if (commit % 3 === 0) recorder.dispatched('bench', item.id)
+    item.status = statuses[commit % statuses.length]
+    const next = structuredClone(state)
+    recorder.apply('bench', previous, next)
+    previous = next
+    state = structuredClone(next)
+  }
+  for (const item of state.items) item.status = W.ITEM_STATUS.APPROVED
+  const final = structuredClone(state)
+  recorder.apply('bench', previous, final)
+  final.finalizedAt = board.state.finalizedAt
+  const snapshot = buildSnapshot({ ...board.input, state: final })
+  return {
+    maxItemEntries: Math.max(...final.items.map((item) => (Array.isArray(item.timeline) ? item.timeline.length : 0))),
+    tokenSamples: final.timeline.tokens.length,
+    members: Object.keys(final.timeline.members).length,
+    stateBytesAdded: Buffer.byteLength(JSON.stringify(final), 'utf8') - Buffer.byteLength(JSON.stringify(board.state), 'utf8'),
+    snapshotBytes: Buffer.byteLength(JSON.stringify(snapshot), 'utf8'),
+    efficiencyBytes: Buffer.byteLength(JSON.stringify(snapshot.run.efficiency), 'utf8'),
+    recorded: snapshot.run.efficiency.recorded === true,
   }
 }
 
@@ -811,6 +863,15 @@ addRow('dashboard.efficiency.bytes.50-items', board.efficiencyBytes, 'B', EFFICI
 addRow('dashboard.efficiency.critical-path.50-items', board.criticalPathItems, 'items', 10, 10)
 addRow('dashboard.snapshot-ms.50-items', Math.round(board.snapshotMs * 10) / 10, 'ms', null)
 addRow('dashboard.efficiency-ms.50-items', Math.round(board.efficiencyMs * 100) / 100, 'ms', null)
+
+const timeline = scenarioTimeline(board)
+if (!timeline.recorded) throw new Error('timeline scenario: the efficiency view did not read the recorded timeline')
+addRow('timeline.item-entries.max', timeline.maxItemEntries, 'entries', TIMELINE_LIMITS.itemEntries, TIMELINE_LIMITS.itemEntries)
+addRow('timeline.token-samples.2000-commits', timeline.tokenSamples, 'points', TIMELINE_LIMITS.tokenSamples)
+addRow('timeline.members.8-roster', timeline.members, 'members', TIMELINE_LIMITS.members, 8)
+addRow('timeline.state-bytes-added.50-items', timeline.stateBytesAdded, 'B', null)
+addRow('dashboard.snapshot.bytes.50-items-timeline', timeline.snapshotBytes, 'B', SNAPSHOT_BYTES_BUDGET)
+addRow('dashboard.efficiency.bytes.50-items-timeline', timeline.efficiencyBytes, 'B', EFFICIENCY_TIMELINE_BYTES_BUDGET)
 
 const clientDone = await scenarioClientRender(board.snapshot)
 const clientLive = await scenarioClientRender(board.liveSnapshot)

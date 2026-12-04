@@ -20,14 +20,15 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   ├── bench/
     │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check); client.js bundle size as info
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
-    │   │   ├── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, large-board snapshot size, board webview render element count, transcript tail-scan & git-graph subprocess bench (--check)
+    │   │   ├── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, large-board snapshot size, efficiency timeline bounds & recorded-board snapshot size, board webview render element count, transcript tail-scan & git-graph subprocess bench (--check)
     │   │   ├── client-harness.mjs     # Zero-deps React hook stub that mounts client.js under Node for the render bench (docs/45 P-b)
     │   │   └── summarize-ab-runs.mjs  # Real DSH Live Run A/B summarizer (before/after state.json → median/min–max, ADR-008; rejects partial token capture, ADR-026)
     │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, external-review.mjs, import-history.mjs, p6-capture.mjs, scan-devkit.mjs)
     │   ├── lib/
     │   │   ├── config.js           # Thin barrel facade aggregating lib/config/*.js
     │   │   ├── config/             # defaults (reversible feature switches), presets, readers, resolve (settings + frozen run subset)
-    │   │   ├── store.js            # Per-team atomic JSON blackboard (<cwd>/.agentteam/) + locking, commit & run-end observers
+    │   │   ├── store.js            # Per-team atomic JSON blackboard (<cwd>/.agentteam/) + locking, commit-time decorator, commit & run-end observers
+    │   │   ├── timeline.js         # Efficiency timeline recorder: item phase stamps, member busy spans & wakes, bounded token ring, folded into the next commit (ADR-041)
     │   │   ├── workflow.js         # Thin barrel facade aggregating lib/workflow/*.js
     │   │   ├── workflow/           # Domain workflow submodules (constants, plan, review, collaboration, external-review, status-and-gates, template)
     │   │   ├── orchestrator.js     # Event-driven dispatcher, stall watchdog, auto-finalize
@@ -76,7 +77,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── member-role.js      # Single effective-role resolver (policy, tool matrix, thinking routing; ADR-027)
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 51 Node test suites (*.test.mjs)
+    │   └── test/                   # 52 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)

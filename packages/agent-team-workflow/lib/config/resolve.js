@@ -21,6 +21,7 @@ export function resolveSettings(raw = {}) {
     stateReadCache: readBool(config.stateReadCache, DEFAULT_SETTINGS.stateReadCache),
     routeCaching: readBool(config.routeCaching, DEFAULT_SETTINGS.routeCaching),
     boardEfficiency: readBool(config.boardEfficiency, DEFAULT_SETTINGS.boardEfficiency),
+    boardEfficiencyTimeline: readBool(config.boardEfficiencyTimeline, DEFAULT_SETTINGS.boardEfficiencyTimeline),
     richToolPresentation: readBool(config.richToolPresentation, DEFAULT_SETTINGS.richToolPresentation),
     toolSurfaceStrategy: ['defer', 'stable', 'dynamic'].includes(readString(config.toolSurfaceStrategy, '', 16))
       ? readString(config.toolSurfaceStrategy, '', 16)

@@ -464,3 +464,21 @@ This file records key architectural choices and trade-offs across the repository
 - **Rationale**: the element count is deterministic and moves with the code: an uncapped list or a panel that renders every event shows up immediately. Raising `EVENTS_LIMIT` from 30 to 5,000 as a mutation check fails the gate (2,655 / 2,682 elements).
 - **Trade-off / limits**: real browser cost (reconciliation, layout, SVG paint) is not measured; if users report a sluggish board, profile in the host first. Collapsed panels (workflow library, history, devkit) are not in the scenario: they fetch and render only on open, never on the poll.
 - **Evidence**: `node bench/measure-runtime.mjs --check` (38 measurements, 23 gated); `docs/evidence/runtime-baseline.md` regenerated.
+
+## ADR-041: Efficiency Timeline Recorded on Commit (docs/45 B4, PR-1)
+
+- **Context**: The efficiency view (ADR-032) inferred four things it could not observe. Items never enter `running` (they go pending → in_review on report) and a worker dispatch is a message, not a board change, so implementation start was "when dependencies allowed it". The Lead owns no items, so its busy time showed "-". Lead wakes were proxied by Lead model calls. The token curve lived only in the page and reset on refresh, because the per-member ledger is process memory.
+- **Decision**:
+  - New `lib/timeline.js` recorder buffers observations in memory: member busy/idle transitions from `agent/status` (and `agent/disposed`), worker dispatches from the orchestrator pass (`wake-worker`, `lazy-spawn-worker`), and the run token total from the usage ledger.
+  - `createStore({ decorate })`: `writeState` calls the decorator with the previous and next state before bumping `rev`, and `apply` folds the buffer into that same write. Recording never adds a revision, a reconcile pass or a client poll; a throwing decorator is swallowed.
+  - Persisted fields, all absent on older boards: `item.timeline` (`[{ s, at }]`, ≤ 16, first entry kept), `state.timeline.members[name]` (`{ role, busyMs, wakes, busySince }`), `state.timeline.tokens` (`[[offsetSec, total]]`, ≤ 120; when full every other point is dropped and the sampling gap doubles, starting at 10 s).
+  - `buildEfficiency` prefers recorded data: implementation starts at the first recorded dispatch (the gap after release counts as wait), items get `segments` (`[phase, startOffsetMs, endOffsetMs]`), members get `activeMs` / `wakes`, the Lead's `busyMs` is its measured activity, and the block gains `recorded`, `leadWakes` and `tokens.series`. Without a timeline every value falls back to the ADR-032 inference.
+  - Switch `boardEfficiencyTimeline` (default on, process-level like `boardEfficiency`): off installs no decorator and makes the view ignore recorded fields.
+- **Rationale**: a single commit-time hook covers all 40 mutation sites without touching them, and folding into existing writes keeps the board's revision cadence, ETag behaviour and orchestrator wake-ups exactly as before.
+- **Trade-off / limits**:
+  - The live board lags observations until the next commit; a busy run commits often, and an open busy span is stored as `busySince` so the view counts it up to "now".
+  - Observations buffered since the last commit are lost if the process dies; the run itself is unaffected.
+  - Activity closed before a run's first commit (the Lead's pre-plan conversation) is dropped; a span still open at that commit counts from `createdAt`.
+  - Lead wakes are counted, not attributed to a cause.
+  - The webview does not draw the new fields yet; that is PR-2 (B4-d).
+- **Evidence** (structural, `measure-runtime --check`, ADR-008): 2,000 recorder commits over the 50-item board keep every item at 16 entries, the token ring at 72 points and the roster at 8 members; the recorded board adds 43,521 B to `state.json`; its snapshot is 112,196 B (existing 125,000 B budget) and its efficiency block 22,515 B, gated at 28,000 B (+25%). `test/efficiency-timeline.test.mjs` and a new orchestrator test cover stamping, bounds, run resets, the store hook and the fallback.

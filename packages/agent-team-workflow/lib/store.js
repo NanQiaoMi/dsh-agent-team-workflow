@@ -50,7 +50,7 @@ export class RunStateError extends Error {
  * @param options - `{ ctx, roster, settings }` from the plugin.
  * @returns state accessors used by tool implementations.
  */
-export function createStore({ ctx, roster = null, settings }) {
+export function createStore({ ctx, roster = null, settings, decorate = null }) {
   roster = roster ?? createRoster({ ctx })
   /** Last summary per state path, used by the synchronous prompt-context hook. */
   const summaries = new Map()
@@ -252,6 +252,15 @@ export function createStore({ ctx, roster = null, settings }) {
    */
   async function writeState(agent, state) {
     const path = statePath(agent)
+    // Commit-time decoration (docs/45 B4 timeline): folds buffered
+    // observations into this write so recording never adds a revision.
+    if (typeof decorate === 'function') {
+      try {
+        decorate(agent, memoryStates.get(path) ?? null, state)
+      } catch {
+        /* advisory: a decorator must never fail a write */
+      }
+    }
     // Monotonic revision for cheap change detection: tools, the board route
     // and clients can ask "has anything changed since rev N?" without diffing
     // the whole board. Every persisted mutation increments it exactly once.
