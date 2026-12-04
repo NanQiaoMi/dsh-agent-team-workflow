@@ -15,13 +15,13 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
 └── packages/
     ├── agent-team-workflow/        # Core multi-agent workflow plugin (@local/dsh-agent-team-workflow)
     │   ├── index.js                # Cordis plugin entrypoint, lifecycle, tool/prompt/sandbox wiring
-    │   ├── client.js               # Live dashboard webview bundle incl. efficiency, workflow & history views + template editor (ADR-034/035/036/037; must obey zero-require sandbox)
+    │   ├── client.js               # Live dashboard webview bundle incl. efficiency, workflow & history views (grouped by template) + template editor (ADR-034/035/036/037/044; must obey zero-require sandbox)
     │   ├── cordis.patch.yml        # Default deployment patch overrides
     │   ├── bench/
     │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check); client.js bundle size as info
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
-    │   │   ├── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, large-board snapshot size, efficiency timeline bounds & recorded-board snapshot size, board webview render element count, transcript tail-scan & git-graph subprocess bench (--check)
-    │   │   ├── client-harness.mjs     # Zero-deps React hook stub that mounts client.js under Node for the render bench (docs/45 P-b)
+    │   │   ├── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, large-board snapshot size, efficiency timeline bounds & recorded-board snapshot size, board webview render element count (incl. grouped history), transcript tail-scan & git-graph subprocess bench (--check)
+    │   │   ├── client-harness.mjs     # Zero-deps React hook stub that mounts client.js under Node for the render bench, with extra route bodies & click() (docs/45 P-b, W5-b)
     │   │   └── summarize-ab-runs.mjs  # Real DSH Live Run A/B summarizer (before/after state.json → median/min–max, ADR-008; rejects partial token capture, ADR-026)
     │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, external-review.mjs, import-history.mjs, p6-capture.mjs, scan-devkit.mjs)
     │   ├── lib/

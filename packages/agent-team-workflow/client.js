@@ -16,6 +16,10 @@ window.__ModuleLoader__.load({
     const HISTORY_PATH = '/api/agent-team-workflow.history'
     /** Runs drawn in the history trend and listed below it. */
     const HISTORY_SHOWN = 30
+    /** Template groups listed in the history view (most runs first). */
+    const HISTORY_MAX_GROUPS = 12
+    /** Group key of runs planned without a template or preset. */
+    const HISTORY_AUTO_GROUP = 'auto'
     /** Board refresh cadence; a hidden document skips every tick. */
     const POLL_MS = 1200
     /** Recent events shown by the event stream panel. */
@@ -482,6 +486,19 @@ window.__ModuleLoader__.load({
       'hist.col.metric': '指标',
       'hist.col.delta': '变化',
       'hist.list': '运行记录（最新在上）',
+      'hist.group.all': '全部（{n}）',
+      'hist.group.chip': '{name}（{n}）',
+      'hist.group.auto': '自动（未用模板）',
+      'hist.group.hidden': '另有 {n} 个分组未列出（只列运行最多的 {max} 个）',
+      'hist.groups': '按模板分组（只统计已收尾的运行；中位数，括号内为最小–最大）',
+      'hist.groupCol.name': '模板 / 预设',
+      'hist.groupCol.runs': '收尾/总数',
+      'hist.groupPick': '对比',
+      'hist.groupPicked': '已选',
+      'hist.groupPickHint': '选两个分组对比中位数，例如「模板 vs 自动」',
+      'hist.groupCompare': '分组对比：{a} → {b}',
+      'hist.groupCaveat': '看板上的分组对比仅供参考：样本少、任务不同都会影响结果；结论须按 ADR-008 归档真实运行后再下',
+      'hist.groupTokensN': '{n} 次完整采集',
       'wf.ed.new': '新建模板',
       'wf.ed.edit': '编辑',
       'wf.ed.copy': '复制',
@@ -1054,6 +1071,19 @@ window.__ModuleLoader__.load({
       'hist.col.metric': 'Metric',
       'hist.col.delta': 'Change',
       'hist.list': 'Runs (newest first)',
+      'hist.group.all': 'All ({n})',
+      'hist.group.chip': '{name} ({n})',
+      'hist.group.auto': 'Auto (no template)',
+      'hist.group.hidden': '{n} more groups not listed (only the {max} with the most runs)',
+      'hist.groups': 'By template (finalized runs only; median, min–max in brackets)',
+      'hist.groupCol.name': 'Template / preset',
+      'hist.groupCol.runs': 'Finalized/total',
+      'hist.groupPick': 'Compare',
+      'hist.groupPicked': 'Picked',
+      'hist.groupPickHint': 'Pick two groups to compare their medians, e.g. template vs auto',
+      'hist.groupCompare': 'Group comparison: {a} → {b}',
+      'hist.groupCaveat': 'Board group comparisons are indicative only: small samples and different tasks skew them; conclusions need real runs archived under ADR-008',
+      'hist.groupTokensN': '{n} complete captures',
       'wf.ed.new': 'New template',
       'wf.ed.edit': 'Edit',
       'wf.ed.copy': 'Copy',
@@ -2715,6 +2745,8 @@ window.__ModuleLoader__.load({
 .atw-hist-nums{color:var(--atw-muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .atw-hist-compare{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:4px 12px;font-size:12px;font-variant-numeric:tabular-nums}
 .atw-hist-compare-head{font-weight:600;color:var(--atw-muted)}
+.atw-hist-chips{display:flex;flex-wrap:wrap;gap:6px}
+.atw-hist-groups{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto auto auto auto;gap:4px 12px;align-items:center;font-size:12px;font-variant-numeric:tabular-nums}
 .atw-hist-better{color:var(--atw-success)}
 .atw-hist-worse{color:var(--atw-error)}
 .atw-wf-problems{margin:0;padding-left:18px;font-size:12px;color:var(--atw-warn)}
@@ -6634,13 +6666,168 @@ window.__ModuleLoader__.load({
           picked ? tr('hist.picked') : tr('hist.pick'),
         ),
         h('span', { key: 'date', className: 'atw-hist-nums' }, historyDate(entry)),
-        h('span', { key: 'badges' }, historyOutcomeBadge(tr, entry), historySourceBadge(tr, entry)),
+        h('span', { key: 'badges' }, historyOutcomeBadge(tr, entry), historySourceBadge(tr, entry), historyGroupKey(entry) === HISTORY_AUTO_GROUP ? null : badge(historyGroupLabel(tr, historyGroupKey(entry)), 'idle', 'grp')),
         h('span', { key: 'goal', className: 'atw-hist-goal', title: str(entry.objective) }, str(entry.objective) || str(entry.runId)),
         h(
           'span',
           { key: 'nums', className: 'atw-hist-nums', title: isRecord(entry.tokens) && entry.tokens.complete === false ? tr('hist.incompleteHint') : undefined },
           formatDurationMs(finiteOrNull(entry.wallMs) ?? Number.NaN) + ' · ' + historyTokensText(tr, entry) + ' tok · ' + items,
         ),
+      )
+    }
+
+    // ---- Grouping by template (docs/45 W5-b, ADR-044) ----
+
+    /** @returns the group key of one run: its template, else its preset, else auto. */
+    function historyGroupKey(entry) {
+      const name = str(entry.workflow) || str(entry.preset)
+      return name === '' ? HISTORY_AUTO_GROUP : 'tpl:' + name
+    }
+
+    function historyGroupLabel(tr, key) {
+      return key === HISTORY_AUTO_GROUP ? tr('hist.group.auto') : key.slice(4)
+    }
+
+    /** @returns `{ groups: [{ key, entries }], hidden }`, most runs first, at most HISTORY_MAX_GROUPS. */
+    function historyGroups(entries) {
+      const byKey = {}
+      const order = []
+      for (const entry of entries) {
+        const key = historyGroupKey(entry)
+        if (!Object.prototype.hasOwnProperty.call(byKey, key)) {
+          byKey[key] = []
+          order.push(key)
+        }
+        byKey[key].push(entry)
+      }
+      const groups = order.map((key) => ({ key, entries: byKey[key] })).sort((a, b) => b.entries.length - a.entries.length || a.key.localeCompare(b.key))
+      return { groups: groups.slice(0, HISTORY_MAX_GROUPS), hidden: Math.max(0, groups.length - HISTORY_MAX_GROUPS) }
+    }
+
+    function medianOf(values) {
+      if (values.length === 0) return null
+      const sorted = values.slice().sort((a, b) => a - b)
+      const mid = Math.floor(sorted.length / 2)
+      return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+    }
+
+    /**
+     * Summarize one group over its finalized runs: per metric median, min, max and sample count.
+     * Token totals from incomplete captures are left out (ADR-026).
+     */
+    function historyGroupStats(entries) {
+      const finalized = entries.filter((entry) => entry.outcome === 'finalized')
+      const metrics = {}
+      for (const metric of HISTORY_METRICS) {
+        const pool = metric.key === 'tokens' ? finalized.filter((entry) => !(isRecord(entry.tokens) && entry.tokens.complete === false)) : finalized
+        const values = pool.map((entry) => metric.value(entry)).filter((value) => value !== null)
+        metrics[metric.key] = { median: medianOf(values), min: values.length > 0 ? Math.min.apply(null, values) : null, max: values.length > 0 ? Math.max.apply(null, values) : null, n: values.length }
+      }
+      return { runs: entries.length, finalized: finalized.length, metrics }
+    }
+
+    function historyStatText(metric, stat) {
+      if (stat.median === null) return '-'
+      return stat.n > 1 ? metric.format(stat.median) + ' (' + metric.format(stat.min) + '–' + metric.format(stat.max) + ')' : metric.format(stat.median)
+    }
+
+    function renderHistoryGroupChips(view, entries, grouping, active) {
+      const tr = view.tr
+      const chip = (key, label) =>
+        h(
+          'button',
+          { key: key === null ? 'all' : key, className: 'atw-btn atw-btn--ghost' + (active === key ? ' atw-btn--active' : ''), type: 'button', 'data-group': key === null ? '' : key, onClick: () => view.actions.setHistoryGroup(key) },
+          label,
+        )
+      return h(
+        'div',
+        { key: 'groups-chips' },
+        h(
+          'div',
+          { key: 'chips', className: 'atw-hist-chips' },
+          [chip(null, tr('hist.group.all', { n: entries.length }))].concat(grouping.groups.map((group) => chip(group.key, tr('hist.group.chip', { name: historyGroupLabel(tr, group.key), n: group.entries.length })))),
+        ),
+        grouping.hidden > 0 ? h('div', { key: 'hidden', className: 'atw-muted' }, tr('hist.group.hidden', { n: grouping.hidden, max: HISTORY_MAX_GROUPS })) : null,
+      )
+    }
+
+    function renderHistoryGroupTable(view, grouping, stats) {
+      const tr = view.tr
+      const cells = [
+        h('span', { key: 'h-name', className: 'atw-hist-compare-head' }, tr('hist.groupCol.name')),
+        h('span', { key: 'h-runs', className: 'atw-hist-compare-head' }, tr('hist.groupCol.runs')),
+      ]
+      for (const metric of HISTORY_METRICS) cells.push(h('span', { key: 'h-' + metric.key, className: 'atw-hist-compare-head' }, tr('hist.metric.' + metric.key)))
+      cells.push(h('span', { key: 'h-pick' }, ''))
+      for (const group of grouping.groups) {
+        const stat = stats[group.key]
+        const picked = view.historyGroupPicks.indexOf(group.key) >= 0
+        cells.push(
+          h('span', { key: group.key + '-name', 'data-group': group.key }, historyGroupLabel(tr, group.key)),
+          h('span', { key: group.key + '-runs' }, String(stat.finalized) + '/' + String(stat.runs)),
+        )
+        for (const metric of HISTORY_METRICS) cells.push(h('span', { key: group.key + '-' + metric.key }, historyStatText(metric, stat.metrics[metric.key])))
+        cells.push(
+          h(
+            'button',
+            { key: group.key + '-pick', className: 'atw-btn atw-btn--ghost' + (picked ? ' atw-btn--active' : ''), type: 'button', 'aria-pressed': picked, 'data-group-pick': group.key, onClick: () => view.actions.toggleHistoryGroupPick(group.key) },
+            picked ? tr('hist.groupPicked') : tr('hist.groupPick'),
+          ),
+        )
+      }
+      return h(
+        'div',
+        { key: 'groups' },
+        h('div', { key: 'gsub', className: 'atw-wf-sub' }, tr('hist.groups')),
+        h('div', { key: 'grid', className: 'atw-hist-groups' }, cells),
+      )
+    }
+
+    function renderHistoryGroupCompare(view, a, b, stats) {
+      const tr = view.tr
+      const left = stats[a]
+      const right = stats[b]
+      const cells = [
+        h('span', { key: 'h0', className: 'atw-hist-compare-head' }, tr('hist.col.metric')),
+        h('span', { key: 'h1', className: 'atw-hist-compare-head' }, historyGroupLabel(tr, a)),
+        h('span', { key: 'h2', className: 'atw-hist-compare-head' }, historyGroupLabel(tr, b)),
+        h('span', { key: 'h3', className: 'atw-hist-compare-head' }, tr('hist.col.delta')),
+      ]
+      HISTORY_METRICS.forEach((metric, index) => {
+        const l = left.metrics[metric.key]
+        const r = right.metrics[metric.key]
+        let delta = '-'
+        let tone = ''
+        if (l.median !== null && r.median !== null) {
+          const diff = r.median - l.median
+          const pct = l.median !== 0 ? ' (' + (diff >= 0 ? '+' : '') + String(Math.round((diff / Math.abs(l.median)) * 100)) + '%)' : ''
+          delta = (diff > 0 ? '+' : diff < 0 ? '−' : '±') + metric.format(Math.abs(diff)) + pct
+          if (diff !== 0) tone = (diff < 0) === metric.lower ? ' atw-hist-better' : ' atw-hist-worse'
+        }
+        const side = (stat) => (metric.key === 'tokens' ? historyStatText(metric, stat) + ' · ' + tr('hist.groupTokensN', { n: stat.n }) : historyStatText(metric, stat))
+        cells.push(
+          h('span', { key: 'l' + index }, tr('hist.metric.' + metric.key)),
+          h('span', { key: 'a' + index }, side(l)),
+          h('span', { key: 'b' + index }, side(r)),
+          h('span', { key: 'd' + index, className: 'atw-hist-delta' + tone }, delta),
+        )
+      })
+      cells.push(
+        h('span', { key: 'lr' }, tr('hist.groupCol.runs')),
+        h('span', { key: 'ar' }, String(left.finalized) + '/' + String(left.runs)),
+        h('span', { key: 'br' }, String(right.finalized) + '/' + String(right.runs)),
+        h('span', { key: 'dr' }, '-'),
+      )
+      return h(
+        'div',
+        { key: 'group-compare', className: 'atw-wf-card atw-hist-compare-card atw-hist-group-compare' },
+        h(
+          'div',
+          { key: 'head', className: 'atw-wf-card-head' },
+          tr('hist.groupCompare', { a: historyGroupLabel(tr, a), b: historyGroupLabel(tr, b) }),
+          h('button', { key: 'clear', className: 'atw-btn atw-btn--ghost', type: 'button', onClick: view.actions.clearHistoryGroupPicks }, tr('hist.compareClear')),
+        ),
+        h('div', { key: 'grid', className: 'atw-hist-compare' }, cells),
       )
     }
 
@@ -6671,7 +6858,21 @@ window.__ModuleLoader__.load({
           if (entries.length === 0) {
             body.push(h('div', { key: 'empty', className: 'atw-muted atw-hist-empty' }, tr('hist.empty')))
           } else {
-            const shown = entries.slice(-HISTORY_SHOWN)
+            const grouping = historyGroups(entries)
+            const known = grouping.groups.some((group) => group.key === view.historyGroup)
+            const active = known ? view.historyGroup : null
+            body.push(renderHistoryGroupChips(view, entries, grouping, active))
+            if (grouping.groups.length >= 2) {
+              const stats = {}
+              for (const group of grouping.groups) stats[group.key] = historyGroupStats(group.entries)
+              body.push(renderHistoryGroupTable(view, grouping, stats))
+              const groupPicks = view.historyGroupPicks.filter((key) => Object.prototype.hasOwnProperty.call(stats, key))
+              if (groupPicks.length === 2) body.push(renderHistoryGroupCompare(view, groupPicks[0], groupPicks[1], stats))
+              else body.push(h('div', { key: 'gpickhint', className: 'atw-muted' }, tr('hist.groupPickHint')))
+              body.push(h('div', { key: 'caveat', className: 'atw-muted atw-hist-caveat' }, tr('hist.groupCaveat')))
+            }
+            const filtered = active === null ? entries : entries.filter((entry) => historyGroupKey(entry) === active)
+            const shown = filtered.slice(-HISTORY_SHOWN)
             body.push(renderHistoryTrend(view, shown))
             const picked = view.historyPicks.map((key) => entries.find((entry) => historyKey(entry) === key)).filter(Boolean)
             if (picked.length === 2) {
@@ -6828,6 +7029,8 @@ window.__ModuleLoader__.load({
       const [historyReload, setHistoryReload] = React.useState(0)
       const [historyMetric, setHistoryMetric] = React.useState('wallMs')
       const [historyPicks, setHistoryPicks] = React.useState([])
+      const [historyGroup, setHistoryGroup] = React.useState(null)
+      const [historyGroupPicks, setHistoryGroupPicks] = React.useState([])
       /** Guards against a second POST while one editor write is in flight. */
       const workflowWriteRef = React.useRef(false)
       /** Flow map zoom (CSS zoom keeps the scrollbars honest). */
@@ -7235,6 +7438,11 @@ window.__ModuleLoader__.load({
         toggleHistoryPick: (key) =>
           setHistoryPicks((picks) => (picks.indexOf(key) >= 0 ? picks.filter((entry) => entry !== key) : picks.concat([key]).slice(-2))),
         clearHistoryPicks: () => setHistoryPicks([]),
+        // Clicking the active group again shows every run.
+        setHistoryGroup: (key) => setHistoryGroup((current) => (key === null || current === key ? null : key)),
+        toggleHistoryGroupPick: (key) =>
+          setHistoryGroupPicks((picks) => (picks.indexOf(key) >= 0 ? picks.filter((entry) => entry !== key) : picks.concat([key]).slice(-2))),
+        clearHistoryGroupPicks: () => setHistoryGroupPicks([]),
         refresh: () => {
           if (loadRef.current !== null) loadRef.current()
         },
@@ -7426,6 +7634,8 @@ window.__ModuleLoader__.load({
         historyError,
         historyMetric,
         historyPicks,
+        historyGroup,
+        historyGroupPicks,
         copiedPath,
         lastUpdated,
         error,

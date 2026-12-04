@@ -48,6 +48,8 @@ const EFFICIENCY_BYTES_BUDGET = 14_000
 const EFFICIENCY_TIMELINE_BYTES_BUDGET = 28_000
 // docs/45 P-b ceiling: measured 1,805 (finalized) / 1,832 (live) elements per board render + ~25% headroom.
 const CLIENT_RENDER_ELEMENTS_BUDGET = 2_300
+/** Finalized board with the grouped history open at the route's 200-line cap (docs/45 W5-b): measured + ~25%. */
+const CLIENT_HISTORY_RENDER_ELEMENTS_BUDGET = 2_950
 /** Panels a full 50-item board must render; their absence means an error card, not a cheaper board. */
 const CLIENT_REQUIRED_PANELS = ['atw-panel--flow', 'atw-panel--topo', 'atw-eff', 'atw-panel--events']
 
@@ -733,9 +735,10 @@ function collectClassNames(node, found = []) {
   return found
 }
 
-async function scenarioClientRender(snapshot) {
-  const board = await mountClient(snapshot)
+async function scenarioClientRender(snapshot, { routes = {}, steps = null, required = [] } = {}) {
+  const board = await mountClient(snapshot, { routes })
   try {
+    if (steps !== null) await steps(board)
     for (let warm = 0; warm < 5; warm += 1) board.render()
     const samples = []
     let elements = 0
@@ -747,12 +750,41 @@ async function scenarioClientRender(snapshot) {
       tree = result.tree
     }
     const classes = new Set(collectClassNames(tree))
-    const missing = CLIENT_REQUIRED_PANELS.filter((panel) => ![...classes].some((name) => name.split(' ').includes(panel)))
+    const missing = [...CLIENT_REQUIRED_PANELS, ...required].filter((panel) => ![...classes].some((name) => name.split(' ').includes(panel)))
     if (missing.length > 0) throw new Error(`client render bench: board is missing ${missing.join(', ')}; it rendered an error state`)
     return { elements, ms: median(samples) }
   } finally {
     board.dispose()
   }
+}
+
+/**
+ * Grouped history worst case (docs/45 W5-b): the route's 200-line cap spread
+ * over 14 template groups (12 listed), opened with two groups and two runs
+ * picked, so the chips, group table, group comparison, run comparison, trend
+ * and list all render.
+ */
+function historyFixture() {
+  const entries = Array.from({ length: 200 }, (_, index) => {
+    const group = index % 14
+    const day = String(1 + (index % 28)).padStart(2, '0')
+    return {
+      v: 1, runId: `run-${index}`, teamId: 't', source: index % 9 === 0 ? 'import' : 'live', label: index % 9 === 0 ? 'arm-a' : null, outcome: index % 11 === 0 ? 'aborted' : 'finalized',
+      startedAt: `2026-11-${day}T10:00:00.000Z`, endedAt: `2026-11-${day}T10:30:00.000Z`, objective: `Objective number ${index} for the grouped history bench`,
+      workflow: group === 0 ? null : group % 2 === 0 ? `template-${group}` : null, preset: group === 0 ? null : group % 2 === 1 ? `preset-${group}` : null,
+      wallMs: 600_000 + index * 1_000, phases: { plan: 60_000, wait: 0, implement: 300_000, review: 120_000, rework: 0, finalize: 60_000 }, bottleneck: 'implement', criticalPathMs: 500_000,
+      items: { total: 4, approved: 4 }, reworkRounds: index % 3, firstPassApproveRate: 0.75, stallNudges: 0, verifyCacheHitRate: null,
+      tokens: { total: 100_000 + index * 100, complete: index % 7 !== 0, cacheHitRatio: 0.5 }, modelCalls: { lead: 10, total: 40 },
+    }
+  })
+  return { ok: true, enabled: true, skipped: 0, total: entries.length, cap: 200, entries }
+}
+
+async function openGroupedHistory(board) {
+  const text = (element) => (Array.isArray(element.children) ? element.children.filter((child) => typeof child === 'string').join('') : '')
+  await board.click((element) => element.type === 'button' && text(element) === 'hist.open')
+  for (const group of ['auto', 'tpl:preset-1']) await board.click((element) => element.props['data-group-pick'] === group)
+  for (const run of ['run-199', 'run-198']) await board.click((element) => element.type === 'button' && element.props['data-run'] === run)
 }
 
 async function scenarioTranscriptTail() {
@@ -880,6 +912,12 @@ addRow('client.render.elements.50-items-done', clientDone.elements, 'elems', CLI
 addRow('client.render.elements.50-items-live', clientLive.elements, 'elems', CLIENT_RENDER_ELEMENTS_BUDGET)
 const clientTimeline = await scenarioClientRender(timeline.snapshot)
 addRow('client.render.elements.50-items-timeline', clientTimeline.elements, 'elems', CLIENT_RENDER_ELEMENTS_BUDGET)
+const clientHistory = await scenarioClientRender(board.snapshot, {
+  routes: { '.history': historyFixture() },
+  steps: openGroupedHistory,
+  required: ['atw-hist-chips', 'atw-hist-groups', 'atw-hist-group-compare', 'atw-hist-compare', 'atw-hist-chart', 'atw-hist-list'],
+})
+addRow('client.render.elements.history-200-runs-grouped', clientHistory.elements, 'elems', CLIENT_HISTORY_RENDER_ELEMENTS_BUDGET)
 addRow('client.render-ms.50-items-done', Math.round(clientDone.ms * 100) / 100, 'ms', null)
 addRow('client.render-ms.50-items-live', Math.round(clientLive.ms * 100) / 100, 'ms', null)
 

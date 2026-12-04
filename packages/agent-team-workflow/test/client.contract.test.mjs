@@ -3178,6 +3178,95 @@ test('docs/44 B3 history: picking two runs compares them oldest → newest with 
   }
 })
 
+const GROUPED_HISTORY = {
+  ok: true,
+  enabled: true,
+  skipped: 0,
+  total: 6,
+  cap: 200,
+  entries: [
+    HIST_ENTRY('auto-1', { tokens: { total: 100_000, complete: true, cacheHitRatio: 0.5 } }),
+    HIST_ENTRY('auto-2', { tokens: { total: 60_000, complete: false, cacheHitRatio: null } }),
+    HIST_ENTRY('feat-1', { preset: 'feature', tokens: { total: 40_000, complete: true, cacheHitRatio: 0.5 } }),
+    HIST_ENTRY('feat-2', { workflow: 'feature', preset: 'feature', tokens: { total: 60_000, complete: true, cacheHitRatio: 0.5 } }),
+    HIST_ENTRY('feat-3', { preset: 'feature', outcome: 'aborted', tokens: { total: 1_000, complete: true, cacheHitRatio: 0.5 } }),
+    HIST_ENTRY('dbv-1', { workflow: 'dbv' }),
+  ],
+}
+
+const groupChip = (tree, key) => collectElements(tree, (element) => element.type === 'button' && element.props['data-group'] === key)[0]
+
+test('docs/45 W5-b history: runs group by template (preset and built-in workflow share a group) and filter the list', async () => {
+  const board = await mountBoard(withSnapshot({}), { history: GROUPED_HISTORY })
+  try {
+    let tree = await board.render()
+    findButton(tree, 'hist.open').props.onClick()
+    tree = await board.render()
+    const chips = findByClass(tree, 'atw-hist-chips')[0]
+    assert.deepEqual(collectElements(chips, (element) => element.type === 'button').map((button) => button.props['data-group']), ['', 'tpl:feature', 'auto', 'tpl:dbv'], 'most runs first')
+    assert.ok(textOf(chips).includes('k:hist.group.all{"n":6}'))
+    assert.ok(textOf(chips).includes('k:hist.group.chip{"name":"feature","n":3}'))
+    assert.ok(textOf(chips).includes('k:hist.group.chip{"name":"k:hist.group.auto","n":2}'))
+
+    const table = findByClass(tree, 'atw-hist-groups')[0]
+    const text = textOf(table)
+    assert.ok(text.includes('2/3'), 'feature: two finalized of three')
+    assert.ok(text.includes('50k (40k–60k)'), 'feature token median over finalized runs only')
+    assert.ok(text.includes('100k'), 'auto: the incomplete token capture is left out of the median')
+    assert.ok(textOf(findByClass(tree, 'atw-hist')[0]).includes('k:hist.groupCaveat'), 'the board says group comparisons are indicative')
+
+    groupChip(tree, 'tpl:feature').props.onClick()
+    tree = await board.render()
+    assert.deepEqual(findByClass(tree, 'atw-hist-row').map((row) => row.props['data-run']), ['feat-3', 'feat-2', 'feat-1'])
+    assert.equal(findByClass(tree, 'atw-hist-bar').length, 3, 'the trend follows the filter')
+    groupChip(tree, 'tpl:feature').props.onClick()
+    tree = await board.render()
+    assert.equal(findByClass(tree, 'atw-hist-row').length, 6, 'clicking the active group again shows every run')
+    assert.ok(textOf(findByClass(tree, 'atw-hist-row').find((row) => row.props['data-run'] === 'dbv-1')).includes('dbv'), 'a row names its template')
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/45 W5-b history: two picked groups compare medians, first pick as the baseline', async () => {
+  const board = await mountBoard(withSnapshot({}), { history: GROUPED_HISTORY })
+  try {
+    let tree = await board.render()
+    findButton(tree, 'hist.open').props.onClick()
+    tree = await board.render()
+    assert.ok(textOf(findByClass(tree, 'atw-hist')[0]).includes('k:hist.groupPickHint'))
+    const pick = (key) => collectElements(tree, (element) => element.type === 'button' && element.props['data-group-pick'] === key)[0].props.onClick()
+    pick('auto')
+    tree = await board.render()
+    pick('tpl:feature')
+    tree = await board.render()
+    const card = findByClass(tree, 'atw-hist-group-compare')[0]
+    assert.ok(textOf(card).includes('k:hist.groupCompare{"a":"k:hist.group.auto","b":"feature"}'))
+    const deltas = findByClass(card, 'atw-hist-delta')
+    assert.equal(deltas[1].children.join(''), '−50k (-50%)', 'tokens: 100k → 50k')
+    assert.match(deltas[1].props.className, /atw-hist-better/)
+    assert.ok(textOf(card).includes('k:hist.groupTokensN{"n":1}'), 'the token sample size is shown')
+    findButton(card, 'hist.compareClear').props.onClick()
+    tree = await board.render()
+    assert.equal(findByClass(tree, 'atw-hist-group-compare').length, 0)
+  } finally {
+    board.dispose()
+  }
+})
+
+test('docs/45 W5-b history: a single group shows chips but no group table', async () => {
+  const board = await mountBoard(withSnapshot({}), { history: HISTORY })
+  try {
+    let tree = await board.render()
+    findButton(tree, 'hist.open').props.onClick()
+    tree = await board.render()
+    assert.equal(findByClass(tree, 'atw-hist-chips').length, 1)
+    assert.equal(findByClass(tree, 'atw-hist-groups').length, 0)
+  } finally {
+    board.dispose()
+  }
+})
+
 test('docs/44 B3 history: empty, switched-off and failed history render explanations', async () => {
   const empty = await mountBoard(withSnapshot({}), { history: { ok: true, enabled: false, entries: [], skipped: 0, total: 0, cap: 200 } })
   try {
