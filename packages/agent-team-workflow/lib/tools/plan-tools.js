@@ -5,7 +5,7 @@
 
 import path from 'node:path'
 
-import { applyWorkflowPreset, runSettings } from '../config.js'
+import { WORKFLOW_PRESET_NAMES, applyWorkflowPreset, isBuiltinWorkflow, runSettings } from '../config.js'
 import {
   renderQueueBrief,
   renderReviewerBrief,
@@ -111,20 +111,27 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
         const workflowName = typeof args.workflow === 'string' ? args.workflow.trim() : ''
         let workflow = null
         if (workflowName.length > 0) {
-          if (settings.customWorkflows !== true) throw new Error('team_flow_plan workflow templates are off: set customWorkflows: true in the plugin config, or plan without workflow.')
+          // Built-in templates (the presets, ADR-043) work with the switch off.
+          const custom = settings.customWorkflows === true
+          if (!custom && !isBuiltinWorkflow(workflowName)) throw new Error(`team_flow_plan workflow templates are off: set customWorkflows: true in the plugin config, use a built-in template (${WORKFLOW_PRESET_NAMES.join(', ')}), or plan without workflow.`)
           if (typeof args.preset === 'string' && args.preset.trim().length > 0) throw new Error('team_flow_plan takes either preset or workflow, not both.')
-          workflow = await loadWorkflowTemplate({ name: workflowName, settings, artifactRoot: store.artifactRoot(agent) })
+          workflow = await loadWorkflowTemplate({ name: workflowName, settings, artifactRoot: store.artifactRoot(agent), custom })
         }
         const presetApplied = applyWorkflowPreset(runSettings(settings), normalizedItems, rawItems, args.preset)
         let effective = presetApplied.settings
         const items = presetApplied.items
         const workflowNotes = []
-        if (workflow !== null) {
+        if (workflow !== null && W.isSettingsOnlyTemplate(workflow.template)) {
+          // Settings-only (every built-in): tune settings and item defaults, keep items unsplit.
+          items.splice(0, items.length, ...W.applyItemDefaults(workflow.template.itemDefaults, items, rawItems))
+          effective = { ...effective, ...workflow.template.settings }
+          workflowNotes.push(`workflow "${workflow.template.name}" (${workflow.source}): settings only, ${items.length} item(s) kept as planned`)
+        } else if (workflow !== null) {
           // Expand before staffing, hooks and validation so every stage item is
           // checked, announced and staffed like a hand-written one (ADR-033).
           if (effective.fastPath === true) throw new Error('team_flow_plan workflow templates cannot run on the fast path; turn fastPath off or plan without workflow.')
           const plannedCount = items.length
-          const expanded = W.expandWorkflowTemplate(workflow.template, items)
+          const expanded = W.expandWorkflowTemplate(workflow.template, W.applyItemDefaults(workflow.template.itemDefaults, items, rawItems))
           items.splice(0, items.length, ...expanded.items)
           effective = { ...effective, ...expanded.settings }
           if (W.templateNeedsHostVerify(workflow.template)) {
@@ -253,7 +260,9 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
             workflowVersion: W.WORKFLOW_VERSION,
             runId,
             teamId: store.teamIdOf(agent),
-            preset: presetApplied.preset,
+            // A built-in reached through `workflow` records its preset name too, so
+            // everything keyed on the preset (tool pruning, reports) is unchanged.
+            preset: presetApplied.preset ?? (workflow?.source === 'builtin' ? workflow.template.name : null),
             objective: plan.objective,
             acceptanceCriteria: plan.acceptanceCriteria,
             constraints: plan.constraints,

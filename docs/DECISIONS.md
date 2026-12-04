@@ -493,3 +493,26 @@ This file records key architectural choices and trade-offs across the repository
   - With ≥ 2 host samples the token sparkline uses `tokens.series` and explains it (`eff.seriesNote`). Otherwise the page-local history and its notes stay as before (old boards, switch off).
 - **Rationale**: drawing what was recorded, and only claiming "real order" when it is, keeps old boards honest while new boards stop showing estimates.
 - **Evidence**: two new client contract tests cover dispatch-aligned bars, segment order and offsets, the mixed-board hint, the Lead row, the wake note and the host curve, plus the fully recorded hint. `measure-runtime` adds `client.render.elements.50-items-timeline`: 2,052 elements for the ADR-041 worst-case board under the existing 2,300 budget. The finalized and live rows are unchanged at 1,805 and 1,832.
+
+## ADR-043: Presets Become Built-in Settings-only Templates (docs/45 W5-a, PR-1)
+
+- **Context**: W1 (ADR-033) left the five presets outside the template system: the library listed them separately, `workflow` could not name them, and a user could not start a template from one. A preset and a template differ in kind: a template splits each item into stage items (`A.design`, `A.implement`), while a preset only overrides run settings and the default item complexity / review depth. Rewriting a preset as a one-stage template would rename every item and break `preset`.
+- **Decision**:
+  - Template format: `stages` may be empty when `settings` or the new `item_defaults` (`complexity`, `review_depth`) is set. Such a settings-only template keeps items unsplit, applies its settings, and fills item defaults only where the Lead wrote no value. `item_defaults` also applies before a stage template expands. A template with none of the three is refused.
+  - `lib/config/presets.js` now declares the presets as template documents (`BUILTIN_WORKFLOWS`). `WORKFLOW_PRESETS` is derived from them, with exactly the old shape and values.
+  - Lookup order is project > config > built-in, for `loadWorkflowTemplate` and the catalogue. The catalogue lists the built-ins (source `builtin`) after project and config entries, and reports built-ins hidden by a same-name template as `shadowedBuiltin`.
+  - `team_flow_plan { workflow: '<built-in>' }` works with `customWorkflows` off. With the switch off, project and config templates stay unreachable. A built-in reached through `workflow` also records `state.preset`, so tool pruning, reports and history behave as with `preset`. A same-name project or config template records no preset.
+  - `team_flow_plan { preset }` is unchanged and always means the built-in.
+  - `settings.fastPath` is reserved to built-ins. A user template setting it is invalid, and the board editor drops it when copying `fast-path`, saying so.
+  - Board: built-ins appear as template cards with setting chips and a "settings only" note instead of a pipeline. The separate preset list is gone. The editor gains run settings and item defaults fields and allows saving with zero stages; built-ins can only be copied.
+- **Rationale**: one library, one precedence rule and one editor for every named workflow, without changing item ids, `state.json` shape or the `preset` contract.
+- **Trade-off / limits**:
+  - A settings-only template saved with this version fails validation on an older plugin ("stages must list at least one stage"). Existing template files are unaffected.
+  - The catalogue payload keeps the legacy `presets` array for compatibility, which duplicates five small entries.
+  - A settings-only run shows no pipeline in the run's workflow panel, as preset runs did before.
+- **Evidence**: tests in `test/workflow-templates.test.mjs` show:
+  - every built-in normalizes to its preset's settings and item defaults;
+  - `workflow: <built-in>` and `preset: <built-in>` produce the same `state.preset`, settings and items for all five, including with the switch off;
+  - precedence and shadowing work, `fastPath` is reserved, and item defaults are applied before expansion.
+
+  Two client contract tests cover copying a built-in (fast path dropped, settings-only save body) and the empty-template refusal. `measure-payloads --check` output is identical to main, since no tool description or policy text changed.

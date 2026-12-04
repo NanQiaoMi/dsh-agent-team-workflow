@@ -26,7 +26,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, external-review.mjs, import-history.mjs, p6-capture.mjs, scan-devkit.mjs)
     │   ├── lib/
     │   │   ├── config.js           # Thin barrel facade aggregating lib/config/*.js
-    │   │   ├── config/             # defaults (reversible feature switches), presets, readers, resolve (settings + frozen run subset)
+    │   │   ├── config/             # defaults (reversible feature switches), presets (= built-in settings-only templates, ADR-043), readers, resolve (settings + frozen run subset)
     │   │   ├── store.js            # Per-team atomic JSON blackboard (<cwd>/.agentteam/) + locking, commit-time decorator, commit & run-end observers
     │   │   ├── timeline.js         # Efficiency timeline recorder: item phase stamps, member busy spans & wakes, bounded token ring, folded into the next commit (ADR-041)
     │   │   ├── workflow.js         # Thin barrel facade aggregating lib/workflow/*.js
@@ -46,7 +46,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── integration-gate.js # Post-merge integration verification + persisted gate record
     │   │   ├── worktree-gc.js      # Orphan worktree registration prune, stale .tmp sweep, conflict wake message
     │   │   ├── workspace-map.js    # Read-only worker brief digest: scope files, test command, devkit modules
-    │   │   ├── workflow-library.js # Named workflow template lookup + read-only catalogue: project <artifactsDir>/workflows/*.json over config (ADR-033/035)
+    │   │   ├── workflow-library.js # Named workflow template lookup + read-only catalogue: project <artifactsDir>/workflows/*.json over config over built-in (ADR-033/035/043)
     │   │   ├── protocol.js         # Thin barrel facade aggregating lib/protocol/*.js
     │   │   ├── protocol/           # policy (role duties), briefs, messages (review notices, stall nudges), report, shared
     │   │   ├── presentation.js     # Host-local presentCall/presentResult cards (richToolPresentation, opt-in)

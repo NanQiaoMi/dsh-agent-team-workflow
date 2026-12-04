@@ -102,13 +102,15 @@ test('the catalogue lists project then config templates, reports invalid ones, a
     },
     async (root) => {
       const settings = { workflows: { dbv: { stages: [{ id: 'x' }] }, 'review-only': { stages: [{ id: 'review', gate: 'human' }] } } }
-      const { templates, shadowed } = await listWorkflowTemplates({ settings, artifactRoot: root })
+      const { templates, shadowed, shadowedBuiltin } = await listWorkflowTemplates({ settings, artifactRoot: root })
       assert.deepEqual(templates.map((entry) => [entry.name, entry.source, entry.valid]), [
         ['bad-gate', 'project', false],
         ['broken', 'project', false],
         ['dbv', 'project', true],
         ['review-only', 'config', true],
+        ...WORKFLOW_PRESET_NAMES.map((name) => [name, 'builtin', true]),
       ])
+      assert.deepEqual(shadowedBuiltin, [])
       assert.deepEqual(shadowed, ['dbv'], 'the project file wins over the config entry of the same name')
       const dbv = templates.find((entry) => entry.name === 'dbv')
       assert.deepEqual(dbv.stages.map((stage) => [stage.id, stage.gate, stage.readOnly]), [['design', 'human', true], ['implement', 'peer-review', false], ['verify', 'host-verify', true]])
@@ -117,8 +119,8 @@ test('the catalogue lists project then config templates, reports invalid ones, a
     },
   )
   const missing = await listWorkflowTemplates({ settings: {}, artifactRoot: join(tmpdir(), 'atw-no-such-dir-w3') })
-  assert.deepEqual(missing, { templates: [], shadowed: [] })
-  assert.deepEqual(await listWorkflowTemplates({ settings: null, artifactRoot: null }), { templates: [], shadowed: [] })
+  assert.deepEqual(missing.templates.map((entry) => entry.source), WORKFLOW_PRESET_NAMES.map(() => 'builtin'), 'the built-ins are always listed')
+  assert.deepEqual((await listWorkflowTemplates({ settings: null, artifactRoot: null })).templates.length, WORKFLOW_PRESET_NAMES.length)
 })
 
 test('presets are summarized read-only, in their declared order', () => {
@@ -156,7 +158,8 @@ test('the catalogue route is session-checked and answers 304 when unchanged', as
     const body = await ok.json()
     assert.equal(body.ok, true)
     assert.equal(body.enabled, true)
-    assert.deepEqual(body.templates.map((entry) => entry.name), ['dbv'])
+    assert.deepEqual(body.templates.map((entry) => entry.name), ['dbv', ...WORKFLOW_PRESET_NAMES])
+    assert.deepEqual(body.shadowedBuiltin, [])
     assert.equal(body.presets.length, WORKFLOW_PRESET_NAMES.length)
 
     const etag = ok.headers.get('etag')

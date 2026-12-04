@@ -421,6 +421,7 @@ window.__ModuleLoader__.load({
       'wf.run': '{name} · {source}',
       'wf.source.project': '项目模板',
       'wf.source.config': '配置模板',
+      'wf.source.builtin': '内置模板',
       'wf.stageDone': '{done}/{total} 完成',
       'wf.parents': '各工作项进度',
       'wf.parentDone': '{done}/{total}',
@@ -434,16 +435,16 @@ window.__ModuleLoader__.load({
       'wf.libraryClose': '收起流程库',
       'wf.libraryReload': '刷新',
       'wf.library': '流程库',
-      'wf.libraryHint': '只读：模板在 <artifacts>/workflows/*.json 或插件配置 workflows 中维护',
+      'wf.libraryHint': '模板在 <artifacts>/workflows/*.json 或插件配置 workflows 中维护；内置模板随插件提供，同名时 项目 > 配置 > 内置',
       'wf.loading': '正在读取…',
       'wf.loadError': '读取失败：{error}',
       'wf.disabled': 'customWorkflows 开关未开启：模板可以查看，但规划时不能使用',
-      'wf.templates': '自定义模板',
+      'wf.templates': '模板',
       'wf.noTemplates': '还没有自定义模板',
       'wf.invalid': '模板无效',
       'wf.shadowed': '配置中的 {names} 被同名项目模板覆盖',
-      'wf.presets': '内置预设',
-      'wf.presetHint': '预设只调整审查轮数、深度与思考偏好，不拆分阶段',
+      'wf.shadowedBuiltin': '内置模板 {names} 被同名项目或配置模板覆盖',
+      'wf.settingsOnly': '只调参数：调整审查轮数、深度与思考偏好，不拆分阶段',
       'hist.title': '历史',
       'hist.hint': '共 {n} 次运行',
       'hist.open': '查看历史',
@@ -526,6 +527,22 @@ window.__ModuleLoader__.load({
       'wf.preset.bias': '思考 {bias}',
       'wf.preset.strict': '严格评审',
       'wf.preset.fastPath': '单人快速通道',
+      'wf.preset.complexity': '条目复杂度 {value}',
+      'wf.preset.itemDepth': '条目深度 {depth}',
+      'wf.ed.settings': '运行参数（不填则沿用插件配置）',
+      'wf.ed.itemDefaults': '条目默认值（Lead 写明的值优先）',
+      'wf.ed.inherit': '沿用',
+      'wf.ed.rounds': '审查轮数上限',
+      'wf.ed.defaultDepth': '默认审查深度',
+      'wf.ed.bias': '思考偏好',
+      'wf.ed.strict': '严格评审',
+      'wf.ed.parallel': '并行审查',
+      'wf.ed.complexity': '条目复杂度',
+      'wf.ed.itemDepth': '条目审查深度',
+      'wf.ed.fastPathDropped': '单人快速通道只属于内置模板，复制时已去掉',
+      'wf.ed.settingsOnlyPreview': '只调参数，不拆分阶段：条目按 Lead 的计划原样执行',
+      'wf.ed.err.empty': '至少需要一个阶段；不拆阶段时请至少设置一项运行参数或条目默认值',
+      'wf.ed.err.rounds': '审查轮数上限必须是 1 到 10 的整数',
       'eff.title': '效率',
       'eff.empty': '暂无效率数据（还没有运行，或已关闭 boardEfficiency 开关）',
       'eff.running': '运行中 · 已用 {wall}',
@@ -976,6 +993,7 @@ window.__ModuleLoader__.load({
       'wf.run': '{name} · {source}',
       'wf.source.project': 'project template',
       'wf.source.config': 'config template',
+      'wf.source.builtin': 'built-in template',
       'wf.stageDone': '{done}/{total} done',
       'wf.parents': 'Progress per item',
       'wf.parentDone': '{done}/{total}',
@@ -989,16 +1007,16 @@ window.__ModuleLoader__.load({
       'wf.libraryClose': 'Close workflow library',
       'wf.libraryReload': 'Reload',
       'wf.library': 'Workflow library',
-      'wf.libraryHint': 'Read-only: templates live in <artifacts>/workflows/*.json or the plugin config workflows',
+      'wf.libraryHint': 'Templates live in <artifacts>/workflows/*.json or the plugin config workflows; built-ins ship with the plugin, and a name resolves project > config > built-in',
       'wf.loading': 'Loading…',
       'wf.loadError': 'Could not load: {error}',
       'wf.disabled': 'The customWorkflows switch is off: templates are listed but cannot be planned with',
-      'wf.templates': 'Custom templates',
+      'wf.templates': 'Templates',
       'wf.noTemplates': 'No custom templates yet',
       'wf.invalid': 'invalid template',
       'wf.shadowed': 'config {names} shadowed by a project template of the same name',
-      'wf.presets': 'Built-in presets',
-      'wf.presetHint': 'Presets only tune review rounds, depth and thinking bias; they do not split stages',
+      'wf.shadowedBuiltin': 'built-in {names} shadowed by a project or config template of the same name',
+      'wf.settingsOnly': 'Settings only: tunes review rounds, depth and thinking bias without splitting stages',
       'hist.title': 'History',
       'hist.hint': '{n} runs',
       'hist.open': 'Show history',
@@ -1081,6 +1099,22 @@ window.__ModuleLoader__.load({
       'wf.preset.bias': 'thinking {bias}',
       'wf.preset.strict': 'strict rubric',
       'wf.preset.fastPath': 'single-worker fast path',
+      'wf.preset.complexity': 'item complexity {value}',
+      'wf.preset.itemDepth': 'item depth {depth}',
+      'wf.ed.settings': 'Run settings (blank inherits the plugin config)',
+      'wf.ed.itemDefaults': 'Item defaults (values the Lead writes win)',
+      'wf.ed.inherit': 'inherit',
+      'wf.ed.rounds': 'Max review rounds',
+      'wf.ed.defaultDepth': 'Default review depth',
+      'wf.ed.bias': 'Thinking bias',
+      'wf.ed.strict': 'Strict rubric',
+      'wf.ed.parallel': 'Parallel reviews',
+      'wf.ed.complexity': 'Item complexity',
+      'wf.ed.itemDepth': 'Item review depth',
+      'wf.ed.fastPathDropped': 'The single-worker fast path belongs to the built-in template and was dropped from the copy',
+      'wf.ed.settingsOnlyPreview': 'Settings only, no stages: items run as the Lead planned them',
+      'wf.ed.err.empty': 'Add at least one stage, or set a run setting or item default for a settings-only template',
+      'wf.ed.err.rounds': 'Max review rounds must be an integer from 1 to 10',
       'eff.title': 'Efficiency',
       'eff.empty': 'No efficiency data yet (no run, or the boardEfficiency switch is off)',
       'eff.running': 'Running · {wall} elapsed',
@@ -5943,7 +5977,15 @@ window.__ModuleLoader__.load({
       if (str(settings.thinkingDefaultBias) !== '') chips.push(badge(tr('wf.preset.bias', { bias: str(settings.thinkingDefaultBias) }), 'idle', 'bias'))
       if (settings.strictReviewRubric === true) chips.push(badge(tr('wf.preset.strict'), 'warn', 'strict'))
       if (settings.fastPath === true) chips.push(badge(tr('wf.preset.fastPath'), 'success', 'fast'))
+      const defaults = isRecord(preset.itemDefaults) ? preset.itemDefaults : {}
+      if (str(defaults.complexity) !== '') chips.push(badge(tr('wf.preset.complexity', { value: str(defaults.complexity) }), 'idle', 'complexity'))
+      if (str(defaults.reviewDepth) !== '') chips.push(badge(tr('wf.preset.itemDepth', { depth: str(defaults.reviewDepth) }), 'idle', 'itemDepth'))
       return chips
+    }
+
+    /** @returns the catalogue source key used for badges (`project` | `config` | `builtin`). */
+    function workflowSourceKey(source) {
+      return source === 'project' || source === 'builtin' ? source : 'config'
     }
 
     // ---------------------------------------------------------------------
@@ -5956,6 +5998,8 @@ window.__ModuleLoader__.load({
     const WORKFLOW_DEPTHS = ['auto', 'light', 'standard', 'deep']
     const WORKFLOW_MAX_STAGES = 8
     const WORKFLOW_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+    const WORKFLOW_COMPLEXITIES = ['trivial', 'normal', 'complex']
+    const WORKFLOW_BIASES = ['low', 'high']
     /** Monotonic key so stage rows keep their identity while ids are edited. */
     let workflowStageSeq = 0
 
@@ -5973,14 +6017,28 @@ window.__ModuleLoader__.load({
       const doc = entry && isRecord(entry.document) ? entry.document : null
       const stages = doc !== null && Array.isArray(doc.stages) ? doc.stages.filter(isRecord).map(draftStage) : [draftStage({ id: 'implement', title: 'Implement', gate: 'peer-review' })]
       const baseName = entry ? str(entry.name) : ''
+      const settings = doc !== null && isRecord(doc.settings) ? Object.assign({}, doc.settings) : null
+      // The fast path is reserved to the built-in template (ADR-043): a copy drops it.
+      const fastPathDropped = settings !== null && Object.prototype.hasOwnProperty.call(settings, 'fastPath')
+      if (fastPathDropped) delete settings.fastPath
       return {
         mode,
         name: mode === 'copy' ? (baseName + '-copy').slice(0, 40) : baseName,
         hash: mode === 'edit' && entry && typeof entry.hash === 'string' ? entry.hash : null,
         description: doc !== null ? str(doc.description) : '',
-        settings: doc !== null && isRecord(doc.settings) ? doc.settings : null,
+        settings: settings !== null && Object.keys(settings).length > 0 ? settings : null,
+        itemDefaults: doc !== null && isRecord(doc.item_defaults) && Object.keys(doc.item_defaults).length > 0 ? Object.assign({}, doc.item_defaults) : null,
+        fastPathDropped,
         stages,
       }
+    }
+
+    /** @returns a copy of an optional record with one key set (or removed when `value` is undefined); null when empty. */
+    function patchRecord(record, key, value) {
+      const next = Object.assign({}, isRecord(record) ? record : {})
+      if (value === undefined) delete next[key]
+      else next[key] = value
+      return Object.keys(next).length > 0 ? next : null
     }
 
     /** @returns the stage dependencies as the Host will read them. */
@@ -5993,7 +6051,10 @@ window.__ModuleLoader__.load({
       const problems = []
       if (draft.mode !== 'edit' && (!WORKFLOW_NAME_RE.test(draft.name) || draft.name.length > 40)) problems.push(tr('wf.ed.err.name'))
       const stages = draft.stages
-      if (stages.length === 0 || stages.length > WORKFLOW_MAX_STAGES) problems.push(tr('wf.ed.err.count', { n: WORKFLOW_MAX_STAGES }))
+      if (stages.length > WORKFLOW_MAX_STAGES) problems.push(tr('wf.ed.err.count', { n: WORKFLOW_MAX_STAGES }))
+      if (stages.length === 0 && draft.settings === null && draft.itemDefaults === null) problems.push(tr('wf.ed.err.empty'))
+      const rounds = isRecord(draft.settings) ? draft.settings.maxReviewRounds : undefined
+      if (rounds !== undefined && !(Number.isInteger(rounds) && rounds >= 1 && rounds <= 10)) problems.push(tr('wf.ed.err.rounds'))
       const ids = stages.map((stage) => str(stage.id))
       const seen = {}
       ids.forEach((id, index) => {
@@ -6040,6 +6101,7 @@ window.__ModuleLoader__.load({
       const doc = {}
       if (draft.description.trim() !== '') doc.description = draft.description.trim()
       if (draft.settings !== null) doc.settings = draft.settings
+      if (draft.itemDefaults !== null) doc.item_defaults = draft.itemDefaults
       doc.stages = draft.stages.map((stage) => {
         const out = {}
         for (const key of Object.keys(stage)) if (key !== '_key' && stage[key] !== '' && stage[key] !== false) out[key] = stage[key]
@@ -6113,7 +6175,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'atw-wf-sub' }, String(index + 1) + '. ' + (str(stage.title) || str(stage.id) || '—')),
           h('button', { key: 'up', className: 'atw-btn atw-btn--ghost', type: 'button', disabled: index === 0, onClick: () => move(-1) }, tr('wf.ed.up')),
           h('button', { key: 'down', className: 'atw-btn atw-btn--ghost', type: 'button', disabled: index === draft.stages.length - 1, onClick: () => move(1) }, tr('wf.ed.down')),
-          h('button', { key: 'remove', className: 'atw-btn atw-btn--ghost', type: 'button', disabled: draft.stages.length <= 1, onClick: remove }, tr('wf.ed.remove')),
+          h('button', { key: 'remove', className: 'atw-btn atw-btn--ghost', type: 'button', onClick: remove }, tr('wf.ed.remove')),
         ),
         h(
           'div',
@@ -6148,6 +6210,48 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** @returns the run settings and item defaults controls (a settings-only template is just these). */
+    function renderSettingsEditor(view, draft) {
+      const tr = view.tr
+      const settings = isRecord(draft.settings) ? draft.settings : {}
+      const defaults = isRecord(draft.itemDefaults) ? draft.itemDefaults : {}
+      const setSetting = (key, value) => view.actions.updateWorkflowDraft((current) => ({ ...current, settings: patchRecord(current.settings, key, value) }))
+      const setDefault = (key, value) => view.actions.updateWorkflowDraft((current) => ({ ...current, itemDefaults: patchRecord(current.itemDefaults, key, value) }))
+      const inherit = tr('wf.ed.inherit')
+      const choose = (value, options, onChange) => selectInput(str(value), [''].concat(options), (option) => (option === '' ? inherit : option), (next) => onChange(next === '' ? undefined : next))
+      const flag = (key) => {
+        const value = settings[key]
+        return choose(value === true ? 'on' : value === false ? 'off' : '', ['on', 'off'], (next) => setSetting(key, next === undefined ? undefined : next === 'on'))
+      }
+      const rounds = settings.maxReviewRounds
+      return h(
+        'div',
+        { key: 'settings', className: 'atw-wf-settings-edit' },
+        h('div', { key: 'ssub', className: 'atw-wf-sub' }, tr('wf.ed.settings')),
+        draft.fastPathDropped === true ? h('div', { key: 'fast', className: 'atw-muted' }, tr('wf.ed.fastPathDropped')) : null,
+        h(
+          'div',
+          { key: 'sgrid', className: 'atw-wf-stage-grid' },
+          editorField(
+            tr('wf.ed.rounds'),
+            textInput(rounds === undefined ? '' : String(rounds), (value) => setSetting('maxReviewRounds', value.trim() === '' ? undefined : Number(value.trim())), { maxLength: 2, placeholder: inherit, 'data-field': 'maxReviewRounds' }),
+            'rounds',
+          ),
+          editorField(tr('wf.ed.defaultDepth'), choose(settings.defaultReviewDepth, WORKFLOW_DEPTHS, (value) => setSetting('defaultReviewDepth', value)), 'depth'),
+          editorField(tr('wf.ed.bias'), choose(settings.thinkingDefaultBias, WORKFLOW_BIASES, (value) => setSetting('thinkingDefaultBias', value)), 'bias'),
+          editorField(tr('wf.ed.strict'), flag('strictReviewRubric'), 'strict'),
+          editorField(tr('wf.ed.parallel'), flag('parallelReviews'), 'parallel'),
+        ),
+        h('div', { key: 'dsub', className: 'atw-wf-sub' }, tr('wf.ed.itemDefaults')),
+        h(
+          'div',
+          { key: 'dgrid', className: 'atw-wf-stage-grid' },
+          editorField(tr('wf.ed.complexity'), choose(defaults.complexity, WORKFLOW_COMPLEXITIES, (value) => setDefault('complexity', value)), 'complexity'),
+          editorField(tr('wf.ed.itemDepth'), choose(defaults.review_depth, WORKFLOW_DEPTHS, (value) => setDefault('review_depth', value)), 'itemDepth'),
+        ),
+      )
+    }
+
     function renderWorkflowEditor(view) {
       const tr = view.tr
       const draft = view.workflowDraft
@@ -6173,7 +6277,8 @@ window.__ModuleLoader__.load({
           'description',
         ),
       )
-      out.push(h('div', { key: 'ssub', className: 'atw-wf-sub' }, tr('wf.ed.stages', { n: WORKFLOW_MAX_STAGES })))
+      out.push(renderSettingsEditor(view, draft))
+      out.push(h('div', { key: 'stsub', className: 'atw-wf-sub' }, tr('wf.ed.stages', { n: WORKFLOW_MAX_STAGES })))
       draft.stages.forEach((stage, index) => out.push(renderStageEditor(view, draft, stage, index)))
       out.push(
         h(
@@ -6193,6 +6298,9 @@ window.__ModuleLoader__.load({
       )
       if (problems.length > 0) {
         out.push(h('ul', { key: 'problems', className: 'atw-wf-problems' }, problems.map((problem, index) => h('li', { key: index }, problem))))
+      } else if (draft.stages.length === 0) {
+        out.push(h('div', { key: 'psub', className: 'atw-wf-sub' }, tr('wf.ed.preview')))
+        out.push(h('div', { key: 'ponly', className: 'atw-muted atw-wf-settings-only' }, tr('wf.ed.settingsOnlyPreview')))
       } else {
         const ids = draft.stages.map((stage) => str(stage.id))
         const deps = draftDeps(draft.stages)
@@ -6294,28 +6402,24 @@ window.__ModuleLoader__.load({
               'div',
               { className: 'atw-wf-card-head' },
               name,
-              badge(tr('wf.source.' + (template.source === 'project' ? 'project' : 'config')), 'idle', 'src'),
+              badge(tr('wf.source.' + workflowSourceKey(template.source)), template.source === 'builtin' ? 'success' : 'idle', 'src'),
               valid ? null : badge(tr('wf.invalid'), 'error', 'invalid'),
+              valid ? presetChips(tr, template) : null,
             ),
             str(template.description) !== '' ? h('div', { key: 'desc', className: 'atw-muted' }, str(template.description)) : null,
-            valid ? renderPipeline(tr, workflowStages(template.stages), 'pipe-' + name) : h('ul', { key: 'errs', className: 'atw-wf-errors' }, errors.map((entry, index) => h('li', { key: index }, entry))),
+            !valid
+              ? h('ul', { key: 'errs', className: 'atw-wf-errors' }, errors.map((entry, index) => h('li', { key: index }, entry)))
+              : Array.isArray(template.stages) && template.stages.length === 0
+                ? h('div', { key: 'only', className: 'atw-muted atw-wf-settings-only' }, tr('wf.settingsOnly'))
+                : renderPipeline(tr, workflowStages(template.stages), 'pipe-' + name),
             editable ? templateControls(view, template) : null,
           ),
         )
       }
       const shadowed = Array.isArray(lib.shadowed) ? lib.shadowed.map((entry) => str(entry)).filter((entry) => entry !== '') : []
       if (shadowed.length > 0) out.push(h('div', { key: 'shadow', className: 'atw-muted' }, tr('wf.shadowed', { names: shadowed.join(', ') })))
-      out.push(h('div', { key: 'psub', className: 'atw-wf-sub' }, tr('wf.presets')))
-      out.push(h('div', { key: 'phint', className: 'atw-muted' }, tr('wf.presetHint')))
-      for (const preset of (Array.isArray(lib.presets) ? lib.presets : []).filter(isRecord)) {
-        out.push(
-          h(
-            'div',
-            { key: 'preset-' + str(preset.name), className: 'atw-wf-card atw-wf-preset', 'data-preset': str(preset.name) },
-            h('div', { className: 'atw-wf-card-head' }, str(preset.name), presetChips(tr, preset)),
-          ),
-        )
-      }
+      const shadowedBuiltin = Array.isArray(lib.shadowedBuiltin) ? lib.shadowedBuiltin.map((entry) => str(entry)).filter((entry) => entry !== '') : []
+      if (shadowedBuiltin.length > 0) out.push(h('div', { key: 'shadowb', className: 'atw-muted' }, tr('wf.shadowedBuiltin', { names: shadowedBuiltin.join(', ') })))
       return h('div', { key: 'lib', className: 'atw-wf-lib' }, out)
     }
 

@@ -10,11 +10,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { resolveSettings, runSettings } from '../lib/config.js'
+import { BUILTIN_WORKFLOWS, WORKFLOW_PRESETS, WORKFLOW_PRESET_NAMES, isBuiltinWorkflow, resolveSettings, runSettings } from '../lib/config.js'
+import { buildRunWorkflow } from '../lib/dashboard/workflow.js'
 import { buildPolicy, renderWorkerBrief } from '../lib/protocol.js'
 import { createStore } from '../lib/store.js'
 import { buildTools } from '../lib/tools.js'
 import * as W from '../lib/workflow.js'
+import { serializeTemplate } from '../lib/workflow-editor.js'
 import { loadWorkflowTemplate, MAX_TEMPLATE_BYTES, workflowTemplatePath } from '../lib/workflow-library.js'
 import { bridgeTeam } from './support/team-bridge.mjs'
 
@@ -269,4 +271,64 @@ test('the Lead policy mentions templates only when they are on, and a stage brie
   assert.match(brief, /Stage instructions: Run the suite twice\./)
   const plain = stageRun(true)
   assert.doesNotMatch(renderWorkerBrief(plain, plain.items[0]).prompt, /Workflow stage/)
+})
+
+// ---------------------------------------------------------------------------
+// docs/45 W5-a (ADR-043): the presets are built-in settings-only templates.
+
+test('built-in templates are the presets in template form; only they may set fastPath', () => {
+  for (const name of WORKFLOW_PRESET_NAMES) {
+    const { template, errors } = W.normalizeWorkflowTemplate(BUILTIN_WORKFLOWS[name], name, { builtin: true })
+    assert.deepEqual(errors, [], name)
+    assert.equal(W.isSettingsOnlyTemplate(template), true)
+    assert.deepEqual(template.settings, { ...WORKFLOW_PRESETS[name].settings }, `${name} settings match the preset`)
+    assert.deepEqual(template.itemDefaults, { ...WORKFLOW_PRESETS[name].itemDefaults }, `${name} item defaults match the preset`)
+  }
+  assert.equal(Object.isFrozen(BUILTIN_WORKFLOWS['fast-path'].settings), true)
+  assert.equal(isBuiltinWorkflow('feature'), true)
+  assert.equal(isBuiltinWorkflow('toString'), false, 'inherited keys are not built-ins')
+
+  const reserved = W.normalizeWorkflowTemplate(BUILTIN_WORKFLOWS['fast-path'], 'my-fast')
+  assert.equal(reserved.template, null)
+  assert.deepEqual(reserved.errors, ['settings.fastPath is reserved for the built-in templates'])
+  const bad = W.normalizeWorkflowTemplate({ item_defaults: { complexity: 'huge', owner: 'x' }, stages: 'none' }, 'bad')
+  assert.deepEqual(bad.errors, ['item_defaults.complexity must be trivial | normal | complex', 'item_defaults.owner is not an item default (allowed: complexity, review_depth)', 'stages must be an array', 'stages must list at least one stage, or settings / item_defaults must make it a settings-only template'])
+  assert.match(W.normalizeWorkflowTemplate({}, 'empty').errors[0], /settings-only template/)
+  assert.doesNotThrow(() => serializeTemplate('quick', { item_defaults: { complexity: 'trivial' }, stages: [] }), 'the editor stores a settings-only template')
+  assert.throws(() => serializeTemplate('quick', { settings: { fastPath: true }, stages: [] }), /is invalid/)
+})
+
+/** The plan fields a preset or a built-in template decides. */
+const planShape = ({ state }) => ({
+  preset: state.preset,
+  settings: Object.fromEntries(Object.keys(WORKFLOW_PRESETS['fast-path'].settings).map((key) => [key, state.settings[key]])),
+  items: state.items.map((entry) => [entry.id, entry.complexity, entry.reviewDepth, entry.owner, entry.needsReview]),
+})
+
+test('workflow: <built-in> plans exactly like preset: <built-in>, also with the switch off', async () => {
+  const raw = FIXTURE_ITEMS.map((entry, index) => (index === 0 ? { ...entry, complexity: 'complex', review_depth: 'deep' } : entry))
+  for (const name of WORKFLOW_PRESET_NAMES) {
+    const viaPreset = await planWith({ gitVerifyCommands: [VERIFY] }, { preset: name, items: raw })
+    const viaWorkflow = await planWith({ gitVerifyCommands: [VERIFY] }, { workflow: name, items: raw })
+    assert.deepEqual(planShape(viaWorkflow), planShape(viaPreset), name)
+    assert.equal(viaWorkflow.state.workflow.source, 'builtin')
+    assert.equal(viaWorkflow.state.items[0].complexity, 'complex', 'an explicit item value wins over the defaults')
+    assert.ok(viaWorkflow.result.warnings.includes(`workflow "${name}" (builtin): settings only, 3 item(s) kept as planned`))
+  }
+  await assert.rejects(planWith({ gitVerifyCommands: [VERIFY], workflows: { mine: { item_defaults: { complexity: 'trivial' } } } }, { workflow: 'mine' }), /templates are off: .*built-in template \(fast-fix, feature/)
+})
+
+test('a project or config template shadows a built-in of the same name, and records no preset', async () => {
+  const mine = { settings: { maxReviewRounds: 4 }, item_defaults: { review_depth: 'standard' } }
+  const { state } = await planWith({ ...ON, workflows: { feature: mine } }, { workflow: 'feature' })
+  assert.equal(state.workflow.source, 'config')
+  assert.equal(state.preset, null, 'tool pruning keyed on the preset name does not apply to a user template')
+  assert.equal(state.settings.maxReviewRounds, 4)
+  assert.deepEqual(state.items.map((entry) => [entry.id, entry.reviewDepth]), [['fix-normalize', 'standard'], ['add-summarize', 'standard'], ['docs-api', 'standard']])
+  assert.equal(buildRunWorkflow(state), null, 'a settings-only run draws no pipeline')
+})
+
+test('a stage template applies its item defaults before expanding', async () => {
+  const { state } = await planWith({ ...ON, workflows: { staged: { item_defaults: { complexity: 'trivial' }, stages: [{ id: 'build' }] } } }, { workflow: 'staged' })
+  assert.deepEqual(state.items.map((entry) => [entry.id, entry.complexity]), [['fix-normalize.build', 'trivial'], ['add-summarize.build', 'trivial'], ['docs-api.build', 'trivial']])
 })
