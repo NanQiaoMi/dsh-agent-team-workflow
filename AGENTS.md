@@ -53,7 +53,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── actionable.js       # "member still has work?" query for wake suppression & terminal turns
     │   │   ├── tool-matrix.js      # Role/preset scoping + full role surface for stable/defer strategies
     │   │   ├── tools.js            # Thin barrel facade aggregating lib/tools/*.js
-    │   │   ├── tools/              # Domain tool submodules (shared, plan-tools, gate-and-repair-tools, staff-and-stop-tools, execution-and-review, escalate-tool, git-tools, collab-tools, devkit-tools)
+    │   │   ├── tools/              # Domain tool submodules (shared, plan-tools, gate-and-repair-tools, staff-and-stop-tools, execution-and-review → report-tool + review-tools, escalate-tool, git-tools, collab-tools, devkit-tools)
     │   │   ├── thinking-router.js  # Model selection via agent.model.select(), capability cache, routing telemetry
     │   │   ├── thinking-plan.js    # Pure plan selection: role × stage × complexity → tier + role route
     │   │   ├── thinking-effort.js  # Tier→effort mapping & budget pressure, pure helpers
