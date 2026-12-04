@@ -68,9 +68,9 @@ test('phases follow the critical path and add up to the wall-clock', () => {
 test('per-item timings name the dependency that gated each start', () => {
   const eff = buildEfficiency(fixture(), { routing })
   const byId = Object.fromEntries(eff.items.map((item) => [item.id, item]))
-  assert.deepEqual(byId.A, { id: 'A', owner: 'worker-a', readyOffsetMs: 10 * SEC, endOffsetMs: 155 * SEC, waitMs: 0, implementMs: 60 * SEC, reviewMs: 55 * SEC, reworkMs: 30 * SEC, gatedBy: null, critical: true })
-  assert.deepEqual(byId.B, { id: 'B', owner: 'worker-b', readyOffsetMs: 10 * SEC, endOffsetMs: 80 * SEC, waitMs: 0, implementMs: 40 * SEC, reviewMs: 30 * SEC, reworkMs: 0, gatedBy: null, critical: false })
-  assert.deepEqual(byId.C, { id: 'C', owner: 'worker-a', readyOffsetMs: 155 * SEC, endOffsetMs: 200 * SEC, waitMs: 145 * SEC, implementMs: 45 * SEC, reviewMs: 0, reworkMs: 0, gatedBy: 'A', critical: true })
+  assert.deepEqual(byId.A, { id: 'A', owner: 'worker-a', readyOffsetMs: 10 * SEC, endOffsetMs: 155 * SEC, waitMs: 0, implementMs: 60 * SEC, reviewMs: 55 * SEC, reworkMs: 30 * SEC, gatedBy: null, critical: true, segments: null })
+  assert.deepEqual(byId.B, { id: 'B', owner: 'worker-b', readyOffsetMs: 10 * SEC, endOffsetMs: 80 * SEC, waitMs: 0, implementMs: 40 * SEC, reviewMs: 30 * SEC, reworkMs: 0, gatedBy: null, critical: false, segments: null })
+  assert.deepEqual(byId.C, { id: 'C', owner: 'worker-a', readyOffsetMs: 155 * SEC, endOffsetMs: 200 * SEC, waitMs: 145 * SEC, implementMs: 45 * SEC, reviewMs: 0, reworkMs: 0, gatedBy: 'A', critical: true, segments: null })
   assert.deepEqual(eff.totals, { wait: 145 * SEC, implement: 145 * SEC, review: 85 * SEC, rework: 30 * SEC })
 })
 
@@ -90,7 +90,7 @@ test('members report busy time, model calls and the larger of gate and ledger to
   assert.equal(byName.lead.role, 'lead')
   assert.equal(byName.lead.busyMs, 0)
   assert.deepEqual(eff.modelCalls, { lead: 20, total: 30, leadShare: 0.6667 })
-  assert.deepEqual(eff.tokens, { total: 500, tokensPerMinute: Math.round((500 / (230 * SEC)) * 60_000) })
+  assert.deepEqual(eff.tokens, { total: 500, tokensPerMinute: Math.round((500 / (230 * SEC)) * 60_000), series: null })
   assert.equal(eff.members[0].name, 'worker-a', 'busiest member first')
 })
 

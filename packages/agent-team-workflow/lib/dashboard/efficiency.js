@@ -16,6 +16,13 @@
  * The run-level split walks the critical path (the dependency chain that
  * ended last) and adds planning before it and finalization after it, so the
  * phases add up to the run's wall-clock.
+ *
+ * Recorded timeline (docs/45 B4, ADR-041): when the board carries
+ * `item.timeline` / `state.timeline`, implementation starts at the real
+ * dispatch, items get real phase segments, members get their measured active
+ * time and wake count (the Lead's busy time comes only from here), and the
+ * token curve comes from the persisted sample ring. Without them every number
+ * falls back to the inference above.
  */
 
 import { MAX_ITEMS, MAX_MEMBERS, isApprovingVerdict, isRecord, parseAt, recordList, textOf } from './shared.js'
@@ -29,6 +36,35 @@ const EVENT_LOG_CAP = 200
 const nonNegative = (value) => (Number.isFinite(value) && value > 0 ? Math.round(value) : 0)
 const span = (start, end) => (start > 0 && end > start ? end - start : 0)
 const share = (part, whole) => (whole > 0 ? Math.round((part / whole) * 10000) / 10000 : 0)
+
+/** Item timeline status → Gantt segment phase; statuses not listed draw nothing. */
+const SEGMENT_PHASE = Object.freeze({ dispatched: 'implement', running: 'implement', in_review: 'review', changes_requested: 'rework', escalated: 'escalated' })
+/** Mirrors lib/timeline.js TIMELINE_LIMITS (the dashboard layer does not import engine modules). */
+const MAX_SEGMENTS = 16
+const MAX_TOKEN_SAMPLES = 120
+
+/** @returns the recorded timeline entries of one item, oldest first (empty when absent or off). */
+function readTimeline(raw, enabled) {
+  if (!enabled || !Array.isArray(raw.timeline)) return []
+  return recordList(raw.timeline)
+    .map((entry) => ({ s: textOf(entry.s), at: parseAt(entry.at) }))
+    .filter((entry) => entry.s.length > 0 && entry.at > 0)
+    .sort((left, right) => left.at - right.at)
+    .slice(-MAX_SEGMENTS)
+}
+
+/** Real phase segments `[phase, startOffsetMs, endOffsetMs]` from one item's timeline. */
+function segmentsOf(entries, runStart, nowMs, approved) {
+  const out = []
+  entries.forEach((entry, index) => {
+    const phase = SEGMENT_PHASE[entry.s]
+    if (phase === undefined) return
+    const next = entries[index + 1]
+    const end = next !== undefined ? next.at : approved > 0 ? approved : nowMs
+    if (end > entry.at) out.push([phase, span(runStart, entry.at), span(runStart, end)])
+  })
+  return out
+}
 
 /** @returns the review rounds of one item, grouped by report sequence and ordered. */
 function reviewRounds(raw, nowMs) {
@@ -50,13 +86,14 @@ function reviewRounds(raw, nowMs) {
 }
 
 /** Read one item into the shape the timeline needs; null for an unusable record. */
-function readItem(raw, runStart, nowMs) {
+function readItem(raw, runStart, nowMs, timelineOn) {
   const id = textOf(raw.id).trim()
   if (id.length === 0) return null
   const rounds = reviewRounds(raw, nowMs)
   const reported = parseAt(raw.reportedAt)
   const firstReport = rounds.length > 0 ? Math.min(rounds[0].start, reported > 0 ? reported : Number.POSITIVE_INFINITY) : reported
   const approved = textOf(raw.status) === 'approved' ? parseAt(raw.approvedAt) : 0
+  const entries = readTimeline(raw, timelineOn)
   const early = Array.isArray(raw.git?.earlyStartFrom) ? raw.git.earlyStartFrom.map((entry) => textOf(entry)) : []
   return {
     id,
@@ -70,6 +107,8 @@ function readItem(raw, runStart, nowMs) {
     approved,
     approvedBy: textOf(raw.approvedBy),
     autoApproved: isRecord(raw.report?.autoApproved) || textOf(raw.approvedBy) === 'host:low-risk',
+    entries,
+    dispatched: entries.find((entry) => entry.s === 'dispatched')?.at ?? 0,
   }
 }
 
@@ -97,6 +136,10 @@ function resolveReady(items, byId, nowMs) {
     visiting.delete(item.id)
     item.ready = at
     item.gate = gate
+    // A recorded dispatch is when work really began; the gap after the
+    // dependencies released it is staffing/dispatch wait.
+    const dispatched = item.dispatched
+    item.start = dispatched >= at && (item.firstReport === 0 || dispatched <= item.firstReport) ? dispatched : at
     return at
   }
   for (const item of items) ready(item)
@@ -105,9 +148,9 @@ function resolveReady(items, byId, nowMs) {
 /** Split one item into phase durations and per-member busy spans. */
 function measureItem(item, nowMs) {
   const end = item.approved > 0 ? item.approved : nowMs
-  const started = item.ready <= nowMs
-  const implementEnd = item.firstReport > 0 ? item.firstReport : item.rounds.length === 0 && started ? end : item.ready
-  const implement = span(item.ready, implementEnd)
+  const started = item.start <= nowMs
+  const implementEnd = item.firstReport > 0 ? item.firstReport : item.rounds.length === 0 && started ? end : item.start
+  const implement = span(item.start, implementEnd)
   let review = 0
   let rework = 0
   const busy = []
@@ -127,7 +170,7 @@ function measureItem(item, nowMs) {
       if (ms > 0 && item.owner.length > 0) busy.push({ member: item.owner, kind: 'rework', ms })
     }
   })
-  return { wait: span(item.created, item.ready), implement, review, rework, end, busy }
+  return { wait: span(item.created, item.start), implement, review, rework, end, busy }
 }
 
 /** Walk back from the item that ended last through the dependency that gated each start. */
@@ -180,12 +223,36 @@ function memberTokens(state, ledger) {
   return out
 }
 
+/** Measured member activity from `state.timeline.members`: `name → { role, activeMs, wakes }`. */
+function measuredActivity(timeline, nowMs, wallMs) {
+  const out = new Map()
+  if (!isRecord(timeline) || !isRecord(timeline.members)) return out
+  for (const [name, record] of Object.entries(timeline.members).slice(0, MAX_MEMBERS)) {
+    if (name.length === 0 || !isRecord(record)) continue
+    const since = parseAt(record.busySince)
+    const activeMs = Math.min(wallMs, nonNegative(record.busyMs) + span(since, nowMs))
+    out.set(name, { role: textOf(record.role) || null, activeMs, wakes: nonNegative(record.wakes) })
+  }
+  return out
+}
+
+/** The persisted token ring as `[[offsetMs, total]]`, or null when none was recorded. */
+function tokenSeries(timeline) {
+  if (!isRecord(timeline) || !Array.isArray(timeline.tokens)) return null
+  const series = timeline.tokens
+    .filter((point) => Array.isArray(point) && point.length === 2 && Number.isFinite(point[0]) && Number.isFinite(point[1]) && point[0] >= 0 && point[1] > 0)
+    .slice(-MAX_TOKEN_SAMPLES)
+    .map(([offsetSec, total]) => [Math.round(offsetSec * 1000), Math.round(total)])
+  return series.length > 0 ? series : null
+}
+
 /**
  * Build the efficiency block of one run snapshot.
  * @param state - raw blackboard run.
  * @param context - `{ now, routing, ledger, enabled }`: snapshot time (ISO),
  *   the live routing snapshot (`{ member: { role, calls } }`), ledger entries,
- *   and the plugin's `boardEfficiency` switch (false returns null).
+ *   and the plugin's `boardEfficiency` switch (false returns null); `timeline`
+ *   is the `boardEfficiencyTimeline` switch (false ignores recorded data).
  * @returns the efficiency summary, or null when disabled or unmeasurable.
  */
 export function buildEfficiency(state, context = {}) {
@@ -195,11 +262,12 @@ export function buildEfficiency(state, context = {}) {
   const finalized = parseAt(state.finalizedAt)
   const nowMs = finalized > 0 ? finalized : parseAt(context.now) || Date.now()
   const wallMs = span(runStart, nowMs)
+  const timelineOn = context.timeline !== false
 
   const items = []
   const byId = new Map()
   for (const raw of recordList(state.items).slice(0, MAX_ITEMS)) {
-    const item = readItem(raw, runStart, nowMs)
+    const item = readItem(raw, runStart, nowMs, timelineOn)
     if (item === null || byId.has(item.id)) continue
     items.push(item)
     byId.set(item.id, item)
@@ -216,7 +284,7 @@ export function buildEfficiency(state, context = {}) {
     for (const item of path) {
       // The gap between the upstream finishing and this item starting is
       // dispatch/staffing wait, not work.
-      phases.wait += span(Math.max(previousEnd, item.created), item.ready)
+      phases.wait += span(Math.max(previousEnd, item.created), item.start)
       phases.implement += item.measure.implement
       phases.review += item.measure.review
       phases.rework += item.measure.rework
@@ -244,18 +312,22 @@ export function buildEfficiency(state, context = {}) {
 
   const routing = isRecord(context.routing) ? context.routing : {}
   const tokens = memberTokens(state, context.ledger)
-  const names = new Set([...busy.keys(), ...Object.keys(routing), ...tokens.keys()])
+  const active = timelineOn ? measuredActivity(state.timeline, nowMs, wallMs) : new Map()
+  const names = new Set([...busy.keys(), ...Object.keys(routing), ...tokens.keys(), ...active.keys()])
   const members = []
   let leadCalls = 0
   let totalCalls = 0
   for (const name of names) {
     const entry = isRecord(routing[name]) ? routing[name] : {}
     const calls = Number.isInteger(entry.calls) && entry.calls > 0 ? entry.calls : 0
-    const role = textOf(entry.role) || (name === textOf(state.lead) ? 'lead' : '')
+    const measured = active.get(name) ?? null
+    const role = textOf(entry.role) || measured?.role || (name === textOf(state.lead) || name === 'lead' ? 'lead' : '')
     totalCalls += calls
     if (role === 'lead') leadCalls += calls
     const spent = busy.get(name) ?? { implement: 0, review: 0, rework: 0 }
-    const busyMs = Math.min(wallMs, spent.implement + spent.review + spent.rework)
+    // The Lead owns no items: its busy time exists only as measured activity.
+    const inferred = Math.min(wallMs, spent.implement + spent.review + spent.rework)
+    const busyMs = role === 'lead' && measured !== null ? measured.activeMs : inferred
     members.push({
       name,
       role: role || null,
@@ -267,14 +339,19 @@ export function buildEfficiency(state, context = {}) {
       busyShare: share(busyMs, wallMs),
       modelCalls: calls,
       tokens: tokens.get(name) ?? 0,
+      activeMs: measured?.activeMs ?? null,
+      wakes: measured?.wakes ?? null,
     })
   }
   members.sort((left, right) => right.busyMs - left.busyMs || right.tokens - left.tokens || left.name.localeCompare(right.name))
   const totalTokens = [...tokens.values()].reduce((sum, value) => sum + value, 0)
+  const leadActivity = [...active.values()].find((entry) => entry.role === 'lead') ?? active.get('lead') ?? null
+  const recorded = items.some((item) => item.entries.length > 0) || active.size > 0
 
   return {
     wallMs,
     finished: finalized > 0,
+    recorded,
     criticalPath: { items: path.map((item) => item.id), ms: path.length > 0 ? span(runStart, path[path.length - 1].measure.end) : 0 },
     phases,
     bottleneck,
@@ -290,10 +367,16 @@ export function buildEfficiency(state, context = {}) {
       reworkMs: item.measure.rework,
       gatedBy: item.gate,
       critical: onPath.has(item.id),
+      segments: item.entries.length > 0 ? segmentsOf(item.entries, runStart, nowMs, item.approved) : null,
     })),
     members: members.slice(0, MAX_MEMBERS),
     modelCalls: { lead: leadCalls, total: totalCalls, leadShare: share(leadCalls, totalCalls) },
-    tokens: { total: totalTokens, tokensPerMinute: wallMs > 0 ? Math.round((totalTokens / wallMs) * 60_000) : 0 },
+    leadWakes: leadActivity?.wakes ?? null,
+    tokens: {
+      total: totalTokens,
+      tokensPerMinute: wallMs > 0 ? Math.round((totalTokens / wallMs) * 60_000) : 0,
+      series: timelineOn ? tokenSeries(state.timeline) : null,
+    },
     optimizations: optimizationCounters(items, recordList(state.events)),
   }
 }

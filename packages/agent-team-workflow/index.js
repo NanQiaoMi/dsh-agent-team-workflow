@@ -36,6 +36,7 @@ import { createOrchestrator } from './lib/orchestrator.js'
 import { filterToolsByRole, resolveAllowedToolNames, resolveFullRoleToolNames } from './lib/tool-matrix.js'
 import { createThinkingRouter } from './lib/thinking-router.js'
 import { createUsageLedger } from './lib/telemetry.js'
+import { createTimelineRecorder, tokenTotalOf } from './lib/timeline.js'
 import { pendingReviewFor } from './lib/workflow.js'
 import { resolveMemberRole } from './lib/member-role.js'
 
@@ -50,7 +51,15 @@ const VERSION = '2.0.0'
 export function apply(ctx, config = {}) {
   const settings = resolveSettings(config)
   const roster = createRoster({ ctx })
-  const store = createStore({ ctx, roster, settings })
+  // Efficiency timeline (docs/45 B4): buffered observations folded into the
+  // next commit, so recording never adds a board revision.
+  let timeline = null
+  const store = createStore({
+    ctx,
+    roster,
+    settings,
+    decorate: settings.boardEfficiencyTimeline === false ? null : (agent, previous, next) => timeline?.apply(store.teamIdOf(agent), previous, next),
+  })
 
   // Optional seam: query model reasoning capabilities from Host LLM runtime.
   let resolveModelInfoFn = null
@@ -95,6 +104,16 @@ export function apply(ctx, config = {}) {
     if (key === null) return
     usageLedger.sample(key.teamId, key.runId, key.member, agent, tokenUsage)
   }
+  if (settings.boardEfficiencyTimeline !== false) {
+    timeline = createTimelineRecorder({
+      tokensTotal: (teamId, runId) => usageLedger.entries(teamId, runId ?? null).reduce((sum, entry) => sum + tokenTotalOf(entry.totals), 0),
+    })
+  }
+  const recordStatus = (agent, status) => {
+    if (timeline === null) return
+    const key = ledgerKeys.get(agent?.id)
+    if (key !== undefined) timeline.memberStatus(key.teamId, key.member, status)
+  }
 
   const thinkingRouter = createThinkingRouter({
     ctx,
@@ -121,7 +140,7 @@ export function apply(ctx, config = {}) {
       offEnded()
     }
   }, 'agent-team-workflow: run history recorder')
-  const orchestrator = createOrchestrator({ ctx, roster, store, settings, tokenUsage: () => tokenUsage, thinkingRouter, surfaceMetrics, usageLedger })
+  const orchestrator = createOrchestrator({ ctx, roster, store, settings, tokenUsage: () => tokenUsage, thinkingRouter, surfaceMetrics, usageLedger, timeline })
   const installed = new Map()
 
   const computeDuties = (membership, state) => {
@@ -267,6 +286,7 @@ export function apply(ctx, config = {}) {
     ctx.on('agent/status', ({ agent, status }) => {
       if (!installed.has(agent)) maybeInstall(agent)
       sampleUsage(agent)
+      recordStatus(agent, status)
       if (status !== 'idle') return
       if (roster.tryMembership(agent) === undefined) return
       orchestrator.scheduleReconcile(agent)
@@ -345,6 +365,7 @@ export function apply(ctx, config = {}) {
   ctx.on('agent/disposed', ({ agent }) => {
     // Disposal fires before the session detaches: last chance to read usage.
     sampleUsage(agent)
+    recordStatus(agent, 'disposed')
     ledgerKeys.delete(agent?.id)
     disposeEntry(installed.get(agent))
     installed.delete(agent)

@@ -389,7 +389,7 @@ function buildRun(state, context) {
     timings: buildTimings(state, kept, waveInfo.waves, context.now),
     reliability: computeReliabilityMetrics(state),
     routing: buildRouting(context.routing ?? state.usage?.routing),
-    efficiency: buildEfficiency(state, { now: context.now, routing: context.routing ?? state.usage?.routing, ledger: context.ledger, enabled: context.efficiency }),
+    efficiency: buildEfficiency(state, { now: context.now, routing: context.routing ?? state.usage?.routing, ledger: context.ledger, enabled: context.efficiency, timeline: context.timeline }),
     workflow: buildRunWorkflow(state),
     artifacts: buildArtifacts(state.artifacts, context.artifacts),
   }
@@ -403,8 +403,9 @@ function buildRun(state, context) {
  * error. `team` and `diagnostics` are always present so the client can still
  * show who is online.
  * @param input - `{ state, team, artifacts, now, diagnostics, sessionId?,
- *   routing?, ledger?, efficiency? }`; `ledger` is the per-member token ledger
- *   for the run and `efficiency: false` omits the efficiency block.
+ *   routing?, ledger?, efficiency?, timeline? }`; `ledger` is the per-member token ledger
+ *   for the run, `efficiency: false` omits the efficiency block and
+ *   `timeline: false` makes it ignore recorded timeline data (docs/45 B4).
  *   `state` is the blackboard run (or null), `team` is `{ me, members, tasks }`,
  *   `artifacts` is `{ root, statePath, reportPath }`, `now` is the ISO time the
  *   route sampled the board, `diagnostics` is `{ boardSource, warnings }`, and
@@ -432,6 +433,7 @@ export function buildSnapshot(input) {
           routing: source.routing,
           ledger: source.ledger,
           efficiency: source.efficiency,
+          timeline: source.timeline,
           now: source.now,
           memberNames: team.members.map((member) => member.name).filter((name) => name.length > 0),
           warnings,
