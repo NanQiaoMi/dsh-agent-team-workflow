@@ -2628,10 +2628,49 @@ test('docs/44 B2 efficiency: bottleneck, phase split, critical path, member tabl
     assert.ok(text.includes('k:eff.leadShare{"share":"67%","lead":20,"total":30}'))
 
     const chips = findByClass(panel, 'atw-eff-chip').map((chip) => chip.props['data-opt'])
-    assert.deepEqual(chips, ['autoApproved', 'verifyCacheHits', 'hostVerifyRuns'], 'zero counters (fastPath, earlyStarted) are hidden')
+    assert.deepEqual(chips, ['verifyCacheHits', 'hostVerifyRuns'], 'zero counters are hidden; auto-approval moves to the switch panel (ADR-050)')
+    const swRows = findByClass(panel, 'atw-sw-row')
+    assert.deepEqual(swRows.map((row) => [row.props['data-switch'], row.props['data-state']]), [
+      ['autoApproveLowRisk', 'unknown'],
+      ['earlyDownstreamStart', 'unknown'],
+      ['reviewerFanout', 'unknown'],
+    ], 'a state without recorded settings reports every switch as not recorded')
+    assert.equal(textOf(findByClass(swRows[0], 'atw-sw-summary')[0]), 'k:sw.autoSummary{"n":1}', 'recorded effects still show on an old state')
+    assert.equal(textOf(findByClass(swRows[0], 'atw-sw-items')[0]), 'C · item-trivial · k:sw.verifiedAt{"sha":"abc1234"}')
+    assert.equal(findByClass(swRows[1], 'atw-sw-summary').length, 0, 'nothing to say for an unknown switch that never fired')
     assert.equal(findByClass(panel, 'atw-eff-lowerbound').length, 0, 'a short event log is not flagged')
     assert.ok(text.includes('k:eff.tokensTotal'))
     assert.ok(text.includes('500'), 'total tokens (200 + 300)')
+  } finally {
+    board.dispose()
+  }
+})
+
+test('ADR-050 switch panel: on rows list their effects, an inert switch names why it cannot fire', async () => {
+  const settings = { autoApproveLowRisk: true, earlyDownstreamStart: true, reviewerFanout: 2, hostVerifyOnReport: true, gitVerifyCommands: [] }
+  const state = effState({
+    settings,
+    items: [
+      { id: 'A', owner: 'worker-a', status: 'approved', blockedBy: [], createdAt: effAt(10), reportedAt: effAt(50), approvedAt: effAt(80), approvedBy: 'rev',
+        reviews: [effReview('rev', 1, 50, 80, 'approve')] },
+      { id: 'B', owner: 'worker-b', status: 'approved', blockedBy: ['A'], createdAt: effAt(10), reportedAt: effAt(90), approvedAt: effAt(100), approvedBy: 'rev-2',
+        reviews: [effReview('rev-2', 1, 90, 100, 'approve')], reviewFanout: [{ reviewer: 'rev-2', from: 'rev' }],
+        git: { earlyStartFrom: ['A'] }, timeline: [{ s: 'running', at: effAt(20) }] },
+    ],
+  })
+  const board = await mountBoard(withSnapshot({ run: { efficiency: buildEfficiency(state, { routing: {} }) } }))
+  try {
+    const panel = findByClass(await board.render(), 'atw-eff')[0]
+    const rows = Object.fromEntries(findByClass(panel, 'atw-sw-row').map((row) => [row.props['data-switch'], row]))
+    assert.equal(rows.autoApproveLowRisk.props['data-state'], 'inert')
+    assert.equal(textOf(findByClass(rows.autoApproveLowRisk, 'atw-sw-reason')[0]), 'k:sw.reason.no-verify-commands')
+    assert.equal(textOf(findByClass(rows.autoApproveLowRisk, 'atw-sw-state')[0]), 'k:sw.state.inert')
+    // Early start is inert too, yet a recorded early start still shows (60 s ahead of A).
+    assert.equal(rows.earlyDownstreamStart.props['data-state'], 'inert')
+    assert.equal(textOf(findByClass(rows.earlyDownstreamStart, 'atw-sw-items')[0]), 'k:sw.earlyRow{"id":"B","from":"A"} · k:sw.earlyRowLead{"dur":"1m 0s"}')
+    assert.equal(rows.reviewerFanout.props['data-state'], 'on')
+    assert.equal(textOf(findByClass(rows.reviewerFanout, 'atw-sw-summary')[0]), 'k:sw.fanoutSummary{"limit":2,"n":1}')
+    assert.equal(textOf(findByClass(rows.reviewerFanout, 'atw-sw-items')[0]), 'k:sw.fanoutRow{"name":"rev-2","from":"rev","items":"B"}')
   } finally {
     board.dispose()
   }

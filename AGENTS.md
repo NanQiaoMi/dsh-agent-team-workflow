@@ -15,7 +15,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
 └── packages/
     ├── agent-team-workflow/        # Core multi-agent workflow plugin (@local/dsh-agent-team-workflow)
     │   ├── index.js                # Cordis plugin entrypoint, lifecycle, tool/prompt/sandbox wiring
-    │   ├── client.js               # Live dashboard webview bundle incl. efficiency, workflow & history views (grouped by template) + template editor (ADR-034/035/036/037/044; must obey zero-require sandbox)
+    │   ├── client.js               # Live dashboard webview bundle incl. efficiency, workflow & history views (grouped by template), switch-effect panel + template editor (ADR-034/035/036/037/044/050; must obey zero-require sandbox)
     │   ├── cordis.patch.yml        # Default deployment patch overrides
     │   ├── bench/
     │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check); client.js bundle size as info
@@ -60,7 +60,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── review-policy.js    # Risk classification & review depth/rubric routing
     │   │   ├── telemetry.js        # Token usage (+ per-member ledger & coverage, ADR-026), cache-hit ratio, routing switches & reliability metrics
     │   │   ├── dashboard.js        # Thin barrel facade aggregating lib/dashboard/*.js
-    │   │   ├── dashboard/          # Domain dashboard submodules (shared, items-and-git, collaboration, efficiency, workflow, snapshot)
+    │   │   ├── dashboard/          # Domain dashboard submodules (shared, items-and-git, collaboration, efficiency, switches (review switch effects, ADR-050), workflow, snapshot)
     │   │   ├── dashboard-route.js  # Authenticated Connection route for dashboard state
     │   │   ├── member-route.js     # Authenticated Connection route for member transcript/view
     │   │   ├── workflow-route.js   # Authenticated workflow catalogue route: GET templates + presets (ADR-035), Lead-only guarded POST save/delete (ADR-036)
@@ -77,7 +77,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── member-role.js      # Single effective-role resolver (policy, tool matrix, thinking routing; ADR-027)
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 52 Node test suites (*.test.mjs)
+    │   └── test/                   # 53 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
