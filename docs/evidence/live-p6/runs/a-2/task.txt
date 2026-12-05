@@ -1,0 +1,37 @@
+你是 Agent Team 的 Lead。这是一次固定协议的 A/B 采集运行，请严格按下面给定计划执行一次完整工作流：调用 team_flow_plan 一次（不要替换或改写 items），然后按返回的 next_actions 推进，直到 run 进入 finalized。
+
+objective: 在一个 Node.js ESM 小项目中完成三个工作项：1) 修复 src/normalize.js 中空数组输入导致除零的 bug，并补一个失败优先的测试；2) 新增 src/summarize.js 的 summarizeCounts(items)（按 key 计数），附带单元测试；3) 更新 README 的 API 小节，说明两个函数的行为。所有改动必须通过 node --test test/*.test.mjs。
+
+acceptance_criteria:
+- node --test test/*.test.mjs 全部通过
+- average([]) 返回 0 而不是 NaN
+- summarizeCounts(['a','b','a']) 返回 { a: 2, b: 1 }
+- README 包含 API 小节
+
+constraints:
+- 只修改各 item write_scopes 列出的文件
+- 不新增第三方依赖
+
+items:
+1. id: fix-normalize
+   subject: 修复 normalize 空数组除零，并为 average([]) 补失败优先测试
+   owner: worker-a
+   reviewers: [reviewer]
+   write_scopes: [src/normalize.js, test/normalize.test.mjs]
+   definition_of_done: [average([]) 返回 0, node --test test/*.test.mjs 通过]
+   complexity: normal
+2. id: add-summarize
+   subject: 新增 summarizeCounts 与单元测试
+   owner: worker-b
+   reviewers: [reviewer]
+   write_scopes: [src/summarize.js, test/summarize.test.mjs]
+   definition_of_done: [summarizeCounts(['a','b','a']) 返回 { a: 2, b: 1 }, node --test test/*.test.mjs 通过]
+   complexity: normal
+3. id: docs-api
+   subject: README 增加 API 小节
+   owner: worker-a
+   reviewers: [reviewer]
+   write_scopes: [README.md]
+   blocked_by: [fix-normalize, add-summarize]
+   definition_of_done: [README 包含 API 小节并说明 average/normalizeCounts/summarizeCounts, node --test test/*.test.mjs 通过]
+   complexity: trivial

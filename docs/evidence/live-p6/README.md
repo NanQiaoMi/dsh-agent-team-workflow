@@ -134,7 +134,9 @@ docs/evidence/live-p6/
 
 ## 5. 汇总
 
-汇总脚本每次比较两组，所以要跑三次（在 `packages/agent-team-workflow` 下执行）：
+汇总脚本每次比较两组，所以要跑三次（在 `packages/agent-team-workflow` 下执行）。
+注意：脚本会统计输入目录下**所有** `state.json`，不区分是否 finalized。某组有 `FAILED.md` 样本时，
+先把该组的有效序号复制到临时目录，再把临时目录作为输入（2026-12-05 的汇总即排除了 `a/1`，见 ADR-046）：
 
 ```bash
 node bench/summarize-ab-runs.mjs --before ../../docs/evidence/live-p6/a --after ../../docs/evidence/live-p6/b --before-label "A 基线" --after-label "B 默认" --out ../../docs/evidence/live-p6/ab-summary-a-vs-b.md
