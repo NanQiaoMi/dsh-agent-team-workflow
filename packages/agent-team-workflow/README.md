@@ -97,9 +97,9 @@ plugin_manager(action: "install_bundle", target: "<此目录绝对路径>")
 | `defaultReviewDepth` | `auto` | 默认审阅深度：`auto \| light \| standard \| deep` |
 | `strictReviewRubric` | `false` | 开启后 `deep` 深度批准必须携带显式 `dod_checks` |
 | `reviewReuseHostVerify` | `true` | `standard` 评审在快照 SHA 与当前 HEAD 一致且覆盖全部验证命令时提示可复用主机快照（仍须抽样检查） |
-| `earlyDownstreamStart` | `false` | 未批准的上游均已进入评审且主机验证通过时，下游提前开工（Worktree 合入上游分支）；下游仍须等上游批准后才能报告 |
-| `autoApproveLowRisk` | `false` | 首次报告被自动判为 `light`、不涉及高风险文件且主机验证通过时直接批准，跳过同伴评审 |
-| `reviewerFanout` | `1` | 规划时把同一波次里同一审阅者的多个工作项分给最多 N 个审阅者（`1` 表示不分流，范围 1–4） |
+| `earlyDownstreamStart` | `true` | 未批准的上游均已进入评审且主机验证通过时，下游提前开工（Worktree 合入上游分支）；下游仍须等上游批准后才能报告。未配置验证命令时不生效（ADR-048） |
+| `autoApproveLowRisk` | `true` | 首次报告被自动判为 `light`、不涉及高风险文件且主机验证通过时直接批准，跳过同伴评审。未配置验证命令时不生效（ADR-048） |
+| `reviewerFanout` | `2` | 规划时把同一波次里同一审阅者的多个工作项分给最多 N 个审阅者（`1` 表示不分流，范围 1–4；ADR-048 起默认 2） |
 | `autoWorktree` | `true` | 隔离开启时为已规划/新建工作项自动创建 Worktree |
 | `lazyWorktreeProvision` | `true` | 仅预建已解锁波次 Worktree，Wave 1+ 等上游合入后按最新 `runBranch` 懒创建 |
 | `deferWorktreeProvision` | `true` | 新解锁的 Worktree 交由编排器在派发时批量创建，而非审批时同步创建 |

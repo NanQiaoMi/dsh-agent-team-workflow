@@ -1302,7 +1302,7 @@ test('git workflow end to end: prepare, commit, verify, push, PR, gate, merge', 
     execFileSync('git', ['init', '-q', '--bare', remoteDir], { stdio: 'ignore' })
     git('remote', 'add', 'origin', remoteDir)
 
-    const gitSettings = resolveSettings({ gitEnabled: true, gitBaseBranch: 'main', gitVerifyCommands: ['printf verified'] })
+    const gitSettings = resolveSettings({ /* pre-P6-d review flow (ADR-048) */ reviewerFanout: 1, autoApproveLowRisk: false, earlyDownstreamStart: false, gitEnabled: true, gitBaseBranch: 'main', gitVerifyCommands: ['printf verified'] })
     const harness = createHarness(cwd)
     const store = createStore({ ctx: harness.ctx, settings: gitSettings })
     const tools = buildTools({ ctx: harness.ctx, settings: gitSettings, store, version: 'test' })
@@ -1738,7 +1738,7 @@ test('parallel worktrees let two items commit, verify and merge without sharing 
     await writeFile(join(cwd, '.gitignore'), '.agentteam/\n', 'utf8')
     git('add', 'README.md', '.gitignore')
     git('commit', '-q', '-m', 'chore: baseline')
-    const settings = resolveSettings({ gitEnabled: true, gitBaseBranch: 'main', worktreeIsolation: 'parallel', strictScopes: true, gitVerifyCommands: ['printf verified'] })
+    const settings = resolveSettings({ /* pre-P6-d review flow (ADR-048) */ reviewerFanout: 1, autoApproveLowRisk: false, earlyDownstreamStart: false, gitEnabled: true, gitBaseBranch: 'main', worktreeIsolation: 'parallel', strictScopes: true, gitVerifyCommands: ['printf verified'] })
     const harness = createHarness(cwd)
     const store = createStore({ ctx: harness.ctx, settings })
     const tools = buildTools({ ctx: harness.ctx, settings, store, version: 'test' })

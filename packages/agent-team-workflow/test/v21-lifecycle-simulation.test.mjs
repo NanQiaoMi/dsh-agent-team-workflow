@@ -158,6 +158,7 @@ test('v2.1/v2.2 full lifecycle simulation: lazy worktrees, stall escalation, aut
     const harness = createHarness(repo)
     let clockMs = 1_000_000
     const settings = resolveSettings({
+      /* pre-P6-d review flow (ADR-048) */ reviewerFanout: 1, autoApproveLowRisk: false, earlyDownstreamStart: false,
       gitEnabled: true,
       gitBaseBranch: 'main',
       worktreeIsolation: 'parallel',

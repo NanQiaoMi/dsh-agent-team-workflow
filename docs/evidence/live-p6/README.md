@@ -16,6 +16,9 @@
 | B 默认 | [`overlays/arm-b-default.yml`](overlays/arm-b-default.yml) | 与当前 `cordis.patch.yml` 默认值一致 | 默认升级的收益 |
 | C 激进 | [`overlays/arm-c-aggressive.yml`](overlays/arm-c-aggressive.yml) | B + 三个默认关闭的开关 | 这三个开关值不值得默认打开 |
 
+> **2026-12-05 起（ADR-048）**：C 组的三个开关已改为默认开启，当前 `cordis.patch.yml` 默认值与 C 组一致，不再与 B 组一致。
+> 三份 overlay 都显式写出全部开关，所以按本协议复跑仍得到原来的 A/B/C；B 组含义固定为「P6 之前的默认值」。
+
 开关取值（三份文件里只有这几行不同，位于末尾 `arm switches` 段）：
 
 | 开关 | 来自 | A | B | C |
