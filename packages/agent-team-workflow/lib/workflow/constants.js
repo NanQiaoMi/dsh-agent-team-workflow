@@ -304,3 +304,43 @@ export function planPending(state, item) {
 export function isLeadQuiescent(settings) {
   return settings?.leadQuiescence !== false && settings?.autoOrchestrate !== false
 }
+
+/**
+ * Whether the orchestrator will spawn an assigned reviewer that is not in the
+ * roster yet (lazy staffing). Mirrors the orchestrator's gates: it runs only
+ * with `autoOrchestrate` and lazy-spawns reviewers in its `autoWakeReviewers`
+ * pass (ADR-047).
+ * @param settings - plugin or frozen run settings.
+ */
+export function reviewerAutoSpawns(settings) {
+  return settings?.lazyStaffing === true && settings?.autoOrchestrate !== false && settings?.autoWakeReviewers !== false
+}
+
+const lazyReviewerWait = (who, one) => `lazyStaffing is on, so the orchestrator spawns ${who} with the review request. Wait: do not team_flow_repair reset_review or reassign. If ${one} never joins (team at its member limit), staff it with team_flow_staff.`
+
+/** Hint for one reviewer lazy staffing has not spawned yet (ADR-047). */
+export function lazyReviewerHint(name) {
+  return `reviewer "${name}" is not spawned yet; ${lazyReviewerWait('it', 'it')}`
+}
+
+/**
+ * Split in-review items with pending reviews into the reviewers lazy staffing
+ * is about to spawn and the reviews that may really be stuck. Without a known
+ * roster (or without lazy reviewer spawning) every item counts as stuck.
+ * @returns `{ stuck, hint }`; `hint` is a Lead action string or null.
+ */
+export function partitionPendingReviewers(items, members, settings) {
+  const present = new Set((members ?? []).map((member) => member.name))
+  const lazy = present.size > 0 && reviewerAutoSpawns(settings)
+  const stuck = []
+  const awaiting = []
+  for (const item of items) {
+    const names = [...new Set(item.reviews.filter((r) => r.status === 'pending').map((r) => r.reviewer).filter(Boolean))]
+    if (item.status !== ITEM_STATUS.IN_REVIEW || names.length === 0) continue
+    const missing = lazy ? names.filter((name) => !present.has(name)) : []
+    if (missing.length > 0) awaiting.push(`${item.id}→${missing.join('/')}`)
+    if (missing.length < names.length) stuck.push(item)
+  }
+  const hint = awaiting.length === 0 ? null : `Reviewers not spawned yet (${awaiting.join(', ')}): ${lazyReviewerWait('them', 'one')}`
+  return { stuck, hint }
+}

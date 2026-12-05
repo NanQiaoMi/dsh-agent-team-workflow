@@ -288,9 +288,9 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
             }
             for (const targetReviewer of reviewTargets) {
               if (!(await isLiveMember(roster, agent, targetReviewer))) {
-                if (!settings.lazyStaffing) {
-                  syncWarnings.push(`reviewer "${targetReviewer}" is not in the roster; spawn it with the reviewer prompt from team_flow_plan, then the author can re-report or the Lead can re-notify.`)
-                }
+                syncWarnings.push(W.reviewerAutoSpawns(settings)
+                  ? W.lazyReviewerHint(targetReviewer)
+                  : `reviewer "${targetReviewer}" is not in the roster; spawn it with the reviewer prompt from team_flow_plan, then the author can re-report or the Lead can re-notify.`)
               } else if (settings.autoNotify) {
                 const failure = await sendPeer(roster, agent, targetReviewer, await reviewRequestMessageWithHead(state, item, diff, risk, { readHead: worktreeHeadReader(cwd) }), exec.signal)
                 if (failure === null) {
