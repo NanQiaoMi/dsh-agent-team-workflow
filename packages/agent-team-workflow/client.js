@@ -598,6 +598,26 @@ window.__ModuleLoader__.load({
       'eff.optVerifyCacheHits': '验证缓存命中 {n}',
       'eff.optHostVerifyRuns': '主机验证 {n}',
       'eff.optNone': '本次运行还没有触发优化',
+      'sw.title': '开关生效',
+      'sw.autoApprove': '低风险自动批准',
+      'sw.earlyStart': '下游提前开工',
+      'sw.fanout': '评审分流',
+      'sw.state.on': '开',
+      'sw.state.off': '关',
+      'sw.state.inert': '开着但不会生效',
+      'sw.state.unknown': '未记录',
+      'sw.reason.no-verify-commands': '本次运行没有配置验证命令，主机验证不会运行',
+      'sw.reason.host-verify-off': '主机验证已关闭（hostVerifyOnReport: false）',
+      'sw.notFired': '本次尚未触发',
+      'sw.autoSummary': '自动通过 {n} 项，省掉 {n} 次同伴评审',
+      'sw.earlySummary': '提前开工 {n} 项',
+      'sw.earlyLead': '，合计比等上游批准早 {dur}',
+      'sw.earlyRow': '{id} ← {from}',
+      'sw.earlyRowLead': '早 {dur}',
+      'sw.earlyRowPending': '上游待批准',
+      'sw.verifiedAt': '验证 {sha}',
+      'sw.fanoutSummary': '每位评审员最多分给 {limit} 人，改派 {n} 项',
+      'sw.fanoutRow': '{name}（分自 {from}）：{items}',
       'eff.lowerBound': '事件日志已截断，计数为下限',
       'eff.tokens': 'Token 消耗',
       'eff.tokensTotal': '总计',
@@ -1183,6 +1203,26 @@ window.__ModuleLoader__.load({
       'eff.optVerifyCacheHits': 'Verify cache hits {n}',
       'eff.optHostVerifyRuns': 'Host verify runs {n}',
       'eff.optNone': 'No optimization has fired in this run yet',
+      'sw.title': 'Switch effects',
+      'sw.autoApprove': 'Low-risk auto-approval',
+      'sw.earlyStart': 'Early downstream start',
+      'sw.fanout': 'Reviewer fan-out',
+      'sw.state.on': 'On',
+      'sw.state.off': 'Off',
+      'sw.state.inert': 'On but cannot fire',
+      'sw.state.unknown': 'Not recorded',
+      'sw.reason.no-verify-commands': 'No verify commands are configured for this run, so host verify never runs',
+      'sw.reason.host-verify-off': 'Host verify is off (hostVerifyOnReport: false)',
+      'sw.notFired': 'Not fired yet in this run',
+      'sw.autoSummary': '{n} item(s) auto-approved, {n} peer review(s) skipped',
+      'sw.earlySummary': '{n} item(s) started early',
+      'sw.earlyLead': ', {dur} ahead of upstream approval in total',
+      'sw.earlyRow': '{id} ← {from}',
+      'sw.earlyRowLead': '{dur} early',
+      'sw.earlyRowPending': 'upstream pending approval',
+      'sw.verifiedAt': 'verified {sha}',
+      'sw.fanoutSummary': 'Up to {limit} reviewers per original reviewer, {n} item(s) reassigned',
+      'sw.fanoutRow': '{name} (from {from}): {items}',
       'eff.lowerBound': 'The event log is truncated; counts are lower bounds',
       'eff.tokens': 'Token spend',
       'eff.tokensTotal': 'Total',
@@ -2759,6 +2799,14 @@ window.__ModuleLoader__.load({
 .atw-eff-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
 .atw-eff-role{color:var(--atw-muted);font-weight:400;margin-left:6px}
 .atw-eff-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.atw-eff-switches{display:flex;flex-direction:column;gap:8px}
+.atw-sw-row{display:flex;flex-direction:column;gap:2px}
+.atw-sw-head{display:flex;align-items:center;gap:8px}
+.atw-sw-name{font-size:13px;font-weight:500}
+.atw-sw-state{padding:1px 8px;border-radius:999px;font-size:11px;line-height:1.6;background:color-mix(in oklab,var(--atw-ink) 8%,var(--atw-paper))}
+.atw-sw-state[data-state="on"]{background:color-mix(in oklab,var(--atw-success) 16%,var(--atw-paper))}
+.atw-sw-state[data-state="inert"]{background:color-mix(in oklab,var(--atw-warn) 18%,var(--atw-paper))}
+.atw-sw-items{margin:2px 0 0;padding-left:18px;font-size:12px;line-height:1.5}
 .atw-eff-chip{padding:2px 10px;border-radius:999px;background:color-mix(in oklab,var(--atw-success) 14%,var(--atw-paper));color:var(--atw-ink);font-size:12px;font-weight:500;line-height:1.5}
 .atw-eff-note{color:var(--atw-muted);font-size:12px;line-height:1.43}
 .atw-eff-tokens{display:grid;grid-template-columns:repeat(2,minmax(120px,max-content)) minmax(160px,1fr);gap:12px;align-items:stretch}
@@ -4829,6 +4877,91 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'atw-panel atw-usage' }, head, h('div', { className: 'atw-panel-body' }, h('div', { className: 'atw-usage-table' }, lines)))
     }
 
+    /** Normalize the board's switch-effect block (ADR-050); null when absent. */
+    function switchModel(raw) {
+      if (!isRecord(raw)) return null
+      const stateOf = (entry) => {
+        const state = isRecord(entry) ? str(entry.state) : ''
+        return state === 'on' || state === 'off' || state === 'inert' ? state : 'unknown'
+      }
+      const reasonOf = (entry) => (isRecord(entry) ? str(entry.reason) : '')
+      const auto = isRecord(raw.autoApproveLowRisk) ? raw.autoApproveLowRisk : {}
+      const early = isRecord(raw.earlyDownstreamStart) ? raw.earlyDownstreamStart : {}
+      const fan = isRecord(raw.reviewerFanout) ? raw.reviewerFanout : {}
+      const names = (value) => toArray(value).map((entry) => str(entry)).filter((entry) => entry !== '')
+      return {
+        autoApprove: {
+          state: stateOf(auto),
+          reason: reasonOf(auto),
+          count: Math.max(0, num(auto.count, 0)),
+          items: toArray(auto.items).filter(isRecord).map((row) => ({ id: str(row.id, '?'), reasons: names(row.reasons), sha: str(row.sha) })),
+        },
+        earlyStart: {
+          state: stateOf(early),
+          reason: reasonOf(early),
+          count: Math.max(0, num(early.count, 0)),
+          totalLeadMs: early.totalLeadMs === null ? null : num(early.totalLeadMs, null),
+          items: toArray(early.items).filter(isRecord).map((row) => ({ id: str(row.id, '?'), from: names(row.from), leadMs: row.leadMs === null ? null : num(row.leadMs, null) })),
+        },
+        fanout: {
+          state: stateOf(fan),
+          limit: num(fan.limit, null),
+          count: Math.max(0, num(fan.count, 0)),
+          reviewers: toArray(fan.reviewers).filter(isRecord).map((row) => ({ name: str(row.name, '?'), from: str(row.from, '?'), items: names(row.items) })),
+        },
+      }
+    }
+
+    /** Switch-effect panel: one row per review switch (ADR-050). */
+    function renderSwitchEffects(tr, model) {
+      if (model === null) return null
+      const row = (key, label, entry, summary, details) =>
+        h(
+          'div',
+          { key, className: 'atw-sw-row', 'data-switch': key, 'data-state': entry.state },
+          h(
+            'div',
+            { className: 'atw-sw-head' },
+            h('span', { className: 'atw-sw-name' }, label),
+            h('span', { className: 'atw-sw-state', 'data-state': entry.state }, tr('sw.state.' + entry.state)),
+          ),
+          entry.state === 'inert' && entry.reason !== ''
+            ? h('div', { className: 'atw-eff-note atw-sw-reason' }, tr('sw.reason.' + entry.reason))
+            : null,
+          // An old state records no setting, yet its effects still show.
+          entry.state === 'on' || entry.count > 0 ? h('div', { className: 'atw-eff-note atw-sw-summary' }, summary) : null,
+          details.length > 0 ? h('ul', { className: 'atw-sw-items' }, details) : null,
+        )
+      const auto = model.autoApprove
+      const early = model.earlyStart
+      const fan = model.fanout
+      const autoRows = auto.items.map((item) =>
+        h('li', { key: item.id }, [item.id, item.reasons.join(', '), item.sha !== '' ? tr('sw.verifiedAt', { sha: item.sha.slice(0, 7) }) : ''].filter((part) => part !== '').join(' · ')),
+      )
+      const earlyRows = early.items.map((item) =>
+        h(
+          'li',
+          { key: item.id },
+          tr('sw.earlyRow', { id: item.id, from: item.from.join(', ') }) +
+            ' · ' +
+            (item.leadMs === null ? tr('sw.earlyRowPending') : tr('sw.earlyRowLead', { dur: formatDurationMs(item.leadMs) })),
+        ),
+      )
+      const fanRows = fan.reviewers.map((entry) => h('li', { key: entry.name }, tr('sw.fanoutRow', { name: entry.name, from: entry.from, items: entry.items.join(', ') })))
+      const earlySummary =
+        early.count === 0
+          ? tr('sw.notFired')
+          : tr('sw.earlySummary', { n: early.count }) + (early.totalLeadMs !== null && early.totalLeadMs > 0 ? tr('sw.earlyLead', { dur: formatDurationMs(early.totalLeadMs) }) : '')
+      return h(
+        'div',
+        { key: 'switches', className: 'atw-eff-switches' },
+        h('div', { className: 'atw-eff-sub' }, tr('sw.title')),
+        row('autoApproveLowRisk', tr('sw.autoApprove'), auto, auto.count === 0 ? tr('sw.notFired') : tr('sw.autoSummary', { n: auto.count }), autoRows),
+        row('earlyDownstreamStart', tr('sw.earlyStart'), early, earlySummary, earlyRows),
+        row('reviewerFanout', tr('sw.fanout'), fan, fan.count === 0 ? tr('sw.notFired') : tr('sw.fanoutSummary', { limit: fan.limit ?? '?', n: fan.count }), fanRows),
+      )
+    }
+
     function formatDurationMs(ms) {
       if (!Number.isFinite(ms) || ms < 0) return '-'
       if (ms < 1000) return String(Math.round(ms)) + 'ms'
@@ -5016,6 +5149,7 @@ window.__ModuleLoader__.load({
           hostVerifyRuns: num(opt.hostVerifyRuns, 0),
           eventsTruncated: opt.eventsTruncated === true,
         },
+        switches: switchModel(raw.switches),
       }
       efficiencyModels.set(raw, model)
       return model
@@ -5267,6 +5401,7 @@ window.__ModuleLoader__.load({
         ['hostVerifyRuns', 'eff.optHostVerifyRuns'],
       ]
         .filter((entry) => opt[entry[0]] > 0)
+        .filter((entry) => model.switches === null || (entry[0] !== 'autoApproved' && entry[0] !== 'earlyStarted'))
         .map((entry) => h('span', { key: entry[0], className: 'atw-eff-chip', 'data-opt': entry[0] }, tr(entry[1], { n: opt[entry[0]] })))
       const optimizations = h(
         'div',
@@ -5310,7 +5445,7 @@ window.__ModuleLoader__.load({
         'section',
         { className: 'atw-panel atw-eff' },
         head,
-        h('div', { className: 'atw-panel-body atw-eff-body' }, bottleneck, split, timeline, members, optimizations, tokens),
+        h('div', { className: 'atw-panel-body atw-eff-body' }, bottleneck, split, timeline, members, renderSwitchEffects(tr, model.switches), optimizations, tokens),
       )
     }
 

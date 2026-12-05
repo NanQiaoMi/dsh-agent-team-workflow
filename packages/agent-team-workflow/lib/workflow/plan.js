@@ -105,7 +105,9 @@ export function computeWaves(items) {
  * (`reviewerFanout`), so independent items are reviewed in parallel instead
  * of queueing behind one member. The k-th item of a group goes to
  * `<reviewer>-<k mod fanout + 1>` (slot 1 keeps the original name); a name
- * already used by another member is never taken over.
+ * already used by another member is never taken over. Each changed item
+ * records `reviewFanout: [{ reviewer, from }]` so the board can show which
+ * reviews the split moved (optional; older states simply lack it).
  * @param items - validated plan items.
  * @param fanout - reviewers per original reviewer (1 disables the split).
  * @returns `{ items, added: Array<{ name, from }> }` (input items untouched).
@@ -121,6 +123,7 @@ export function fanOutReviewers(items, fanout) {
   }
   const byId = new Map(items.map((item) => [item.id, item]))
   const replaced = new Map()
+  const moved = new Map()
   for (const wave of computeWaves(items).waves) {
     const groups = new Map()
     for (const id of wave) {
@@ -139,6 +142,7 @@ export function fanOutReviewers(items, fanout) {
         const current = replaced.get(id) ?? [...byId.get(id).reviewers]
         if (current.includes(name)) return
         replaced.set(id, current.map((entry) => (entry === reviewer ? name : entry)))
+        moved.set(id, [...(moved.get(id) ?? []), { reviewer: name, from: reviewer }])
         if (!ours) {
           added.push({ name, from: reviewer })
           taken.add(name)
@@ -147,7 +151,10 @@ export function fanOutReviewers(items, fanout) {
     }
   }
   if (replaced.size === 0) return { items, added }
-  return { items: items.map((item) => (replaced.has(item.id) ? { ...item, reviewers: replaced.get(item.id) } : item)), added }
+  return {
+    items: items.map((item) => (replaced.has(item.id) ? { ...item, reviewers: replaced.get(item.id), reviewFanout: moved.get(item.id) } : item)),
+    added,
+  }
 }
 
 /**

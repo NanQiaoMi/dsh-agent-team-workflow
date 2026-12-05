@@ -26,6 +26,7 @@
  */
 
 import { MAX_ITEMS, MAX_MEMBERS, isApprovingVerdict, isRecord, parseAt, recordList, textOf } from './shared.js'
+import { buildSwitchEffects } from './switches.js'
 
 /** Phases of the run-level split, in pipeline order. */
 export const EFFICIENCY_PHASES = Object.freeze(['plan', 'wait', 'implement', 'review', 'rework', 'finalize'])
@@ -378,5 +379,6 @@ export function buildEfficiency(state, context = {}) {
       series: timelineOn ? tokenSeries(state.timeline) : null,
     },
     optimizations: optimizationCounters(items, recordList(state.events)),
+    switches: buildSwitchEffects(state),
   }
 }

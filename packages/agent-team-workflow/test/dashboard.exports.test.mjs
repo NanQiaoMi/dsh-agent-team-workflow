@@ -34,6 +34,7 @@ test('lib/dashboard/ submodules stay within line budgets and remain strictly acy
     'items-and-git.js',
     'shared.js',
     'snapshot.js',
+    'switches.js',
     'workflow.js',
   ])
 
