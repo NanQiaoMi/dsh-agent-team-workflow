@@ -246,9 +246,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   /** Let standard-depth reviewers reuse a matching host-verified snapshot after sampling one check. */
   reviewReuseHostVerify: true,
   /** Let a downstream item start once every unapproved dependency is in review with a passing host verify (it still reports only after approval). */
-  earlyDownstreamStart: false,
+  earlyDownstreamStart: true,
   /** Approve a first report without peer review when it is auto-classified light, touches no high-risk file, and host verify passed. */
-  autoApproveLowRisk: false,
+  autoApproveLowRisk: true,
   /** Split one reviewer's same-wave items across up to N reviewers at plan time (1 = no split). */
-  reviewerFanout: 1,
+  reviewerFanout: 2,
 })

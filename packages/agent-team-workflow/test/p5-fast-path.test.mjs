@@ -216,7 +216,7 @@ test('team_flow_plan refuses the fast path when no host verification is configur
 })
 
 test('without the fast path the plan keeps its owners and reviewers', async () => {
-  const { state } = await planWith({ gitVerifyCommands: [VERIFY] }, {})
+  const { state } = await planWith({ gitVerifyCommands: [VERIFY], reviewerFanout: 1 }, {})
   assert.deepEqual(state.items.map((entry) => [entry.owner, entry.reviewers]), [
     ['worker-a', ['reviewer']],
     ['worker-b', ['reviewer']],

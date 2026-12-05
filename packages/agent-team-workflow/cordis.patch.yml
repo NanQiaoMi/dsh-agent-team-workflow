@@ -185,11 +185,11 @@
         # Let standard-depth reviewers reuse a matching host-verified snapshot after sampling one check.
         reviewReuseHostVerify: true
         # Start a downstream item once its unapproved dependencies are in review with a passing host verify (reporting still waits for approval).
-        earlyDownstreamStart: false
+        earlyDownstreamStart: true
         # Approve auto-classified light items (no high-risk file, host verify passed) without a peer review.
-        autoApproveLowRisk: false
+        autoApproveLowRisk: true
         # Split one reviewer's same-wave items across up to N reviewers at plan time (1 = no split).
-        reviewerFanout: 1
+        reviewerFanout: 2
         thinkingRouting: auto
         thinkingDefaultBias: low
         # Lead plans at the high tier only until a run exists, then coordinates at low (escalations still raise it).

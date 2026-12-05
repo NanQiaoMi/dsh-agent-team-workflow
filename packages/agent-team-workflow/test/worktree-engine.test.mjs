@@ -1010,6 +1010,7 @@ test('post-merge integration gate passes on autoFinalize when merged branches wo
   await withRepo(async ({ repo }) => {
     const harness = createHarness(repo)
     const settings = resolveSettings({
+      /* pre-P6-d review flow (ADR-048) */ reviewerFanout: 1, autoApproveLowRisk: false, earlyDownstreamStart: false,
       gitEnabled: true,
       gitBaseBranch: 'main',
       worktreeIsolation: 'parallel',
@@ -1098,6 +1099,7 @@ test('post-merge integration gate failure blocks autoFinalize and notifies Lead'
   await withRepo(async ({ repo }) => {
     const harness = createHarness(repo)
     const settings = resolveSettings({
+      /* pre-P6-d review flow (ADR-048) */ reviewerFanout: 1, autoApproveLowRisk: false, earlyDownstreamStart: false,
       gitEnabled: true,
       gitBaseBranch: 'main',
       worktreeIsolation: 'parallel',
@@ -1193,6 +1195,7 @@ test('post-merge integration gate failure blocks team_flow_gate finalize', async
   await withRepo(async ({ repo }) => {
     const harness = createHarness(repo)
     const settings = resolveSettings({
+      /* pre-P6-d review flow (ADR-048) */ reviewerFanout: 1, autoApproveLowRisk: false, earlyDownstreamStart: false,
       gitEnabled: true,
       gitBaseBranch: 'main',
       worktreeIsolation: 'parallel',
@@ -1470,6 +1473,7 @@ test('autoPresyncWorktree merges non-overlapping parallel edits cleanly against 
 
     const harness = createHarness(repo)
     const settings = resolveSettings({
+      /* pre-P6-d review flow (ADR-048) */ reviewerFanout: 1, autoApproveLowRisk: false, earlyDownstreamStart: false,
       gitEnabled: true,
       gitBaseBranch: 'main',
       worktreeIsolation: 'parallel',
@@ -1581,6 +1585,7 @@ test('autoPresyncWorktree aborts cleanly on real conflict and respects autoPresy
   await withRepo(async ({ repo }) => {
     const harness = createHarness(repo)
     const settings = resolveSettings({
+      /* pre-P6-d review flow (ADR-048) */ reviewerFanout: 1, autoApproveLowRisk: false, earlyDownstreamStart: false,
       gitEnabled: true,
       gitBaseBranch: 'main',
       worktreeIsolation: 'parallel',
@@ -1657,6 +1662,7 @@ test('autoPresyncWorktree aborts cleanly on real conflict and respects autoPresy
 
     const harness = createHarness(repo)
     const settings = resolveSettings({
+      /* pre-P6-d review flow (ADR-048) */ reviewerFanout: 1, autoApproveLowRisk: false, earlyDownstreamStart: false,
       gitEnabled: true,
       gitBaseBranch: 'main',
       worktreeIsolation: 'parallel',

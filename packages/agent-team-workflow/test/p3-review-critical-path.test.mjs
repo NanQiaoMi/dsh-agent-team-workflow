@@ -84,11 +84,16 @@ function report(overrides = {}) {
   }
 }
 
-test('P3 switches: reuse defaults on, the rest default off and are frozen into the run', () => {
+test('P3 switches: all default on since P6-d (ADR-048), stay reversible and are frozen into the run', () => {
   assert.equal(DEFAULT_SETTINGS.reviewReuseHostVerify, true)
-  assert.equal(DEFAULT_SETTINGS.earlyDownstreamStart, false)
-  assert.equal(DEFAULT_SETTINGS.autoApproveLowRisk, false)
-  assert.equal(DEFAULT_SETTINGS.reviewerFanout, 1)
+  assert.equal(DEFAULT_SETTINGS.earlyDownstreamStart, true)
+  assert.equal(DEFAULT_SETTINGS.autoApproveLowRisk, true)
+  assert.equal(DEFAULT_SETTINGS.reviewerFanout, 2)
+  const defaults = runSettings(resolveSettings({}))
+  assert.deepEqual(
+    [defaults.earlyDownstreamStart, defaults.autoApproveLowRisk, defaults.reviewerFanout],
+    [true, true, 2],
+  )
   const resolved = resolveSettings({ reviewReuseHostVerify: false, earlyDownstreamStart: true, autoApproveLowRisk: true, reviewerFanout: 9 })
   assert.equal(resolved.reviewReuseHostVerify, false)
   assert.equal(resolved.reviewerFanout, 4, 'fan-out is clamped to 1..4')
@@ -96,6 +101,12 @@ test('P3 switches: reuse defaults on, the rest default off and are frozen into t
   assert.deepEqual(
     [frozen.reviewReuseHostVerify, frozen.earlyDownstreamStart, frozen.autoApproveLowRisk, frozen.reviewerFanout],
     [false, true, true, 4],
+  )
+  const rolledBack = runSettings(resolveSettings({ earlyDownstreamStart: false, autoApproveLowRisk: false, reviewerFanout: 1 }))
+  assert.deepEqual(
+    [rolledBack.earlyDownstreamStart, rolledBack.autoApproveLowRisk, rolledBack.reviewerFanout],
+    [false, false, 1],
+    'the pre-P6-d review flow stays reachable',
   )
 })
 
