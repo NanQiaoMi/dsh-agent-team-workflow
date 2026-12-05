@@ -10,7 +10,7 @@
  * null.
  *
  * Usage:
- *   node bin/p6-capture.mjs --arm <a|b|c> --label <arm-seq> --fixture <fixture repo path>
+ *   node bin/p6-capture.mjs --arm <a|b|c|d|e|f> --label <arm-seq> --fixture <fixture repo path>
  *     [--evidence <dir>] [--dsh-version <s>] [--model <s>] [--thinking <s>]
  *     [--notes <s>] [--failed <reason>] [--dry-run]
  */
@@ -39,13 +39,36 @@ export const ARM_OVERLAYS = Object.freeze({
   a: 'arm-a-baseline.yml',
   b: 'arm-b-default.yml',
   c: 'arm-c-aggressive.yml',
+  d: 'arm-d-no-early.yml',
+  e: 'arm-e-no-autoapprove.yml',
+  f: 'arm-f-no-fanout.yml',
+})
+
+/**
+ * The three P3 review switches each arm sets (README §1, §7). d/e/f are the
+ * P7 leave-one-out arms: arm C with exactly one switch turned back off.
+ */
+export const ARM_SWITCHES = Object.freeze({
+  a: Object.freeze({ earlyDownstreamStart: false, autoApproveLowRisk: false, reviewerFanout: 1 }),
+  b: Object.freeze({ earlyDownstreamStart: false, autoApproveLowRisk: false, reviewerFanout: 1 }),
+  c: Object.freeze({ earlyDownstreamStart: true, autoApproveLowRisk: true, reviewerFanout: 2 }),
+  d: Object.freeze({ earlyDownstreamStart: false, autoApproveLowRisk: true, reviewerFanout: 2 }),
+  e: Object.freeze({ earlyDownstreamStart: true, autoApproveLowRisk: false, reviewerFanout: 2 }),
+  f: Object.freeze({ earlyDownstreamStart: true, autoApproveLowRisk: true, reviewerFanout: 1 }),
 })
 
 /** Arm labels used by the summarizer hint. */
-const ARM_NAMES = Object.freeze({ a: 'A 基线', b: 'B 默认', c: 'C 激进' })
+const ARM_NAMES = Object.freeze({
+  a: 'A 基线',
+  b: 'B 默认',
+  c: 'C 激进',
+  d: 'D 去提前开工',
+  e: 'E 去自动通过',
+  f: 'F 去双审查者',
+})
 
 const USAGE =
-  'usage: node bin/p6-capture.mjs --arm <a|b|c> --label <arm-seq, e.g. b-3 or b-3b> --fixture <fixture repo path> ' +
+  'usage: node bin/p6-capture.mjs --arm <a|b|c|d|e|f> --label <arm-seq, e.g. b-3 or b-3b> --fixture <fixture repo path> ' +
   '[--evidence <dir>] [--dsh-version <s>] [--model <s>] [--thinking <s>] [--notes <s>] [--failed <reason>] [--dry-run]'
 
 function isRecord(value) {
@@ -136,10 +159,10 @@ export function parseCaptureArgs(argv, { cwd = process.cwd(), repoRoot = DEFAULT
     else throw new Error(`unexpected argument ${arg}\n${USAGE}`)
   }
   if (options.arm === null) throw new Error(`--arm is required\n${USAGE}`)
-  if (!Object.hasOwn(ARM_OVERLAYS, options.arm)) throw new Error(`--arm must be one of a, b or c (got "${options.arm}")\n${USAGE}`)
+  if (!Object.hasOwn(ARM_OVERLAYS, options.arm)) throw new Error(`--arm must be one of a, b, c, d, e or f (got "${options.arm}")\n${USAGE}`)
   if (options.label === null) throw new Error(`--label is required\n${USAGE}`)
-  const match = /^([abc])-([0-9]+[a-z]?)$/.exec(options.label)
-  if (match === null) throw new Error(`--label must match ^[abc]-\\d+[a-z]?$ (e.g. b-3 or b-3b)\n${USAGE}`)
+  const match = /^([a-f])-([0-9]+[a-z]?)$/.exec(options.label)
+  if (match === null) throw new Error(`--label must match ^[a-f]-\\d+[a-z]?$ (e.g. b-3 or b-3b)\n${USAGE}`)
   if (match[1] !== options.arm) throw new Error(`--label prefix "${match[1]}-" does not match --arm "${options.arm}"\n${USAGE}`)
   if (options.fixture === null) throw new Error(`--fixture is required\n${USAGE}`)
   options.seq = match[2]
@@ -324,12 +347,14 @@ function reviewReuseObservation(state) {
  * Derive the switch-effect checks from the state's items/events.
  * A check whose signal is absent has `observed: null, ok: null`.
  * @param state - persisted run state.
- * @param arm - `a`, `b` or `c`.
+ * @param arm - one of `ARM_SWITCHES`' keys.
  * @returns `[{ name, expected, observed, ok }]`.
  */
 export function buildChecks(state, arm) {
-  const aggressive = arm === 'c'
-  const expectedFixReviewer = aggressive ? 'reviewer-2' : 'reviewer'
+  const switches = ARM_SWITCHES[arm] ?? ARM_SWITCHES.a
+  const expectAuto = switches.autoApproveLowRisk
+  const expectEarly = switches.earlyDownstreamStart
+  const expectedFixReviewer = switches.reviewerFanout >= 2 ? 'reviewer-2' : 'reviewer'
   const autoObserved = autoApprovedObservation(state, 'docs-api')
   const fixObserved = reviewerObservation(state, 'fix-normalize')
   const addObserved = reviewerObservation(state, 'add-summarize')
@@ -338,9 +363,9 @@ export function buildChecks(state, arm) {
   return [
     {
       name: 'autoApproveLowRisk/docs-api',
-      expected: aggressive,
+      expected: expectAuto,
       observed: autoObserved,
-      ok: autoObserved === null ? null : autoObserved === aggressive,
+      ok: autoObserved === null ? null : autoObserved === expectAuto,
     },
     {
       name: 'reviewerFanout/fix-normalize',
@@ -356,9 +381,9 @@ export function buildChecks(state, arm) {
     },
     {
       name: 'earlyDownstreamStart/docs-api',
-      expected: aggressive,
+      expected: expectEarly,
       observed: earlyObserved,
-      ok: earlyObserved === null ? null : earlyObserved === aggressive,
+      ok: earlyObserved === null ? null : earlyObserved === expectEarly,
     },
     {
       name: 'usageCoverageComplete',
@@ -544,7 +569,7 @@ function printChecks(checks) {
 }
 
 function summarizerHint(options) {
-  const pair = options.arm === 'c' ? ['b', 'c'] : ['a', 'b']
+  const pair = options.arm === 'a' || options.arm === 'b' ? ['a', 'b'] : options.arm === 'c' ? ['b', 'c'] : ['c', options.arm]
   const packageRoot = resolve(options.repoRoot, 'packages', 'agent-team-workflow')
   const base = relative(packageRoot, options.evidence).split(sep).join('/') || '.'
   const dir = (arm) => (base === '.' ? arm : `${base}/${arm}`)

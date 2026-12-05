@@ -175,3 +175,27 @@ node bench/summarize-ab-runs.mjs --before ../../docs/evidence/live-p6/b --after 
 - **样本不够**：结果在两者之间，或 min–max 区间大幅重叠。此时说明情况，不下结论。
 
 每组 5 次仍然是小样本，汇报时同时给出中位数和 min–max，不要只给中位数。
+
+## 7. P7：补样本与拆开关贡献（ADR-049）
+
+P6-d（ADR-048）之后的第二轮，回答两个问题：
+
+1. **B 对 A 是否真有收益**：ADR-046 中两组各 5 次，区间大幅重叠，结论为样本不够。本轮 A、B 各补 5 次（`a-6`～`a-10`、`b-6`～`b-10`）。
+2. **三个开关各自贡献多少**：用「去掉一个」的做法，以 C 组为基准，每组只关一个开关：
+
+| 组 | 配置文件 | 与 C 的差别 |
+|---|---|---|
+| C 基准（新代码） | [`overlays/arm-c-aggressive.yml`](overlays/arm-c-aggressive.yml) | 无；`c-6`～`c-10` |
+| D | [`overlays/arm-d-no-early.yml`](overlays/arm-d-no-early.yml) | `earlyDownstreamStart: false` |
+| E | [`overlays/arm-e-no-autoapprove.yml`](overlays/arm-e-no-autoapprove.yml) | `autoApproveLowRisk: false` |
+| F | [`overlays/arm-f-no-fanout.yml`](overlays/arm-f-no-fanout.yml) | `reviewerFanout: 1` |
+
+某组相对 C 回升的成本，就是被关掉那个开关的贡献（在其余两个都开着的前提下）。
+
+**代码版本**：本轮插件代码为 `main` `2b4797b`（含 ADR-047 的懒创建评审员提示），P6 的 15 次为 `53738fb`。
+
+- C 必须在新代码上重跑：ADR-047 修的正是 `c-1` 的问题，旧 C 组不能当 D/E/F 的基准。
+- A、B 的旧样本里没有出现评审重置（`repair` 事件为 0），ADR-047 对它们基本不起作用。因此 B 对 A 的结论按「旧 5 + 新 5」合并统计，同时单独列出新 5 次的结果，并注明代码版本不同。
+
+其余固定条件、步骤与判定规则同第 2～6 节。六组交替跑（a、b、c、d、e、f 各一次为一轮，共 5 轮）。
+`bin/p6-capture.mjs` 已支持 `--arm d|e|f`，并按上表核对每组的开关信号。
