@@ -1,0 +1,70 @@
+{
+  "label": "c-1",
+  "arm": "c",
+  "overlay": "overlays/arm-c-aggressive.yml",
+  "commit": "c5d5067386be9d563d7631f211144de448d07990",
+  "date": "2026-12-05T00:22:03.697Z",
+  "startedAt": "2026-12-04T23:54:57.885Z",
+  "endedAt": "2026-12-05T00:09:57.775Z",
+  "phase": "finalized",
+  "runId": "run-20261204235457-k920",
+  "dshVersion": "dsh 0.2.2-rc.5 (headless, Node v24.23.0)",
+  "node": "v22.14.0",
+  "os": "darwin",
+  "provider": "magpie",
+  "model": "mistral/deepseek-v4-1-flash-1017",
+  "thinking": "auto (bias low)",
+  "fixtureHead": null,
+  "itemCount": 3,
+  "reviewDepth": "auto",
+  "worktreeMode": "parallel",
+  "verifyCommands": [
+    "node --test test/*.test.mjs"
+  ],
+  "usageCoverageComplete": true,
+  "notes": "rebuilt fixture b78b866 (docs/evidence/live-p6/fixture); headless dsh --profile ab-after --permission-mode workspace-write --approval-policy never; plugin tree identical to 53738fb; dsh exit 0; launcher wall 1694s",
+  "checks": [
+    {
+      "name": "autoApproveLowRisk/docs-api",
+      "expected": true,
+      "observed": true,
+      "ok": true
+    },
+    {
+      "name": "reviewerFanout/fix-normalize",
+      "expected": "reviewer-2",
+      "observed": "reviewer, reviewer-2",
+      "ok": false
+    },
+    {
+      "name": "reviewerFanout/add-summarize",
+      "expected": "reviewer",
+      "observed": "reviewer",
+      "ok": true
+    },
+    {
+      "name": "earlyDownstreamStart/docs-api",
+      "expected": true,
+      "observed": true,
+      "ok": true
+    },
+    {
+      "name": "usageCoverageComplete",
+      "expected": true,
+      "observed": true,
+      "ok": true
+    },
+    {
+      "name": "info/leadQuiescence",
+      "expected": null,
+      "observed": true,
+      "ok": null
+    },
+    {
+      "name": "info/reviewReuseHostVerify",
+      "expected": null,
+      "observed": true,
+      "ok": null
+    }
+  ]
+}

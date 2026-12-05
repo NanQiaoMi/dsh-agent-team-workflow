@@ -541,3 +541,25 @@ This file records key architectural choices and trade-offs across the repository
 - **Rationale**: splitting along tool boundaries gives the review flow room to change (report-tool 336 lines, review-tools 432) without a behavior change, and follows the earlier `escalate-tool.js` extraction.
 - **Trade-off / limits**: `report-tool.js` and `review-tools.js` still share some auto-commit and host-verify glue that was duplicated in the original file; deduplicating it would change code paths and is left out of this pure move.
 - **Evidence**: `measure-payloads.mjs` output is byte-identical before and after the split (diffed locally), so tool order, names and schemas are unchanged. `check-architecture --check` reports no cycles, and the existing test suites pass without edits.
+
+## ADR-046: P6 Live A/B Verdict — Arm C Switches Default-On, Conditional (docs/46 P6-c)
+
+- **Context**: P2–P5 (ADR-028～031) added `leadQuiescence`, `reviewReuseHostVerify`, `leadDowngradeAfterPlan` (on by default) and `earlyDownstreamStart`, `autoApproveLowRisk`, `reviewerFanout` (off by default). `docs/evidence/live-p6/README.md` defines three arms on one plugin tree (identical to `53738fb`): A all off, B current defaults, C = B + the three default-off switches (`reviewerFanout: 2`). 15 headless DSH runs (5 per arm, interleaved a/b/c) on the rebuilt fixture `b78b866`, model `mistral/deepseek-v4-1-flash-1017`, thinking `auto` (bias low). `a-1` was interrupted by its launcher (archived with `FAILED.md`) and replaced by `a-1b`.
+- **Data** (from `ab-summary-{a-vs-b,a-vs-c,b-vs-c}.md`; median, min–max):
+  | Arm | Total tokens | Wall-clock | Lead tokens |
+  |---|---:|---:|---:|
+  | A | 1,811,639 (1,600,497 – 2,510,500) | 1113s (1049 – 1368) | 561,007 |
+  | B | 1,555,319 (1,341,698 – 3,001,133) | 1110s (801 – 1157) | 486,671 |
+  | C | 1,061,951 (1,035,563 – 4,070,281) | 721s (425 – 900) | 176,447 |
+  Quality: first-pass approve median 100% in all arms; integration gate passed in all 15 runs; no gate override; rework rounds A 1/5 runs, B 0/5, C 2/5.
+- **Manual checks** (README §6):
+  - `autoApproveLowRisk`: `docs-api` was approved by `host:low-risk` in all five C runs; each merged README documents `average`, `normalizeCounts` and `summarizeCounts` and host verify passed, so the definition of done held.
+  - `c-1`: with `lazyStaffing`, `fix-normalize` was assigned to `reviewer-2` before it was spawned. The Lead called `team_flow_repair reset_review` 76 s after the report; `reviewer-2` then arrived and also reviewed, giving duplicate rounds and the 4.07 M-token outlier. Lazy staffing itself worked: in c-2～c-5 `reviewer-2`'s first review came 1–6 min after the report. Root cause is visibility: with `lazyStaffing` on, `report-tool.js` suppresses the "not in the roster" warning and says nothing else, so the Lead sees an absent reviewer.
+  - `c-2`: one `request_changes` round on `add-summarize`, an ordinary review finding of the kind A also had once; not attributed to a switch.
+  - `b-2`, `b-4`, `c-1`: the Lead picked the built-in `feature` template, which sets `defaultReviewDepth: auto`; every item still resolved to the same depth (standard, standard, light) as the other runs, so they are counted.
+  - `a-1b`, `b-3`: the Lead added a fourth trivial item; counted, noted as task-split variance.
+- **Decision**:
+  - B vs A: **insufficient sample**. Token median −14% but ranges overlap almost fully; wall-clock unchanged. B stays the default; no change.
+  - C vs B: **default-on, conditional**. Cost falls clearly (tokens −32%, wall-clock −35%; C's slowest run is within 100 s of B's fastest) and quality is level except the `c-1` incident, which is a `reviewerFanout` + `lazyStaffing` visibility defect rather than a review-quality loss. P6-d turns `earlyDownstreamStart`, `autoApproveLowRisk` and `reviewerFanout: 2` on by default **only after** the report/status output tells the Lead that a missing fanned-out reviewer will be staffed automatically and must not be reset. Old values remain reachable as switches (AGENTS.md §2.4).
+- **Trade-off / limits**: five runs per arm on one small task and one model. The three switches were measured together, so the saving is not attributable per switch. `summarize-ab-runs.mjs` counts every `state.json` under its input, finalized or not; A was summarized from a copy of `a/{1b,2,3,4,5}` so the interrupted `a-1` is excluded. These are live-run numbers, not bench numbers (ADR-008), and are not comparable with v2.6 (different fixture).
+- **Evidence**: `docs/evidence/live-p6/runs/<label>/` (state, report, meta with switch-effect checks) and the three generated `ab-summary-*.md`.
