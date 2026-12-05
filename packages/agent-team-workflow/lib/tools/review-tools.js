@@ -204,7 +204,7 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         }
         if (outcome.nextReviewOpened === true && outcome.nextReviewer !== null && outcome.nextReviewer !== undefined) {
           if (!(await isLiveMember(roster, agent, outcome.nextReviewer))) {
-            if (!settings.lazyStaffing) syncWarnings.push(`next reviewer "${outcome.nextReviewer}" is not in the roster`)
+            syncWarnings.push(W.reviewerAutoSpawns(settings) ? W.lazyReviewerHint(outcome.nextReviewer) : `next reviewer "${outcome.nextReviewer}" is not in the roster`)
           } else if (settings.autoNotify) {
             const cwd = store.workingDir(agent)
             const diff = await reviewDiffFor({ ctx, cwd, state, item, settings })
@@ -392,7 +392,7 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
             : (outcome.nextReviewer !== null && outcome.nextReviewer !== undefined ? [outcome.nextReviewer] : [])
           for (const targetReviewer of targets) {
             if (!(await isLiveMember(roster, agent, targetReviewer))) {
-              if (!settings.lazyStaffing) syncWarnings.push(`reviewer "${targetReviewer}" is not in the roster`)
+              syncWarnings.push(W.reviewerAutoSpawns(settings) ? W.lazyReviewerHint(targetReviewer) : `reviewer "${targetReviewer}" is not in the roster`)
             } else if (settings.autoNotify) {
               const previousReview = item.reviews.filter((r) => r.status === 'submitted' && r.reviewer === targetReviewer).at(-1) ??
                 item.reviews.filter((r) => r.status === 'submitted').at(-1) ?? null

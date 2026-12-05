@@ -8,6 +8,7 @@ import {
   isLeadQuiescent,
   ITEM_STATUS,
   openBlockingProposals,
+  partitionPendingReviewers,
   pathInScope,
   planPending,
   RUN_PHASE,
@@ -266,7 +267,9 @@ export function nextActions(state, input) {
     for (const item of escalated) {
       actions.push(`Arbitrate ${item.id}: read the review history with team_flow_status {item_id:"${item.id}"}, then either team_flow_repair {action:"reopen", item_id:"${item.id}", reason:"..."} to require rework, or record a gate override with a reason.`)
     }
-    const stuckReviews = state.items.filter((item) => item.status === ITEM_STATUS.IN_REVIEW && pendingReviews(item).length > 0)
+    // Lazy staffing: reviewers absent from the roster are about to be spawned, so steer away from reset_review (ADR-047).
+    const { stuck: stuckReviews, hint: lazyReviewers } = partitionPendingReviewers(state.items, input.members, input.settings ?? state.settings)
+    if (lazyReviewers !== null) actions.push(lazyReviewers)
     if (stuckReviews.length > 0) {
       actions.push(`If a pending review stays stuck because its reviewer is inactive or was never spawned, use team_flow_repair {action:"reset_review", item_id:"<id>", reviewer:"<member>"} (or reassign the item) instead of waiting forever.`)
     }

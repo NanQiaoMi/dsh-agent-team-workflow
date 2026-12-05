@@ -16,6 +16,7 @@ import { resolveSettings } from '../lib/config.js'
 import { createStore } from '../lib/store.js'
 import { createOrchestrator } from '../lib/orchestrator.js'
 import { buildTools } from '../lib/tools.js'
+import * as W from '../lib/workflow.js'
 import { createTimelineRecorder } from '../lib/timeline.js'
 import { bridgeTeam } from './support/team-bridge.mjs'
 
@@ -1094,3 +1095,77 @@ test('maxStallNudges=0 disables automatic stall nudging and escalation', () => {
   })
 })
 
+
+// ADR-046 follow-up: under lazyStaffing a not-yet-spawned reviewer used to
+// produce no hint at all, so the Lead reset a healthy review (P6 c-1).
+async function reportWithAbsentReviewer({ lazyStaffing }) {
+  const cwd = await mkdtemp(join(tmpdir(), 'lazy-hint-'))
+  const harness = createHarness(cwd)
+  harness.members.push({ name: 'worker-1', role: 'teammate', id: 'session-worker-1', status: 'running' })
+  // autoOrchestrate off keeps the orchestrator from spawning rev-1 mid-test;
+  // the run's frozen settings are then switched on to model a live run.
+  const settings = resolveSettings({ autoOrchestrate: false, autoStaff: false, lazyStaffing })
+  const store = createStore({ ctx: harness.ctx, settings })
+  const tools = buildTools({ ctx: harness.ctx, settings: { ...settings, autoOrchestrate: true }, store, version: 'test' })
+  await tools.find((t) => t.name === 'team_flow_plan').execute(
+    {
+      objective: 'Lazy reviewer hint',
+      acceptance_criteria: ['Reviewer hint is explicit'],
+      items: [{ id: 'W1', subject: 'Task', owner: 'worker-1', reviewers: ['rev-1'], write_scopes: ['src/a/'], definition_of_done: ['Done'] }],
+    },
+    { agent: harness.lead, signal: new AbortController().signal },
+  )
+  const report = await tools.find((t) => t.name === 'team_flow_report').execute(
+    { item_id: 'W1', summary: 'W1 built', files: ['src/a/index.js'], commands: [{ command: 'npm test', exit_code: 0 }], evidence: ['pass'] },
+    { agent: { id: 'session-worker-1', session: { id: 'session-worker-1' } }, signal: new AbortController().signal },
+  )
+  const state = await store.readState(harness.lead)
+  const actions = W.nextActions(state, {
+    me: 'lead',
+    role: 'lead',
+    settings: { ...state.settings, autoOrchestrate: true },
+    members: harness.members.map((m) => ({ name: m.name, role: m.role })),
+  })
+  await rm(cwd, { recursive: true, force: true })
+  return { report, actions, state }
+}
+
+test('lazyStaffing on: report and next_actions say the absent reviewer will be auto-spawned, not reset', async () => {
+  const { report, actions, state } = await reportWithAbsentReviewer({ lazyStaffing: true })
+  assert.equal(state.items[0].status, W.ITEM_STATUS.IN_REVIEW)
+  assert.equal(report.sync_warnings.length, 1)
+  assert.equal(report.sync_warnings[0], W.lazyReviewerHint('rev-1'))
+  assert.match(report.sync_warnings[0], /orchestrator spawns it/)
+  assert.match(report.sync_warnings[0], /do not team_flow_repair reset_review/)
+  assert.ok(actions.some((a) => /Reviewers not spawned yet \(W1→rev-1\).*do not team_flow_repair reset_review/.test(a)), actions.join('\n'))
+  assert.ok(!actions.some((a) => a.includes('use team_flow_repair {action:"reset_review"')), 'no reset_review suggestion for a reviewer lazy staffing will spawn')
+})
+
+test('lazyStaffing off: report keeps the spawn instruction and next_actions keeps the reset_review escape hatch', async () => {
+  const { report, actions } = await reportWithAbsentReviewer({ lazyStaffing: false })
+  assert.equal(report.sync_warnings.length, 1)
+  assert.match(report.sync_warnings[0], /reviewer "rev-1" is not in the roster; spawn it with the reviewer prompt/)
+  assert.ok(!actions.some((a) => a.includes('Reviewers not spawned yet')))
+  assert.ok(actions.some((a) => a.includes('use team_flow_repair {action:"reset_review"')))
+})
+
+test('reviewerAutoSpawns mirrors the orchestrator gates', () => {
+  assert.equal(W.reviewerAutoSpawns({ lazyStaffing: true }), true)
+  assert.equal(W.reviewerAutoSpawns({ lazyStaffing: false }), false)
+  assert.equal(W.reviewerAutoSpawns({ lazyStaffing: true, autoOrchestrate: false }), false)
+  assert.equal(W.reviewerAutoSpawns({ lazyStaffing: true, autoWakeReviewers: false }), false)
+  assert.equal(W.reviewerAutoSpawns(undefined), false)
+})
+
+test('partitionPendingReviewers keeps an item resettable only for reviewers already in the roster', () => {
+  const item = { id: 'W1', status: W.ITEM_STATUS.IN_REVIEW, reviews: [{ reviewer: 'reviewer-1', status: 'pending' }, { reviewer: 'reviewer-2', status: 'pending' }] }
+  const members = [{ name: 'lead' }, { name: 'reviewer-1' }]
+  const lazy = W.partitionPendingReviewers([item], members, { lazyStaffing: true })
+  assert.match(lazy.hint, /^Reviewers not spawned yet \(W1→reviewer-2\)/)
+  assert.deepEqual(lazy.stuck.map((i) => i.id), ['W1'], 'reviewer-1 is live, so the reset escape hatch stays')
+  const allMissing = W.partitionPendingReviewers([item], [{ name: 'lead' }], { lazyStaffing: true })
+  assert.deepEqual(allMissing.stuck, [])
+  assert.match(allMissing.hint, /W1→reviewer-1\/reviewer-2/)
+  assert.equal(W.partitionPendingReviewers([item], [], { lazyStaffing: true }).hint, null, 'unknown roster: no lazy claim')
+  assert.equal(W.partitionPendingReviewers([item], members, { lazyStaffing: false }).hint, null)
+})
