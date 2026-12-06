@@ -1,0 +1,11 @@
+# P8 control overlay — S 组（单 agent）：关闭团队运行时与 agent-team-workflow 插件，
+# 同一模型、DSH 默认推理强度（不设 thinking 路由）。Protocol: docs/evidence/live-p6/README.md §8.
+- id: agent-default-model
+  config:
+    provider: magpie
+    model: mistral/deepseek-v4-1-flash-1017
+- id: agent-team
+  config:
+    defaultEnabled: false
+    maxTasks: 64
+- { id: agent-team-workflow, disabled: true }

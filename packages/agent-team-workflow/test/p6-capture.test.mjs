@@ -41,6 +41,8 @@ const META_KEYS = [
   'usageCoverageComplete',
   'notes',
   'checks',
+  'reasoningEffort',
+  'judgePassed',
 ]
 
 async function git(cwd, args) {
@@ -300,6 +302,8 @@ test('buildMeta follows the README template and keeps unknown values null', () =
   assert.equal(meta.usageCoverageComplete, true)
   assert.equal(meta.notes, null)
   assert.deepEqual(meta.checks, [{ name: 'x', expected: true, observed: true, ok: true }])
+  assert.equal(meta.reasoningEffort, null, 'no resolvedEffort recorded in the routing snapshot')
+  assert.equal(meta.judgePassed, null, 'not judged')
 
   const unknown = buildMeta({ options: { ...options, label: 'a-1', arm: 'a' }, state: { phase: 'executing' }, now: NOW })
   assert.equal(unknown.startedAt, null)

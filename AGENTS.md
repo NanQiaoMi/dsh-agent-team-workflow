@@ -22,8 +22,8 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
     │   │   ├── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, large-board snapshot size, efficiency timeline bounds & recorded-board snapshot size, board webview render element count (incl. grouped history), transcript tail-scan & git-graph subprocess bench (--check)
     │   │   ├── client-harness.mjs     # Zero-deps React hook stub that mounts client.js under Node for the render bench, with extra route bodies & click() (docs/45 P-b, W5-b)
-    │   │   └── summarize-ab-runs.mjs  # Real DSH Live Run A/B summarizer (before/after state.json → median/min–max, ADR-008; rejects partial token capture, ADR-026)
-    │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, external-review.mjs, import-history.mjs, p6-capture.mjs, scan-devkit.mjs)
+    │   │   └── summarize-ab-runs.mjs  # Real DSH Live Run A/B summarizer (before/after state.json or solo.json → median/min–max, ADR-008; rejects partial token capture, ADR-026; hidden-judge row, ADR-051)
+    │   ├── bin/                    # CLI helpers (agent-team-dev.mjs, external-review.mjs, import-history.mjs, p6-capture.mjs, p6-judge.mjs hidden acceptance judge, p6-solo-source.mjs solo-arm session-cache reader, scan-devkit.mjs)
     │   ├── lib/
     │   │   ├── config.js           # Thin barrel facade aggregating lib/config/*.js
     │   │   ├── config/             # defaults (reversible feature switches), presets (= built-in settings-only templates, ADR-043), readers, resolve (settings + frozen run subset)
@@ -77,7 +77,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── member-role.js      # Single effective-role resolver (policy, tool matrix, thinking routing; ADR-027)
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 53 Node test suites (*.test.mjs)
+    │   └── test/                   # 55 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
@@ -123,7 +123,7 @@ cd packages/agent-team-workflow && node bench/check-architecture.mjs --check
 cd packages/agent-team-workflow && node --test test/*.test.mjs
 ```
 
-Live DSH A/B evidence is a separate evidence class and is not a CI gate: `node bench/summarize-ab-runs.mjs --before <dir> --after <dir>` summarizes real `state.json` runs (see `docs/evidence/live-v26/README.md`). Never commit hand-written or predicted numbers.
+Live DSH A/B evidence is a separate evidence class and is not a CI gate: `node bench/summarize-ab-runs.mjs --before <dir> --after <dir>` summarizes real `state.json` runs and solo-arm `solo.json` records, with any sibling hidden-judge `judge.json` (see `docs/evidence/live-v26/README.md` and `docs/evidence/live-p6/README.md` §8, ADR-051). Never commit hand-written or predicted numbers.
 
 ---
 

@@ -1,0 +1,14 @@
+这是一次固定协议的对照采集运行（单 agent 组）。请你一个人直接完成下面的任务，不要创建团队、不要启动子代理；完成后自己运行测试确认通过，再结束。
+
+objective: 在一个 Node.js ESM 小项目中完成三个工作项：1) 修复 src/normalize.js 中空数组输入导致除零的 bug，并补一个失败优先的测试；2) 新增 src/summarize.js 的 summarizeCounts(items)（按 key 计数），附带单元测试；3) 更新 README 的 API 小节，说明两个函数的行为。所有改动必须通过 node --test test/*.test.mjs。
+
+acceptance_criteria:
+- node --test test/*.test.mjs 全部通过
+- average([]) 返回 0 而不是 NaN
+- summarizeCounts(['a','b','a']) 返回 { a: 2, b: 1 }
+- README 包含 API 小节，并说明 average/normalizeCounts/summarizeCounts
+
+constraints:
+- 只修改以下文件：src/normalize.js、test/normalize.test.mjs、src/summarize.js、test/summarize.test.mjs、README.md
+- 不新增第三方依赖
+- 不需要 git commit；改动留在工作区即可
