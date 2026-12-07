@@ -49,23 +49,28 @@ node evals/swebench/run-eval.mjs \
 ### 方案 A：Modal 云端官方裁判（免装 Docker，推荐）
 
 ```bash
-uvx modal setup
-uvx --from swebench python -m swebench.harness.run_evaluation \
-  --dataset_name princeton-nlp/SWE-bench_Verified \
-  --predictions_path evals/swebench/results/run-v1/predictions-s.jsonl \
-  --modal true --run_id dsh-swebench-s
+# 首次登录（Intel x86_64 Mac 需固定 --python 3.12 与 cbor2<6，有代理时加 api-proxy-support）
+uvx --python 3.12 --with "modal[api-proxy-support]" --with "cbor2<6" modal setup
 
-uvx --from swebench python -m swebench.harness.run_evaluation \
-  --dataset_name princeton-nlp/SWE-bench_Verified \
-  --predictions_path evals/swebench/results/run-v1/predictions-c.jsonl \
-  --modal true --run_id dsh-swebench-c
+# 使用官方 SWE-bench 镜像 + eval_script + get_eval_report 在 Modal Sandbox 打分
+uvx --python 3.12 --from swebench --with "modal[api-proxy-support]" --with "cbor2<6" \
+  python evals/swebench/grade-modal.py \
+  --predictions evals/swebench/results/run-v1/predictions-s.jsonl \
+  --run-id dsh-swebench-s \
+  --out evals/swebench/results/run-v1/judge-s.json
+
+uvx --python 3.12 --from swebench --with "modal[api-proxy-support]" --with "cbor2<6" \
+  python evals/swebench/grade-modal.py \
+  --predictions evals/swebench/results/run-v1/predictions-c.jsonl \
+  --run-id dsh-swebench-c \
+  --out evals/swebench/results/run-v1/judge-c.json
 ```
 
 ### 方案 B：本地 Docker
 
 ```bash
-uvx --from swebench python -m swebench.harness.run_evaluation \
-  --dataset_name princeton-nlp/SWE-bench_Verified \
+uvx --python 3.12 --from swebench --with "cbor2<6" python -m swebench.harness.run_evaluation \
+  --dataset_name SWE-bench/SWE-bench_Verified \
   --predictions_path evals/swebench/results/run-v1/predictions-c.jsonl \
   --max_workers 2 --run_id dsh-swebench-c
 ```
@@ -75,7 +80,7 @@ uvx --from swebench python -m swebench.harness.run_evaluation \
 ```bash
 node evals/swebench/summarize.mjs \
   --results-dir evals/swebench/results/run-v1 \
-  --judge-s <dsh-swebench-s.json> \
-  --judge-c <dsh-swebench-c.json> \
+  --judge-s evals/swebench/results/run-v1/judge-s.json \
+  --judge-c evals/swebench/results/run-v1/judge-c.json \
   --out evals/swebench/results/run-v1/summary.md
 ```

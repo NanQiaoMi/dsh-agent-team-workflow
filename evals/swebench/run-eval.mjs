@@ -86,8 +86,28 @@ async function ensureMirror(repo, workdirRoot) {
   const mirrorDir = path.join(mirrorsDir, `${repo.replace(/\//g, '__')}.git`)
   if (!fsSync.existsSync(mirrorDir)) {
     const url = `https://github.com/${repo}.git`
-    console.log(`[mirror] cloning ${url} -> ${mirrorDir}`)
-    await git(['clone', '--mirror', url, mirrorDir])
+    let lastErr = null
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      console.log(`[mirror] cloning ${url} -> ${mirrorDir} (attempt ${attempt}/3)`)
+      await fs.rm(mirrorDir, { recursive: true, force: true })
+      try {
+        await git([
+          '-c',
+          'http.version=HTTP/1.1',
+          '-c',
+          'http.postBuffer=524288000',
+          'clone',
+          '--mirror',
+          url,
+          mirrorDir,
+        ])
+        return mirrorDir
+      } catch (err) {
+        lastErr = err
+        console.error(`[mirror] attempt ${attempt} failed: ${err.message}`)
+      }
+    }
+    throw lastErr
   }
   return mirrorDir
 }
@@ -252,7 +272,8 @@ async function extractPatch(taskWorkdir, baseCommit, stateObj) {
       await fs.copyFile(baseIndex, tmpIndex)
     }
     const env = { ...process.env, GIT_INDEX_FILE: tmpIndex }
-    await git(['add', '-A', '--', '.', ':!.agentteam', ':!.agentteam/**'], { cwd: taskWorkdir, env })
+    await git(['add', '-A'], { cwd: taskWorkdir, env })
+    await git(['reset', '-q', '--', '.agentteam'], { cwd: taskWorkdir, env }).catch(() => {})
     const { stdout } = await git(
       ['diff', '--cached', baseCommit, '--', '.', ':!.agentteam', ':!.agentteam/**'],
       { cwd: taskWorkdir, env },
