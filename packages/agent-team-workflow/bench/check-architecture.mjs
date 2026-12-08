@@ -4,10 +4,12 @@
  *
  * Enforces:
  *   1. Zero external runtime `dependencies` in all three workspace packages.
- *   2. Strictly acyclic relative ESM import graph inside `packages/agent-team-workflow/lib/`.
- *   3. Line-count budgets for thin barrel facades (`<= 120` lines) and domain modules.
+ *   2. Strictly acyclic relative ESM import graphs inside `packages/agent-team-workflow/lib/`
+ *      and `packages/dsh-git-graph/lib/`.
+ *   3. Line-count budgets for thin barrel facades (`<= 120` lines) and domain modules (`<= 750` lines)
+ *      across both `packages/agent-team-workflow/lib/` and `packages/dsh-git-graph/lib/`.
  *   4. Webview bundle sizes (`client.js`), reported as info only (docs/45 H4).
- *   5. Sibling package library module sizes (`packages/dsh-git-graph/lib/*.js`), reported as info only (docs/47 H3).
+ *   5. Sibling package library module sizes (`packages/dsh-git-graph/lib/`), reported as info lines.
  *
  * Usage: node bench/check-architecture.mjs [--check]
  */
@@ -21,6 +23,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = path.resolve(__dirname, '..')
 const REPO_ROOT = path.resolve(PKG_ROOT, '..', '..')
 const LIB_ROOT = path.join(PKG_ROOT, 'lib')
+const GIT_GRAPH_LIB_ROOT = path.join(REPO_ROOT, 'packages/dsh-git-graph/lib')
 
 const PACKAGE_JSONS = [
   'packages/agent-team-workflow/package.json',
@@ -37,6 +40,7 @@ const BARREL_FACADES = new Set([
   'lib/protocol.js',
   'lib/devkit.js',
 ])
+const CROSS_PKG_BARRELS = new Set(['packages/dsh-git-graph/lib/git-engine.js'])
 
 const BARREL_BUDGET = 120
 // v2.6 PR-9A: every domain module is <= 750 lines, with no per-file exemptions.
@@ -79,7 +83,7 @@ function extractRelativeImports(source, filePath, knownFiles) {
   return [...new Set(imports)].sort()
 }
 
-function findImportCycles(files) {
+function findImportCycles(files, relRoot = PKG_ROOT) {
   const knownFiles = new Set(files)
   const graph = new Map()
   for (const file of files) {
@@ -98,7 +102,7 @@ function findImportCycles(files) {
       const state = color.get(next) ?? 0
       if (state === 1) {
         const startIdx = stack.indexOf(next)
-        cycles.push(stack.slice(startIdx).concat(next).map((p) => toPosixRel(PKG_ROOT, p)))
+        cycles.push(stack.slice(startIdx).concat(next).map((p) => toPosixRel(relRoot, p)))
       } else if (state === 0) {
         dfs(next)
       }
@@ -130,14 +134,24 @@ for (const relPkg of PACKAGE_JSONS) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} deps:${relPkg.padEnd(44)} ${depKeys.length} external deps`)
 }
 
-// 2. Acyclic ESM import graph under lib/
+// 2. Acyclic ESM import graphs under lib/ and packages/dsh-git-graph/lib/
 const libFiles = listJsFiles(LIB_ROOT)
-const { graph, cycles } = findImportCycles(libFiles)
+const { graph, cycles } = findImportCycles(libFiles, PKG_ROOT)
 const edgeCount = [...graph.values()].reduce((sum, list) => sum + list.length, 0)
 const acyclicOk = cycles.length === 0
 if (!acyclicOk) failed = true
 console.log(`${acyclicOk ? 'ok  ' : 'FAIL'} graph:lib/**/*.js${' '.repeat(35)} ${libFiles.length} modules, ${edgeCount} edges, ${cycles.length} cycles`)
 for (const cycle of cycles) {
+  console.error(`  cycle: ${cycle.join(' -> ')}`)
+}
+
+const gitGraphFiles = fs.existsSync(GIT_GRAPH_LIB_ROOT) ? listJsFiles(GIT_GRAPH_LIB_ROOT) : []
+const { graph: gitGraphDag, cycles: gitGraphCycles } = findImportCycles(gitGraphFiles, REPO_ROOT)
+const gitGraphEdgeCount = [...gitGraphDag.values()].reduce((sum, list) => sum + list.length, 0)
+const gitGraphAcyclicOk = gitGraphCycles.length === 0
+if (!gitGraphAcyclicOk) failed = true
+console.log(`${gitGraphAcyclicOk ? 'ok  ' : 'FAIL'} ${'graph:dsh-git-graph/lib/**/*.js'.padEnd(52)} ${gitGraphFiles.length} modules, ${gitGraphEdgeCount} edges, ${gitGraphCycles.length} cycles`)
+for (const cycle of gitGraphCycles) {
   console.error(`  cycle: ${cycle.join(' -> ')}`)
 }
 
@@ -152,6 +166,16 @@ for (const file of libFiles) {
   if (!ok) failed = true
   const tag = BARREL_FACADES.has(rel) ? 'barrel' : 'module'
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${tag}:${rel.padEnd(42)} ${String(lines).padStart(5)} lines  (budget ${budget})`)
+}
+for (const file of gitGraphFiles) {
+  const rel = toPosixRel(REPO_ROOT, file)
+  const lines = countLines(fs.readFileSync(file, 'utf8'))
+  const isBarrel = CROSS_PKG_BARRELS.has(rel)
+  const budget = isBarrel ? BARREL_BUDGET : DEFAULT_MODULE_BUDGET
+  const ok = lines <= budget
+  if (!ok) failed = true
+  const tag = isBarrel ? 'barrel' : 'module'
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${tag}:${rel.padEnd(46)} ${String(lines).padStart(5)} lines  (budget ${budget})`)
 }
 
 // 4. Webview bundle sizes (info only: no budget until docs/45 P-b sets one)
