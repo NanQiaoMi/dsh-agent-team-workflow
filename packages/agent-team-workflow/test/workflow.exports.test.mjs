@@ -145,9 +145,12 @@ test('lib/workflow/ submodules stay within line budgets and remain strictly acyc
     'collaboration.js',
     'constants.js',
     'external-review.js',
+    'gates.js',
+    'next-actions.js',
     'plan.js',
     'review.js',
     'status-and-gates.js',
+    'status.js',
     'template.js',
   ])
 
