@@ -10,6 +10,7 @@
  * - `worktreeHeadReader`: workspace-bound worktree HEAD SHA reader
  */
 
+import path from 'node:path'
 import * as G from './git.js'
 import * as W from './workflow.js'
 import {
@@ -231,4 +232,48 @@ export async function getWorktreeDiffSummary({ cwd, state, item, maxLines = 120,
  */
 export function worktreeHeadReader(cwd) {
   return (item) => readWorktreeHeadSha(item, cwd)
+}
+
+/**
+ * Detect edits modified in the main checkout (`cwd`) when an item has an
+ * isolated worktree whose branch still has 0 commits (`wtHead === worktreeBaseSha`).
+ * Performs 0 git calls on `cwd` once the worktree branch has moved past `worktreeBaseSha`.
+ *
+ * @param options - `{ cwd, item, reportedFiles }`
+ * @returns `Promise<string[]>` normalized main-checkout dirty paths matching `reportedFiles` or `item.writeScopes`.
+ */
+export async function findMisplacedMainCheckoutFiles({ cwd, item, reportedFiles = [] } = {}) {
+  const wtPath = item?.git?.worktreePath
+  const baseSha = item?.git?.worktreeBaseSha
+  if (
+    typeof cwd !== 'string' || cwd.trim().length === 0 ||
+    typeof wtPath !== 'string' || wtPath.trim().length === 0 ||
+    typeof baseSha !== 'string' || baseSha.trim().length === 0 ||
+    !Array.isArray(reportedFiles) || reportedFiles.length === 0
+  ) {
+    return []
+  }
+  const normalizedReported = reportedFiles
+    .map((rf) => W.normalizePath(rf))
+    .filter((rf) => rf.length > 0)
+  if (normalizedReported.length === 0) return []
+  if (path.resolve(wtPath) === path.resolve(cwd)) return []
+
+  const wtHead = await readWorktreeHeadSha(item, cwd)
+  if (!wtHead || wtHead !== baseSha) return []
+
+  const rootDirty = await listDirtyWorktreeFiles(cwd)
+  if (rootDirty.length === 0) return []
+
+  const writeScopes = (item.writeScopes ?? []).filter((s) => typeof s === 'string' && s.trim().length > 0)
+  return rootDirty
+    .map((entry) => W.normalizePath(entry))
+    .filter(
+      (dirty) =>
+        dirty.length > 0 &&
+        (
+          normalizedReported.some((rf) => W.pathInScope(dirty, rf) || W.pathInScope(rf, dirty)) ||
+          writeScopes.some((s) => W.pathInScope(dirty, s))
+        ),
+    )
 }

@@ -138,6 +138,21 @@ export function scopeGuardReason(exec, roster, store, settings) {
     if (workspacePath === null) {
       return `tool "${toolName}" is blocked: "${raw}" escapes the Team working directory`
     }
+    if (worktreeItems.length > 0 && worktreeItems.length === ids.length) {
+      const absTarget = resolve(cwd, workspacePath)
+      const rootAbs = resolve(cwd)
+      const targetsOtherWorktree = (Array.isArray(state?.items) ? state.items : []).some(
+        (item) =>
+          typeof item?.git?.worktreePath === 'string' &&
+          item.git.worktreePath.length > 0 &&
+          resolve(item.git.worktreePath) !== rootAbs &&
+          toWorkspacePath(item.git.worktreePath, absTarget) !== null,
+      )
+      if (targetsOtherWorktree) {
+        return `tool "${toolName}" is blocked: "${workspacePath}" is outside the declared write scope of ${ids.join(', ')} (${scopes.join(', ')})`
+      }
+      return `tool "${toolName}" is blocked: "${workspacePath}" targets the main checkout instead of ${worktreeItems[0].id}'s isolated worktree (${worktreeItems[0].worktreePath})`
+    }
     if (!scopes.some((scope) => pathInScope(workspacePath, scope))) {
       return `tool "${toolName}" is blocked: "${workspacePath}" is outside the declared write scope of ${ids.join(', ')} (${scopes.join(', ')})`
     }

@@ -364,7 +364,7 @@ export async function gitMerge(input = {}) {
           const match = /\[[^\]]*\s([0-9a-f]{7,40})\]\s/.exec(committed.stdout ?? '')
           if (match !== null) squashSha = match[1]
         } else {
-          result = { ...committed, stderr: committed.stderr || committed.stdout }
+          result = { ...committed, stderr: [committed.stderr, committed.stdout].filter(Boolean).join('\n') }
         }
       }
     } else if (method === 'ff-only') {
