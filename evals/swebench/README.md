@@ -19,9 +19,10 @@ node evals/swebench/select-subset.mjs
 
 ## 2. 实验组与 Overlay 配置说明
 
-- **Arm S（`overlays/arm-s-solo.yml`）**：单 agent 对照组（遵循 ADR-051 配置对等原则），禁用 `agent-team` 与 `agent-team-workflow`，并锁定与 Arm C/P 相同的 `provider` / `model`。`run-eval.mjs` 会传入 `--patch overlays/arm-s-solo.yml` 并在 `meta.json` 记录 `provider`、`model`、`overlay`。
-- **Arm C（`overlays/arm-c-default.yml`）**：当前 `main` 默认配置（ADR-048）。由于 SWE-bench Verified 跨多个异构 Python 仓库，默认 `gitVerifyCommands: []`。**注意**：当 `gitVerifyCommands: []` 时宿主验证不会执行，因此依赖 host verify 的开关（如 `autoApproveLowRisk`、`earlyDownstreamStart`、`reviewReuseHostVerify`、`verifyCache`、`hostVerifyOnReport`）在未配置仓库级测试命令时处于惰性状态，不会触发自动放行或下游提前开工。
-- **Arm P（`overlays/arm-p-fastpath.yml`）**：`fastPath: true` 以宿主验证替代同行评审，`team_flow_plan` 强制要求 `hostVerifyOnReport: true` 且 `gitVerifyCommands` **非空**（按仓库/任务配置可执行测试命令）。在未填写 `gitVerifyCommands` 时，`run-eval.mjs` 会在启动前直接快速失败并给出明确提示。
+- **Arm S（`overlays/arm-s-solo.yml`）**：单 agent 对照组（遵循 ADR-051 配置对等原则），禁用 `agent-team` 与 `agent-team-workflow`，并锁定与 Arm C / C+ / P 相同的 `provider` / `model`。`run-eval.mjs` 会传入 `--patch overlays/arm-s-solo.yml` 并在 `meta.json` 记录 `provider`、`model`、`overlay`。
+- **Arm C（`overlays/arm-c-default.yml`）**：当前 `main` ADR-048 基线对照组，显式关闭 v2.9 探测与超时开关（`autoDiscoverVerifyCommands: false`、`activeStallTimeoutSeconds: 0`、`lazySpawnTimeoutSeconds: 0`、`persistLiveUsage: true`）。当 `gitVerifyCommands: []` 时宿主验证不会执行，因此依赖 host verify 的开关（如 `autoApproveLowRisk`、`earlyDownstreamStart`、`reviewReuseHostVerify`、`verifyCache`、`hostVerifyOnReport`）在未配置仓库级测试命令时处于惰性状态。
+- **Arm C+（`c2`，`overlays/arm-c-plus.yml`，CLI 别名 `c+` / `c-plus`）**：Track E1 实验组，除开启 v2.9 自动验证发现与长耗时韧性开关外（`autoDiscoverVerifyCommands: true`、`persistLiveUsage: true`、`activeStallTimeoutSeconds: 420`、`lazySpawnTimeoutSeconds: 60`），其余配置与 `arm-c-default.yml` 完全一致（`fastPath: false`、`earlyDownstreamStart: true`、`autoApproveLowRisk: true`、`reviewerFanout: 2`）。
+- **Arm P（`overlays/arm-p-fastpath.yml`）**：`fastPath: true` 以宿主验证替代同行评审，`team_flow_plan` 强制要求 `hostVerifyOnReport: true` 且 `gitVerifyCommands` 非空或开启 `autoDiscoverVerifyCommands: true`（ADR-055）。默认配置已启用 `autoDiscoverVerifyCommands: true`、`persistLiveUsage: true`、`activeStallTimeoutSeconds: 420`、`lazySpawnTimeoutSeconds: 60`，在计划阶段按白名单自动发现 Python 测试命令（若未发现安全 runner 仍 fail-closed）；仅当两者皆空/关闭或 `hostVerifyOnReport: false` 时，`run-eval.mjs` 才会在启动前快速失败。
 
 ## 3. 运行实测（支持交替轮换与断点续跑）
 
@@ -43,14 +44,13 @@ node evals/swebench/run-eval.mjs \
   --out-dir evals/swebench/results/run-v1
 ```
 
-可选：在为目标仓库/任务配置非空 `gitVerifyCommands` 后，于 Tier 2 简单题加测 Arm P（`fastPath: true`）：
+Track E1 实测 Arm P（`fastPath: true` + 自动验证发现）与 Arm C+（`c2`，支持 `--arms p,c2` 及别名 `c+` / `c-plus`）：
 
 ```bash
-# 需先在 overlays/arm-p-fastpath.yml 中配置适用于目标仓库的 gitVerifyCommands
 node evals/swebench/run-eval.mjs \
   --subset evals/swebench/subset-v1.json \
-  --arms p --tier 2 --timeout-min 20 --resume \
-  --out-dir evals/swebench/results/run-v1
+  --arms p,c2 --interleave --timeout-min 20 --resume \
+  --out-dir evals/swebench/results/run-v29-e1
 ```
 
 ## 4. 官方裁判打分
@@ -74,6 +74,8 @@ uvx --python 3.12 --from swebench --with "modal[api-proxy-support]" --with "cbor
   --predictions evals/swebench/results/run-v1/predictions-c.jsonl \
   --run-id dsh-swebench-c \
   --out evals/swebench/results/run-v1/judge-c.json
+
+# Track E1（Arm C+ / Arm P）同理传入 predictions-c2.jsonl / predictions-p.jsonl
 ```
 
 ### 方案 B：本地 Docker
@@ -93,6 +95,13 @@ node evals/swebench/summarize.mjs \
   --judge-s evals/swebench/results/run-v1/judge-s.json \
   --judge-c evals/swebench/results/run-v1/judge-c.json \
   --out evals/swebench/results/run-v1/summary.md
+
+# Track E1 含 Arm C+ 与 Arm P 时，附加 --judge-c2（或别名 --judge-c-plus）与 --judge-p
+node evals/swebench/summarize.mjs \
+  --results-dir evals/swebench/results/run-v29-e1 \
+  --judge-c2 evals/swebench/results/run-v29-e1/judge-c2.json \
+  --judge-p evals/swebench/results/run-v29-e1/judge-p.json \
+  --out evals/swebench/results/run-v29-e1/summary.md
 ```
 
 ## 6. 单元测试

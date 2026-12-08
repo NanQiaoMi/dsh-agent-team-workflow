@@ -8,6 +8,9 @@ import { promisify } from 'node:util'
 
 import {
   parseArgs as parseRunArgs,
+  normalizeArmId,
+  isTeamArm,
+  overlayPathForArm,
   parseOverlayYaml,
   validateArmOverlays,
   dshArgsForArm,
@@ -22,6 +25,8 @@ import {
   parseJudgeReport,
   computeStats,
   renderArmRow,
+  armDisplayLabel,
+  buildSummaryMarkdown,
 } from '../summarize.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -324,29 +329,163 @@ test('summarizeTeamState extracts member/stall-nudge, active-stall-warning, and 
   assert.equal(summary.phase, 'finalized')
   assert.equal(summary.usageCoverageComplete, true)
   assert.equal(summary.totalTokens, 3600)
+  assert.equal(summary.partialTotalTokens, null)
   assert.equal(summary.itemCount, 2)
   assert.equal(summary.reworkRounds, 3)
   assert.equal(summary.stallNudges, 3)
   assert.equal(summary.modelCalls, 10)
+  assert.equal(summary.verifyCommandsSource, null)
+  assert.deepEqual(summary.resolvedVerifyCommands, [])
+  assert.equal(summary.lazySpawnEvents, 0)
+  assert.equal(summary.mergeConflicts, 0)
+  assert.equal(summary.autoApprovedItems, 0)
 })
 
-test('Arm S uses overlays/arm-s-solo.yml with config parity and Arm P fails early when gitVerifyCommands is empty', async () => {
+test('summarizeTeamState records partialTotalTokens on incomplete coverage and extracts v2.9 diagnostics', () => {
+  const nullSummary = summarizeTeamState(null)
+  assert.deepEqual(nullSummary, {
+    phase: null,
+    usageCoverageComplete: false,
+    totalTokens: null,
+    partialTotalTokens: null,
+    usageTotals: null,
+    itemCount: null,
+    reworkRounds: null,
+    stallNudges: null,
+    modelCalls: null,
+    verifyCommandsSource: null,
+    resolvedVerifyCommands: [],
+    lazySpawnEvents: 0,
+    mergeConflicts: 0,
+    autoApprovedItems: 0,
+  })
+
+  const interrupted = {
+    phase: 'executing',
+    settings: {
+      verifyCommandsSource: 'auto-discovered',
+      gitVerifyCommands: ['pytest -q'],
+    },
+    usage: {
+      coverage: { complete: false },
+      totals: { uncachedInputTokens: 1200, outputTokens: 300, cacheReadTokens: 4000, cacheWriteTokens: 500 },
+    },
+    items: [
+      { id: 'T1', approvedBy: 'host:auto-low-risk', reviews: [] },
+      { id: 'T2', approvedBy: 'host:fast-path', reviews: [] },
+      { id: 'T3', approvedBy: 'review', reviews: [] },
+    ],
+    events: [
+      { type: 'member/lazy-spawn-retry' },
+      { type: 'member/lazy-spawn-timeout' },
+      { type: 'git/worktree-merge-conflict' },
+      { type: 'git/worktree-merge-conflict' },
+      { type: 'member/active-stall-warning' },
+    ],
+  }
+  const s = summarizeTeamState(interrupted)
+  assert.equal(s.usageCoverageComplete, false)
+  assert.equal(s.totalTokens, null)
+  assert.equal(s.partialTotalTokens, 6000)
+  assert.equal(s.verifyCommandsSource, 'auto-discovered')
+  assert.deepEqual(s.resolvedVerifyCommands, ['pytest -q'])
+  assert.equal(s.lazySpawnEvents, 2)
+  assert.equal(s.mergeConflicts, 2)
+  assert.equal(s.autoApprovedItems, 2)
+  assert.equal(s.stallNudges, 1)
+
+  const zeroTotals = summarizeTeamState({
+    phase: 'planned',
+    usage: { coverage: { complete: false }, totals: { uncachedInputTokens: 0, outputTokens: 0 } },
+  })
+  assert.equal(zeroTotals.totalTokens, null)
+  assert.equal(zeroTotals.partialTotalTokens, null)
+
+  const nonFiniteTotals = summarizeTeamState({
+    phase: 'planned',
+    usage: { coverage: { complete: false }, totals: { uncachedInputTokens: Number.NaN, outputTokens: 50 } },
+  })
+  assert.equal(nonFiniteTotals.partialTotalTokens, null)
+})
+
+test('normalizeArmId and isTeamArm handle s, c, c2 aliases, and p consistently', () => {
+  assert.equal(normalizeArmId('s'), 's')
+  assert.equal(normalizeArmId('c'), 'c')
+  assert.equal(normalizeArmId('c2'), 'c2')
+  assert.equal(normalizeArmId(' C+ '), 'c2')
+  assert.equal(normalizeArmId('c-plus'), 'c2')
+  assert.equal(normalizeArmId('p'), 'p')
+
+  assert.equal(isTeamArm('s'), false)
+  assert.equal(isTeamArm('c'), true)
+  assert.equal(isTeamArm('c2'), true)
+  assert.equal(isTeamArm('p'), true)
+
+  assert.match(overlayPathForArm('c2'), /overlays\/arm-c-plus\.yml$/)
+  assert.match(overlayPathForArm('c+'), /overlays\/arm-c-plus\.yml$/)
+  const c2Args = dshArgsForArm('c2')
+  assert.equal(c2Args[c2Args.indexOf('--profile') + 1], 'headless-team')
+  assert.match(c2Args[c2Args.indexOf('--patch') + 1], /overlays\/arm-c-plus\.yml$/)
+})
+
+test('Arm S uses overlays/arm-s-solo.yml with config parity, v2.9 overlays pass validation, and Arm P fails early when neither gitVerifyCommands nor autoDiscoverVerifyCommands is enabled', async () => {
   const sArgs = dshArgsForArm('s')
   const patchIdx = sArgs.indexOf('--patch')
   assert.notEqual(patchIdx, -1)
   assert.match(sArgs[patchIdx + 1], /overlays\/arm-s-solo\.yml$/)
 
-  const scOverlays = await validateArmOverlays(['s', 'c'])
-  assert.equal(scOverlays.s.provider, scOverlays.c.provider)
-  assert.equal(scOverlays.s.model, scOverlays.c.model)
-  assert.ok(scOverlays.s.provider)
-  assert.ok(scOverlays.s.model)
+  const overlays = await validateArmOverlays(['s', 'c', 'c2', 'p'])
+  assert.equal(overlays.s.provider, overlays.c.provider)
+  assert.equal(overlays.s.model, overlays.c.model)
+  assert.equal(overlays.c2.provider, overlays.c.provider)
+  assert.equal(overlays.c2.model, overlays.c.model)
+  assert.equal(overlays.p.provider, overlays.c.provider)
+  assert.equal(overlays.p.model, overlays.c.model)
+  assert.ok(overlays.s.provider)
+  assert.ok(overlays.s.model)
 
-  // Default arm-p-fastpath.yml has fastPath: true with gitVerifyCommands: [] -> must fail early
-  await assert.rejects(
-    () => validateArmOverlays(['p']),
-    /gitVerifyCommands/,
-  )
+  assert.equal(overlays.c.autoDiscoverVerifyCommands, false)
+  assert.equal(overlays.c.persistLiveUsage, true)
+  assert.equal(overlays.c.activeStallTimeoutSeconds, 0)
+  assert.equal(overlays.c.lazySpawnTimeoutSeconds, 0)
+
+  assert.equal(overlays.c2.fastPath, false)
+  assert.equal(overlays.c2.autoDiscoverVerifyCommands, true)
+  assert.equal(overlays.c2.persistLiveUsage, true)
+  assert.equal(overlays.c2.activeStallTimeoutSeconds, 420)
+  assert.equal(overlays.c2.lazySpawnTimeoutSeconds, 60)
+
+  assert.equal(overlays.p.fastPath, true)
+  assert.equal(overlays.p.hostVerifyOnReport, true)
+  assert.deepEqual(overlays.p.gitVerifyCommands, [])
+  assert.equal(overlays.p.autoDiscoverVerifyCommands, true)
+  assert.equal(overlays.p.persistLiveUsage, true)
+  assert.equal(overlays.p.activeStallTimeoutSeconds, 420)
+  assert.equal(overlays.p.lazySpawnTimeoutSeconds, 60)
+
+  // Custom Arm P overlay with fastPath: true, gitVerifyCommands: [], and autoDiscoverVerifyCommands: false -> must fail early
+  const tmp = await makeTempDir('swebench-overlay-test-')
+  try {
+    const badArmP = path.join(tmp, 'bad-arm-p.yml')
+    await fs.writeFile(badArmP, `
+- id: agent-default-model
+  config:
+    provider: magpie
+    model: mistral/deepseek-v4-1-flash-1017
+- id: agent-team-workflow
+  config:
+    hostVerifyOnReport: true
+    fastPath: true
+    gitVerifyCommands: []
+    autoDiscoverVerifyCommands: false
+`, 'utf8')
+    await assert.rejects(
+      () => validateArmOverlays(['p'], { overlayPaths: { p: badArmP } }),
+      /gitVerifyCommands|autoDiscoverVerifyCommands/,
+    )
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true })
+  }
 
   // Valid custom Arm P overlay with multiline gitVerifyCommands passes validation
   const parsedCustom = parseOverlayYaml(`
@@ -358,10 +497,18 @@ test('Arm S uses overlays/arm-s-solo.yml with config parity and Arm P fails earl
   config:
     hostVerifyOnReport: true
     fastPath: true
+    autoDiscoverVerifyCommands: false
+    persistLiveUsage: true
+    activeStallTimeoutSeconds: 420
+    lazySpawnTimeoutSeconds: 60
     gitVerifyCommands:
       - pytest -q
 `)
   assert.equal(parsedCustom.fastPath, true)
+  assert.equal(parsedCustom.autoDiscoverVerifyCommands, false)
+  assert.equal(parsedCustom.persistLiveUsage, true)
+  assert.equal(parsedCustom.activeStallTimeoutSeconds, 420)
+  assert.equal(parsedCustom.lazySpawnTimeoutSeconds, 60)
   assert.deepEqual(parsedCustom.gitVerifyCommands, ['pytest -q'])
 })
 
@@ -372,11 +519,14 @@ test('run-eval parseArgs validates --timeout-min and rejects unknown or incomple
   assert.throws(() => parseRunArgs(['--timeout-min']), /Missing value/)
   assert.throws(() => parseRunArgs(['--bogus-flag']), /Unknown argument/)
 
-  const ok = parseRunArgs(['--arms', 's,c', '--timeout-min', '15', '--tier', '2', '--limit', '3'])
-  assert.deepEqual(ok.arms, ['s', 'c'])
+  const ok = parseRunArgs(['--arms', 's,c,c+,p', '--timeout-min', '15', '--tier', '2', '--limit', '3'])
+  assert.deepEqual(ok.arms, ['s', 'c', 'c2', 'p'])
   assert.equal(ok.timeoutMin, 15)
   assert.equal(ok.tier, 2)
   assert.equal(ok.limit, 3)
+
+  const plusAlias = parseRunArgs(['--arms', 'c-plus'])
+  assert.deepEqual(plusAlias.arms, ['c2'])
 })
 
 test('summarize.mjs handles partial judge reports without silently dividing by total n and validates CLI args', () => {
@@ -436,4 +586,52 @@ test('summarize.mjs handles partial judge reports without silently dividing by t
   assert.throws(() => parseSumArgs(['--unknown']), /Unknown argument/)
   assert.throws(() => parseSumArgs(['--judge-s']), /Missing value/)
   assert.throws(() => parseSumArgs(['--judge-c', '--out', 'x.md']), /Missing value/)
+  assert.throws(() => parseSumArgs(['--judge-c2']), /Missing value/)
+  assert.throws(() => parseSumArgs(['--judge-c-plus']), /Missing value/)
+
+  const parsedC2 = parseSumArgs(['--judge-c2', 'j-c2.json'])
+  assert.equal(parsedC2.judges.c2, path.resolve('j-c2.json'))
+  const parsedCPlus = parseSumArgs(['--judge-c-plus', 'j-cplus.json'])
+  assert.equal(parsedCPlus.judges.c2, path.resolve('j-cplus.json'))
+})
+
+test('summarize.mjs renders Arm C+ (c2) rows as team arm and loads --judge-c2 / --judge-c-plus', async () => {
+  assert.equal(armDisplayLabel('s'), 'Arm S')
+  assert.equal(armDisplayLabel('c'), 'Arm C')
+  assert.equal(armDisplayLabel('c2'), 'Arm C+')
+  assert.equal(armDisplayLabel('p'), 'Arm P')
+
+  const tmp = await makeTempDir('swebench-summarize-c2-')
+  try {
+    const runDir = path.join(tmp, 'runs', 'c2', 'inst-1')
+    await fs.mkdir(runDir, { recursive: true })
+    await fs.writeFile(
+      path.join(runDir, 'meta.json'),
+      JSON.stringify({
+        instance_id: 'inst-1',
+        arm: 'c2',
+        tier: 1,
+        patchEmpty: false,
+        timedOut: false,
+        phase: 'finalized',
+        durationSec: 123.4,
+        usageCoverageComplete: true,
+        totalTokens: 50000,
+      }),
+      'utf8',
+    )
+    const judgePath = path.join(tmp, 'judge-c2.json')
+    await fs.writeFile(
+      judgePath,
+      JSON.stringify({ resolved_ids: ['inst-1'], unresolved_ids: [], error_ids: [] }),
+      'utf8',
+    )
+
+    const sumArgs = parseSumArgs(['--results-dir', tmp, '--judge-c-plus', judgePath])
+    const md = await buildSummaryMarkdown(sumArgs)
+    assert.match(md, /\| Arm C\+ \(总计\) \| 1 \| 1\/1 \(100\.0%\) \| 1\/1 \(100\.0%\) \| 1\/1 \(100\.0%\) \| 0\/1 \(0\.0%\) \| 123\.4s \(123\.4s–123\.4s\) \| 50,000 \(50,000–50,000\) \[1\/1\] \| 50,000 \|/)
+    assert.match(md, /\| Arm C\+ · Tier 1 \| 1 \| 1\/1 \(100\.0%\) \|/)
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true })
+  }
 })
