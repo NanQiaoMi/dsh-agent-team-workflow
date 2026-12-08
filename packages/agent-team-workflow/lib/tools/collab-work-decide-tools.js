@@ -23,7 +23,7 @@ export function buildDomainTools({ ctx, roster, store, refreshMemberTools, trigg
       // Only `list` is read-only; claim/release/review/handoff mutate the board.
       isConcurrencySafe: (args) => args?.action === 'list',
       description:
-        'Peer work: claim/release, review, or hand off items.',
+        'Claim/release/review/handoff item.',
       parameters: {
         type: 'object',
         properties: {
@@ -182,7 +182,7 @@ export function buildDomainTools({ ctx, roster, store, refreshMemberTools, trigg
       // Only `list` is read-only; propose/vote/withdraw mutate the board.
       isConcurrencySafe: (args) => args?.action === 'list',
       description:
-        'Peer decision: propose/vote/withdraw; Lead resolves.',
+        'Propose/vote/withdraw; Lead resolves.',
       parameters: {
         type: 'object',
         properties: {
@@ -300,7 +300,7 @@ export function buildDomainTools({ ctx, roster, store, refreshMemberTools, trigg
       // Pure read of the collaboration log: safe alongside other reads.
       isConcurrencySafe: () => true,
       description:
-        'Read inbox: channel, proposals, queue, reviews, handoffs.',
+        'Read team inbox & item.',
       parameters: {
         type: 'object',
         properties: {
