@@ -11,14 +11,24 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
 ├── .github/workflows/ci.yml        # CI matrix (Node 22 & 24, ubuntu-latest)
 ├── docs/
 │   ├── DECISIONS.md                # Architecture Decision Records (ADRs)
-│   └── 42-reliability-and-efficiency-v2.1-plan.md  # v2.1–v2.5 roadmap & delivery log
+│   ├── 42-reliability-and-efficiency-v2.1-plan.md  # v2.1–v2.5 roadmap & delivery log
+│   └── 47-v2.9-roadmap-plan.md     # v2.9 roadmap, audit & Wave 1–3 delivery log
+├── evals/
+│   └── swebench/                   # SWE-bench Verified stratified eval harness (ADR-052)
+│       ├── select-subset.mjs       # Stratified Tier-1/Tier-2 subset selector
+│       ├── subset-v1.json          # Fixed 15-task non-leaking subset metadata
+│       ├── run-eval.mjs            # Anti-leak git-archive runner & patch extractor
+│       ├── grade-modal.py          # Official swebench TestSpec Modal 1.7 grader
+│       ├── summarize.mjs           # Median/min–max & complete-coverage report generator
+│       ├── overlays/               # Arm overlays (arm-c-default, arm-p-fastpath, arm-s-solo)
+│       └── test/                   # 1 Node test suite (harness.test.mjs)
 └── packages/
     ├── agent-team-workflow/        # Core multi-agent workflow plugin (@local/dsh-agent-team-workflow)
     │   ├── index.js                # Cordis plugin entrypoint, lifecycle, tool/prompt/sandbox wiring
     │   ├── client.js               # Live dashboard webview bundle incl. efficiency, workflow & history views (grouped by template), switch-effect panel + template editor (ADR-034/035/036/037/044/050; must obey zero-require sandbox)
     │   ├── cordis.patch.yml        # Default deployment patch overrides
     │   ├── bench/
-    │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check); client.js bundle size as info
+    │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check); client.js & dsh-git-graph/lib sizes as info
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
     │   │   ├── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, large-board snapshot size, efficiency timeline bounds & recorded-board snapshot size, board webview render element count (incl. grouped history), transcript tail-scan & git-graph subprocess bench (--check)
     │   │   ├── client-harness.mjs     # Zero-deps React hook stub that mounts client.js under Node for the render bench, with extra route bodies & click() (docs/45 P-b, W5-b)
@@ -30,9 +40,9 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── store.js            # Per-team atomic JSON blackboard (<cwd>/.agentteam/) + locking, commit-time decorator, commit & run-end observers
     │   │   ├── timeline.js         # Efficiency timeline recorder: item phase stamps, member busy spans & wakes, bounded token ring, folded into the next commit (ADR-041)
     │   │   ├── workflow.js         # Thin barrel facade aggregating lib/workflow/*.js
-    │   │   ├── workflow/           # Domain workflow submodules (constants, plan, review, collaboration, external-review, status-and-gates, template)
+    │   │   ├── workflow/           # Domain workflow submodules (constants, plan, review, collaboration, external-review, status-and-gates → gates + next-actions + status, template)
     │   │   ├── orchestrator.js     # Event-driven dispatcher, stall watchdog, auto-finalize
-    │   │   ├── orchestrator/       # Pass internals: notifications, stall, dispatch, convergence, scheduler
+    │   │   ├── orchestrator/       # Pass internals: notifications, stall, dispatch, pass-guards, pass-dispatch, convergence, scheduler
     │   │   ├── dispatch-governor.js # Worker dispatch concurrency cap (maxActiveWorkers)
     │   │   ├── watchdog-scheduler.js # Earliest-deadline scheduling for pending stall nudges
     │   │   ├── exec.js             # Shared child-process runner: timeout + cooperative AbortSignal + SIGTERM/SIGKILL
@@ -41,7 +51,8 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── verify-diagnostics.js # Failure signal lines (assertions, stacks, conflict markers) under a fixed budget
     │   │   ├── host-verify.js      # Host-side verify snapshot on report + failing-command diagnostics
     │   │   ├── review-merge.js     # Post-approval worktree merge + provisioning shared by report/review tools
-    │   │   ├── worktree-manager.js # Lazy Wave 1+ worktrees, auto-commit, auto-presync (integration gate re-exported)
+    │   │   ├── worktree-manager.js # Lazy Wave 1+ worktrees, merge orchestration (integration gate & worktree-diff re-exported)
+    │   │   ├── worktree-diff.js    # Worktree diff/summary, scope-checked auto-commit, branch presync & early-start upstream merge
     │   │   ├── worktree-git.js     # Low-level git helpers shared by worktree-manager & integration-gate
     │   │   ├── integration-gate.js # Post-merge integration verification + persisted gate record
     │   │   ├── worktree-gc.js      # Orphan worktree registration prune, stale .tmp sweep, conflict wake message
@@ -70,7 +81,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── git.js              # Thin barrel facade over lib/git/*.js (repo, PR, worktree)
     │   │   ├── git/                # repo.js, pr.js, worktree.js, core.js (shared helpers)
     │   │   ├── devkit.js           # Thin barrel facade aggregating lib/devkit/*.js and lib/contract-stubs.js (ADR-053)
-    │   │   ├── devkit/             # Devkit submodules (scanner, contracts, lookup)
+    │   │   ├── devkit/             # Devkit submodules (scanner: multi-language runtime/test detection, contracts: registry/scaffolding/handoff guard, lookup)
     │   │   ├── contract-stubs.js   # Contract validation, TS/ESM mock stub generation
     │   │   ├── scope-guard.js      # Runtime write-scope enforcement
     │   │   ├── tool-guard.js       # Team role subject resolver for tool-guard-kit
@@ -78,11 +89,13 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── member-role.js      # Single effective-role resolver (policy, tool matrix, thinking routing; ADR-027)
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 59 Node test suites (*.test.mjs)
+    │   └── test/                   # 61 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
-    │   ├── lib/git-engine.js       # Porcelain v2 parser, DAG layout, snapshot/commit inspection, multi-worktree list
+    │   ├── lib/
+    │   │   ├── git-engine.js       # Porcelain v2 parser, DAG layout, snapshot/commit inspection, multi-worktree list
+    │   │   └── route.js            # Authenticated Connection route with workspace cwd boundary & ETag/304 caching
     │   └── test/                   # 5 Node test suites (*.test.mjs)
     └── tool-guard-kit/             # Reusable per-agent tool sandbox (@local/dsh-tool-guard-kit)
         ├── index.js                # Policy-driven ctx.tools.guard wrapper + audit ring buffer
