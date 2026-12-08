@@ -15,8 +15,7 @@ export function buildPlanApprovalTools({ roster, store, refreshMemberTools }) {
   return [
     {
       name: 'team_flow_plan_approval',
-      description:
-        'Plan-first workflow: owner submits item plan; Lead or peer approver approves or rejects.',
+      description: 'Item plan: owner submits; Lead/peer approves/rejects.',
       parameters: {
         type: 'object',
         properties: {
@@ -29,9 +28,8 @@ export function buildPlanApprovalTools({ roster, store, refreshMemberTools }) {
               files: { type: 'array', items: { type: 'string' } },
               risks: { type: 'array', items: { type: 'string' } },
             },
-            description: 'submit: implementation plan.',
           },
-          reason: { type: 'string', description: 'reject rationale or optional approve note.' },
+          reason: { type: 'string' },
         },
         required: ['action', 'item_id'],
         additionalProperties: false,

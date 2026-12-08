@@ -249,8 +249,7 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
     },
     {
       name: 'team_flow_review_respond',
-      description:
-        'Owner answers open findings with evidence.',
+      description: 'Owner answers findings.',
       parameters: {
         type: 'object',
         properties: {

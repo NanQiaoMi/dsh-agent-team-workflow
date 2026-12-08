@@ -37,8 +37,7 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
   return [
     {
       name: 'team_flow_report',
-      description:
-        'Owner-only. Submit the work report to start review.',
+      description: 'Owner-only. Submit work report.',
       parameters: {
         type: 'object',
         properties: {
