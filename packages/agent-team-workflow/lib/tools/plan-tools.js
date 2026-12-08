@@ -17,6 +17,7 @@ import * as W from '../workflow.js'
 import { loadWorkflowTemplate } from '../workflow-library.js'
 import { autoProvisionWorktrees } from '../worktree-manager.js'
 import { concludeTurnIfEnabled } from '../actionable.js'
+import { discoverVerifyCommands } from '../verify-discovery.js'
 import { pruneOrphanWorktrees } from '../worktree-gc.js'
 import { itemProgressFingerprint } from '../orchestrator/notifications.js'
 import {
@@ -121,6 +122,32 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
         const presetApplied = applyWorkflowPreset(runSettings(settings), normalizedItems, rawItems, args.preset)
         let effective = presetApplied.settings
         const items = presetApplied.items
+        const cwd = store.workingDir(agent)
+        const discoveryNotes = []
+        let verifyDiscovery = null
+        const configuredVerifyCommands = Array.isArray(effective.gitVerifyCommands) ? effective.gitVerifyCommands : []
+        if (configuredVerifyCommands.length > 0) {
+          effective = { ...effective, verifyCommandsSource: 'configured' }
+        } else if (effective.autoDiscoverVerifyCommands === true) {
+          verifyDiscovery = await discoverVerifyCommands(cwd)
+          if (verifyDiscovery.commands.length > 0) {
+            effective = {
+              ...effective,
+              gitVerifyCommands: [...verifyDiscovery.commands],
+              verifyCommandsSource: 'auto-discovered',
+            }
+            discoveryNotes.push(
+              `autoDiscoverVerifyCommands: discovered ${verifyDiscovery.commands.join(', ')} (${verifyDiscovery.runtime})`,
+            )
+          } else {
+            effective = { ...effective, verifyCommandsSource: 'none' }
+            discoveryNotes.push(
+              `autoDiscoverVerifyCommands: no safe verify runner discovered (${verifyDiscovery.runtime}${verifyDiscovery.reason ? `: ${verifyDiscovery.reason}` : ''}); staying fail-closed`,
+            )
+          }
+        } else {
+          effective = { ...effective, verifyCommandsSource: 'none' }
+        }
         const workflowNotes = []
         if (workflow !== null && W.isSettingsOnlyTemplate(workflow.template)) {
           // Settings-only (every built-in): tune settings and item defaults, keep items unsplit.
@@ -312,6 +339,14 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
             item.updatedAt = now
           }
           W.appendEvent(state, { at: now, type: 'run/tasks-created', actor: membership.name, detail: `${created.length} backing task(s)` })
+          if (verifyDiscovery !== null && verifyDiscovery.commands.length > 0) {
+            W.appendEvent(state, {
+              at: now,
+              type: 'run/verify-discovered',
+              actor: 'host',
+              detail: `auto-discovered (${verifyDiscovery.runtime}): ${verifyDiscovery.commands.join(', ')}`,
+            })
+          }
           await store.writeState(agent, state)
 
           // Only after the new board is durable may the archived run's tasks be
@@ -340,7 +375,6 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
         const archived = outcome.archivedPaths
 
         // Auto-provision worktrees if enabled
-        const cwd = store.workingDir(agent)
         await autoProvisionWorktrees({ cwd, state, agent, store }).catch(() => {})
         state = (await store.readState(agent)) ?? state
         const currentItems = Array.isArray(state?.items) ? state.items : items
@@ -510,7 +544,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
           open_queue: openItems.map((item) => item.id),
           reviewer_spawn: reviewerSpawn,
           preflight_warnings: preflight.warnings,
-          warnings: [...archived.map((path) => `archived previous run state to ${path}`), ...fastPathNotes, ...workflowNotes, ...validation.warnings, ...preflight.warnings],
+          warnings: [...archived.map((path) => `archived previous run state to ${path}`), ...discoveryNotes, ...fastPathNotes, ...workflowNotes, ...validation.warnings, ...preflight.warnings],
           next_actions: nextActions,
         }
       },

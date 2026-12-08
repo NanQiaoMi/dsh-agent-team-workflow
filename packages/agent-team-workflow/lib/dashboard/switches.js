@@ -14,6 +14,9 @@ import { MAX_ITEMS, isRecord, parseAt, recordList, textOf } from './shared.js'
 /** Switch states shown on the board. */
 export const SWITCH_STATES = Object.freeze(['on', 'off', 'inert', 'unknown'])
 
+/** Recorded origins of `gitVerifyCommands` for a run (ADR-055). */
+export const VERIFY_COMMAND_SOURCES = Object.freeze(['configured', 'auto-discovered', 'none', 'unknown'])
+
 /** Per-switch detail rows are capped like other board lists. */
 const MAX_ROWS = 16
 const MAX_REASONS = 6
@@ -117,8 +120,22 @@ function fanoutEffect(items, settings) {
 }
 
 /**
+ * Resolve how the run's verification commands were obtained (ADR-055).
+ * Backward compatible with pre-ADR-055 state records that omit `verifyCommandsSource`.
+ */
+function resolveVerifyCommandsSource(settings) {
+  if (!isRecord(settings)) return 'unknown'
+  const explicit = textOf(settings.verifyCommandsSource).trim()
+  if (explicit === 'configured' || explicit === 'auto-discovered' || explicit === 'none') return explicit
+  if (Array.isArray(settings.gitVerifyCommands)) {
+    return settings.gitVerifyCommands.length > 0 ? 'configured' : 'none'
+  }
+  return 'unknown'
+}
+
+/**
  * @param state - persisted run state (blackboard).
- * @returns `{ autoApproveLowRisk, earlyDownstreamStart, reviewerFanout }`, or null for an unusable state.
+ * @returns `{ verifyCommandsSource, autoApproveLowRisk, earlyDownstreamStart, reviewerFanout }`, or null for an unusable state.
  */
 export function buildSwitchEffects(state) {
   if (!isRecord(state)) return null
@@ -128,6 +145,7 @@ export function buildSwitchEffects(state) {
     .filter((raw) => textOf(raw.id).trim().length > 0)
   const byId = new Map(items.map((raw) => [textOf(raw.id), raw]))
   return {
+    verifyCommandsSource: resolveVerifyCommandsSource(settings),
     autoApproveLowRisk: autoApproveEffect(items, settings),
     earlyDownstreamStart: earlyStartEffect(items, byId, settings),
     reviewerFanout: fanoutEffect(items, settings),

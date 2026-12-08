@@ -94,6 +94,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   gitBranchPrefix: 'agentteam/',
   /** Verification commands the `verify` action runs. */
   gitVerifyCommands: [],
+  /** Discover whitelisted standard test commands at plan time when gitVerifyCommands is empty (fail-closed, ADR-055). */
+  autoDiscoverVerifyCommands: false,
   /** Verification commands executed on runBranch after all item worktrees merge and before finalization. */
   integrationVerifyCommands: [],
   /** Require item git verification to pass before the gate accepts it. */
