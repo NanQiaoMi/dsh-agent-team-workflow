@@ -6,14 +6,14 @@
 
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-import { JUDGE_ALLOWED_FILES, diffTrees, judgeRun, parseTap, teamRunRef } from '../bin/p6-judge.mjs'
+import { JUDGE_ALLOWED_FILES, diffTrees, judgeRun, listTree, parseTap, teamRunRef } from '../bin/p6-judge.mjs'
 
 const execFileAsync = promisify(execFile)
 const EVIDENCE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'docs', 'evidence', 'live-p6')
@@ -62,7 +62,7 @@ async function solve(dir) {
   await appendFile(join(dir, 'README.md'), '\n## API\n\n- average\n- normalizeCounts\n- summarizeCounts\n')
 }
 
-test('parseTap reads top-level results and treats SKIP/TODO as not passed', () => {
+test('parseTap reads top-level results, handles CRLF and treats SKIP/TODO as not passed', () => {
   const tap = [
     'TAP version 13',
     '# Subtest: a',
@@ -71,7 +71,7 @@ test('parseTap reads top-level results and treats SKIP/TODO as not passed', () =
     'not ok 2 - b',
     'ok 3 - c # SKIP not ready',
     '1..3',
-  ].join('\n')
+  ].join('\r\n')
   assert.deepEqual(parseTap(tap), [
     { name: 'a', ok: true },
     { name: 'b', ok: false },
@@ -175,5 +175,115 @@ test('teamRunRef prefers the run branch, falls back to the gate commit, else nul
     assert.equal(await teamRunRef({ git: { branch: 'agentteam/gone' }, integrationGate: { runSha: head } }, fixture), head)
     assert.equal(await teamRunRef({ git: { branch: 'agentteam/gone' } }, fixture), null)
     assert.equal(await teamRunRef({}, fixture), null)
+  })
+})
+
+test('symlinks are detected and rejected in diffTrees and judgeRun (working-tree and committed ref)', async () => {
+  await withTemp(async (root) => {
+    const fixture = join(root, 'fixture')
+    await initFixture(fixture)
+    await solve(fixture)
+    // Out-of-scope broken symlink in working tree must be caught without crashing.
+    await symlink('/nonexistent/secret-target', join(fixture, 'leak.link'))
+    assert.ok((await listTree(fixture)).includes('leak.link'))
+    const wtDiff = await diffTrees(join(EVIDENCE, 'fixture', 'files'), fixture)
+    assert.ok(wtDiff.some((entry) => entry.path === 'leak.link' && entry.change === 'symlink'))
+    const wtResult = await judgeRun({ fixture, workingTree: true, evidence: EVIDENCE, now: NOW })
+    assert.equal(wtResult.passed, false)
+    assert.ok(wtResult.outOfScope.includes('leak.link'))
+    await rm(join(fixture, 'leak.link'))
+
+    // Even replacing an allowed path (README.md) with a committed symlink must fail scope checks.
+    await git(fixture, ['checkout', '-q', '-b', 'agentteam/symlink-run'])
+    await rm(join(fixture, 'README.md'))
+    await symlink('/nonexistent/readme-target', join(fixture, 'README.md'))
+    await git(fixture, ['add', '-A'])
+    await git(fixture, ['commit', '-q', '-m', 'symlink readme'])
+    await git(fixture, ['checkout', '-q', 'main'])
+    const refResult = await judgeRun({ fixture, ref: 'agentteam/symlink-run', evidence: EVIDENCE, now: NOW })
+    assert.equal(refResult.passed, false)
+    assert.ok(refResult.changedFiles.some((entry) => entry.path === 'README.md' && entry.change === 'symlink'))
+    assert.ok(refResult.outOfScope.includes('README.md'))
+  })
+})
+
+test('leading-dash git refs are rejected before invoking git', async () => {
+  const seenCalls = []
+  const spyExec = async (file, args) => {
+    seenCalls.push([file, args])
+    return { exitCode: 0, stdout: '', stderr: '' }
+  }
+  await assert.rejects(
+    judgeRun({ fixture: '/nonexistent', ref: '--output=/tmp/pwn', evidence: EVIDENCE }, { exec: spyExec }),
+    /invalid git ref/,
+  )
+  await assert.rejects(
+    judgeRun({ fixture: '/nonexistent', ref: '-n', evidence: EVIDENCE }, { exec: spyExec }),
+    /invalid git ref/,
+  )
+  assert.deepEqual(seenCalls, [])
+
+  await withTemp(async (root) => {
+    const fixture = join(root, 'fixture')
+    await initFixture(fixture)
+    const head = await git(fixture, ['rev-parse', 'HEAD'])
+    // Leading-dash branch is skipped without invoking git, falling back to safe runSha.
+    const ref = await teamRunRef({ git: { branch: '--exec=evil' }, integrationGate: { runSha: head } }, fixture)
+    assert.equal(ref, head)
+    assert.equal(await teamRunRef({ git: { branch: '--exec=evil' }, integrationGate: { runSha: '-v' } }, fixture, spyExec), null)
+    assert.deepEqual(seenCalls, [])
+  })
+})
+
+test('.DS_Store files are ignored in listTree, diffTrees and judgeRun', async () => {
+  await withTemp(async (root) => {
+    const fixture = join(root, 'fixture')
+    await initFixture(fixture)
+    await solve(fixture)
+    await writeFile(join(fixture, '.DS_Store'), 'mac-meta')
+    await writeFile(join(fixture, 'src', '.DS_Store'), 'mac-meta')
+    const tree = await listTree(fixture)
+    assert.equal(tree.some((entry) => entry.endsWith('.DS_Store')), false)
+    const result = await judgeRun({ fixture, workingTree: true, evidence: EVIDENCE, now: NOW })
+    assert.equal(result.passed, true, JSON.stringify(result.outOfScope))
+    assert.deepEqual(result.outOfScope, [])
+  })
+})
+
+test('runNodeTests passes a minimal environment without host secrets or NODE_OPTIONS', async () => {
+  await withTemp(async (root) => {
+    const fixture = join(root, 'fixture')
+    await initFixture(fixture)
+    await solve(fixture)
+    const prevSecret = process.env.P6_TEST_SECRET_TOKEN
+    const prevNodeOpts = process.env.NODE_OPTIONS
+    process.env.P6_TEST_SECRET_TOKEN = 'super-secret-value'
+    process.env.NODE_OPTIONS = '--max-old-space-size=4096'
+    const capturedEnvs = []
+    try {
+      await judgeRun(
+        { fixture, workingTree: true, evidence: EVIDENCE, now: NOW },
+        {
+          exec: async (file, args, options) => {
+            if (file === process.execPath) capturedEnvs.push(options.env)
+            return { exitCode: 0, stdout: 'TAP version 13\nok 1 - stub\n1..1\n', stderr: '' }
+          },
+        },
+      )
+    } finally {
+      if (prevSecret === undefined) delete process.env.P6_TEST_SECRET_TOKEN
+      else process.env.P6_TEST_SECRET_TOKEN = prevSecret
+      if (prevNodeOpts === undefined) delete process.env.NODE_OPTIONS
+      else process.env.NODE_OPTIONS = prevNodeOpts
+    }
+    assert.equal(capturedEnvs.length, 2)
+    for (const env of capturedEnvs) {
+      assert.equal(env.P6_TEST_SECRET_TOKEN, undefined)
+      assert.equal(env.NODE_OPTIONS, undefined)
+      assert.equal(env.NODE_TEST_CONTEXT, undefined)
+      for (const key of Object.keys(env)) {
+        assert.ok(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'].includes(key), `unexpected env key ${key}`)
+      }
+    }
   })
 })

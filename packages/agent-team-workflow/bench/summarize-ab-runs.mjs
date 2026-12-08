@@ -197,6 +197,16 @@ export function soloMetrics(solo) {
   const trusted = solo?.usage?.complete !== false
   const started = Date.parse(solo?.startedAt ?? '')
   const ended = Date.parse(solo?.endedAt ?? '')
+  const missingSessions = (Array.isArray(solo?.sessions) ? solo.sessions : [])
+    .filter((session) => session?.totals == null || sumTokens(session.totals) === 0)
+    .map((session) => session?.id)
+    .filter((id) => typeof id === 'string' && id.length > 0)
+  const usageMissing =
+    missingSessions.length > 0
+      ? missingSessions
+      : solo?.usage?.complete === false
+        ? ['solo']
+        : []
   return {
     runId: null,
     phase: 'solo',
@@ -204,7 +214,7 @@ export function soloMetrics(solo) {
     totalItems: null,
     approvedItems: null,
     usageComplete: typeof solo?.usage?.complete === 'boolean' ? solo.usage.complete : null,
-    usageMissing: [],
+    usageMissing,
     totalTokens: trusted ? sumTokens(totals) : null,
     cacheHitRatio: trusted ? cacheRatioOf(totals) : null,
     leadTokens: null,
@@ -257,10 +267,16 @@ async function judgeOf(file) {
   }
   const total = Number.isFinite(judge?.acceptance?.total) ? judge.acceptance.total : 0
   const failed = Array.isArray(judge?.acceptance?.failed) ? judge.acceptance.failed.length : null
+  const hiddenAcceptance =
+    total > 0 && failed !== null
+      ? (total - failed) / total
+      : judge?.passed === false && judge?.acceptance?.total === 0
+        ? 0
+        : null
   return {
     judged: true,
     judgePassed: judge?.passed === true,
-    hiddenAcceptance: total > 0 && failed !== null ? (total - failed) / total : null,
+    hiddenAcceptance,
   }
 }
 
@@ -446,7 +462,7 @@ async function main(argv) {
     }
   }
   if (before.runs.length === 0 || after.runs.length === 0) {
-    console.error('warning: one side has no state.json files; metrics will show n/a')
+    console.error('warning: one side has no state.json or solo.json files; metrics will show n/a')
   }
   for (const run of [...before.runs, ...after.runs]) {
     if (run.usageComplete === false) {

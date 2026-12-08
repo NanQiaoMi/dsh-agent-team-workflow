@@ -36,11 +36,14 @@ function tokenTotals(raw) {
   if (!isRecord(raw)) return null
   const totals = {}
   let seen = false
+  let nonZero = false
   for (const key of TOKEN_KEYS) {
-    totals[key] = Number.isFinite(raw[key]) ? raw[key] : 0
+    const value = Number.isFinite(raw[key]) ? raw[key] : 0
+    totals[key] = value
     if (Number.isFinite(raw[key])) seen = true
+    if (value > 0) nonZero = true
   }
-  return seen ? totals : null
+  return seen && nonZero ? totals : null
 }
 
 function modelOf(raw) {
@@ -108,15 +111,29 @@ export function buildSoloRecord(sessions, { fixture }) {
   }
   const totals = Object.fromEntries(TOKEN_KEYS.map((key) => [key, 0]))
   let measured = 0
+  const missing = []
+  const zeroOnly = []
   for (const session of sessions) {
-    if (session.totals === null) continue
+    if (session.totals === null || !isRecord(session.totals)) {
+      missing.push(session.id)
+      continue
+    }
+    const sessionSum = TOKEN_KEYS.reduce(
+      (sum, key) => sum + (Number.isFinite(session.totals[key]) ? session.totals[key] : 0),
+      0,
+    )
+    if (sessionSum <= 0) {
+      missing.push(session.id)
+      zeroOnly.push(session.id)
+      continue
+    }
     measured += 1
-    for (const key of TOKEN_KEYS) totals[key] += session.totals[key]
+    for (const key of TOKEN_KEYS) {
+      totals[key] += Number.isFinite(session.totals[key]) ? session.totals[key] : 0
+    }
   }
-  const missing = sessions.filter((session) => session.totals === null).map((session) => session.id)
   if (missing.length > 0) warnings.push(`no token totals for session(s) ${missing.join(', ')}`)
-  const totalTokens = TOKEN_KEYS.reduce((sum, key) => sum + totals[key], 0)
-  if (measured > 0 && totalTokens === 0) warnings.push('every session reports zero tokens; is the run still starting?')
+  if (zeroOnly.length > 0 && measured === 0) warnings.push('every session reports zero tokens; is the run still starting?')
   const starts = sessions.map((session) => Date.parse(session.createdAt ?? '')).filter(Number.isFinite)
   const ends = sessions.map((session) => Date.parse(session.updatedAt ?? '')).filter(Number.isFinite)
   const startedMs = starts.length > 0 ? Math.min(...starts) : null

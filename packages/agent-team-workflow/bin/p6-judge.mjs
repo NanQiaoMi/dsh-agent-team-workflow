@@ -36,42 +36,76 @@ export const JUDGE_ALLOWED_FILES = Object.freeze([
 /** Directories that are run machinery, not the deliverable. */
 const IGNORED_DIRS = new Set(['.git', 'node_modules', '.agentteam', '.p6-judge'])
 
+/** OS metadata files ignored when diffing or materializing a working tree. */
+const IGNORED_FILES = new Set(['.DS_Store'])
+
+/** Minimal environment inherited by untrusted `node --test` subprocesses. */
+const SAFE_TEST_ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL']
+
 const TEST_TIMEOUT_MS = 120_000
 
 const USAGE =
   'usage: node bin/p6-judge.mjs --fixture <fixture repo> (--ref <git ref> | --working-tree) [--evidence <dir>] [--out <judge.json>]'
 
-/** @returns every file path under `root`, relative and posix, skipping run machinery. */
-export async function listTree(root) {
-  const out = []
+/** Reject empty or option-like git refs before passing them to git subprocesses. */
+function isSafeGitRef(ref) {
+  return typeof ref === 'string' && ref.length > 0 && !ref.startsWith('-')
+}
+
+function minimalTestEnv(source = process.env) {
+  const env = {}
+  for (const key of SAFE_TEST_ENV_KEYS) {
+    if (typeof source[key] === 'string') env[key] = source[key]
+  }
+  return env
+}
+
+/** Walk `root` without following symlinks, separating regular files from symlinks. */
+async function scanTree(root) {
+  const files = []
+  const symlinks = []
   async function walk(dir, prefix) {
     const entries = await readdir(dir, { withFileTypes: true }).catch((error) => {
       if (error?.code === 'ENOENT') return []
       throw error
     })
     for (const entry of entries) {
-      if (entry.isDirectory()) {
+      if (entry.isSymbolicLink()) {
+        symlinks.push(`${prefix}${entry.name}`)
+      } else if (entry.isDirectory()) {
         if (!IGNORED_DIRS.has(entry.name)) await walk(join(dir, entry.name), `${prefix}${entry.name}/`)
       } else if (entry.isFile()) {
-        out.push(`${prefix}${entry.name}`)
+        if (!IGNORED_FILES.has(entry.name)) files.push(`${prefix}${entry.name}`)
       }
     }
   }
   await walk(root, '')
-  return out.sort()
+  return { files: files.sort(), symlinks: symlinks.sort() }
+}
+
+/** @returns every file and symlink path under `root`, relative and posix, skipping run machinery. */
+export async function listTree(root) {
+  const { files, symlinks } = await scanTree(root)
+  return [...files, ...symlinks].sort()
 }
 
 /**
  * Compare a result tree with the fixture baseline.
- * @returns `[{ path, change: 'added'|'modified'|'deleted' }]`, sorted by path.
+ * Symlinks are never silently skipped or dereferenced: they are recorded with
+ * `change: 'symlink'` so callers can reject them even at an allowed path.
+ * @returns `[{ path, change: 'added'|'modified'|'deleted'|'symlink' }]`, sorted by path.
  */
 export async function diffTrees(baselineDir, treeDir) {
-  const before = new Set(await listTree(baselineDir))
-  const after = new Set(await listTree(treeDir))
+  const beforeScan = await scanTree(baselineDir)
+  const afterScan = await scanTree(treeDir)
+  const beforeFiles = new Set(beforeScan.files)
+  const afterFiles = new Set(afterScan.files)
+  const afterSymlinks = new Set(afterScan.symlinks)
   const changes = []
-  for (const path of [...new Set([...before, ...after])].sort()) {
-    if (!after.has(path)) changes.push({ path, change: 'deleted' })
-    else if (!before.has(path)) changes.push({ path, change: 'added' })
+  for (const path of [...new Set([...beforeFiles, ...beforeScan.symlinks, ...afterFiles, ...afterSymlinks])].sort()) {
+    if (afterSymlinks.has(path)) changes.push({ path, change: 'symlink' })
+    else if (!afterFiles.has(path)) changes.push({ path, change: 'deleted' })
+    else if (!beforeFiles.has(path)) changes.push({ path, change: 'added' })
     else {
       const [a, b] = await Promise.all([readFile(join(baselineDir, path)), readFile(join(treeDir, path))])
       if (!a.equals(b)) changes.push({ path, change: 'modified' })
@@ -86,7 +120,7 @@ export async function diffTrees(baselineDir, treeDir) {
  */
 export function parseTap(text) {
   const cases = []
-  for (const line of String(text ?? '').split('\n')) {
+  for (const line of String(text ?? '').split(/\r?\n/)) {
     const match = /^(not ok|ok) \d+ - (.*?)(?:\s+#\s*(SKIP|TODO)\b.*)?$/.exec(line)
     if (match === null) continue
     cases.push({ name: match[2], ok: match[1] === 'ok' && match[3] === undefined })
@@ -94,9 +128,10 @@ export function parseTap(text) {
   return cases
 }
 
-/** Copy a working tree into `dest`, without run machinery. */
+/** Copy regular files from a working tree into `dest`, without run machinery or symlinks. */
 async function materializeWorkingTree(source, dest) {
-  for (const path of await listTree(source)) {
+  const { files } = await scanTree(source)
+  for (const path of files) {
     await mkdir(dirname(join(dest, path)), { recursive: true })
     await cp(join(source, path), join(dest, path))
   }
@@ -104,6 +139,7 @@ async function materializeWorkingTree(source, dest) {
 
 /** Extract one committed tree into `dest` with `git archive`; the fixture is not touched. */
 async function materializeRef(fixture, ref, dest, exec) {
+  if (!isSafeGitRef(ref)) throw new Error(`invalid git ref: ${JSON.stringify(ref)}`)
   const tarPath = `${dest}.tar`
   const archived = await runCommand(exec, 'git', ['archive', '--format=tar', '-o', tarPath, ref], {
     cwd: fixture,
@@ -120,12 +156,11 @@ async function materializeRef(fixture, ref, dest, exec) {
 
 /** Run `node --test` with the TAP reporter in `cwd`. */
 async function runNodeTests(exec, cwd, files) {
-  // A judge started under `node --test` must not hand its test context to the
-  // graded run, or the child reports to the parent instead of printing TAP.
-  const { NODE_TEST_CONTEXT: _context, ...env } = process.env
+  // Pass a minimal environment when executing untrusted agent code so
+  // NODE_TEST_CONTEXT, NODE_OPTIONS and any host API tokens/secrets are never inherited.
   const result = await runCommand(exec, process.execPath, ['--test', '--test-reporter=tap', ...files], {
     cwd,
-    env,
+    env: minimalTestEnv(),
     timeout: TEST_TIMEOUT_MS,
   })
   const cases = parseTap(result.stdout)
@@ -145,9 +180,7 @@ async function runNodeTests(exec, cwd, files) {
  * @returns a git ref, or null when the state records neither.
  */
 export async function teamRunRef(state, fixture, exec = null) {
-  const candidates = [state?.git?.branch, state?.integrationGate?.runSha].filter(
-    (value) => typeof value === 'string' && value.length > 0,
-  )
+  const candidates = [state?.git?.branch, state?.integrationGate?.runSha].filter(isSafeGitRef)
   for (const ref of candidates) {
     const check = await runCommand(exec, 'git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], {
       cwd: fixture,
@@ -168,6 +201,7 @@ export async function judgeRun(options, { exec = null } = {}) {
   const evidence = options.evidence ?? DEFAULT_EVIDENCE
   const hasRef = typeof options.ref === 'string' && options.ref.length > 0
   if (hasRef === Boolean(options.workingTree)) throw new Error('judge needs exactly one of a ref or the working tree')
+  if (hasRef && !isSafeGitRef(options.ref)) throw new Error(`invalid git ref: ${JSON.stringify(options.ref)}`)
   const hiddenTests = await readFile(join(evidence, 'judge', 'acceptance.test.mjs'))
   const work = await mkdtemp(join(tmpdir(), 'p6-judge-'))
   try {
@@ -177,8 +211,13 @@ export async function judgeRun(options, { exec = null } = {}) {
       await mkdir(tree, { recursive: true })
       await materializeWorkingTree(options.fixture, tree)
     }
-    const changedFiles = await diffTrees(join(evidence, 'fixture', 'files'), tree)
-    const projectFiles = (await listTree(join(tree, 'test'))).filter((path) => path.endsWith('.test.mjs'))
+    const changedFiles = await diffTrees(join(evidence, 'fixture', 'files'), hasRef ? tree : options.fixture)
+    if (hasRef) {
+      for (const entry of changedFiles) {
+        if (entry.change === 'symlink') await rm(join(tree, entry.path), { force: true })
+      }
+    }
+    const projectFiles = (await scanTree(join(tree, 'test'))).files.filter((path) => path.endsWith('.test.mjs'))
     const projectTests =
       projectFiles.length === 0
         ? { command: 'node --test test/*.test.mjs', exitCode: null, passed: false, total: 0, failed: [], cases: [] }
@@ -187,7 +226,9 @@ export async function judgeRun(options, { exec = null } = {}) {
     await writeFile(join(tree, '.p6-judge', 'acceptance.test.mjs'), hiddenTests)
     const acceptance = await runNodeTests(exec, tree, ['.p6-judge/acceptance.test.mjs'])
     const allowed = new Set(JUDGE_ALLOWED_FILES)
-    const outOfScope = changedFiles.filter((entry) => !allowed.has(entry.path)).map((entry) => entry.path)
+    const outOfScope = changedFiles
+      .filter((entry) => entry.change === 'symlink' || !allowed.has(entry.path))
+      .map((entry) => entry.path)
     return {
       judgedAt: options.now ?? new Date().toISOString(),
       source: hasRef ? { kind: 'ref', ref: options.ref } : { kind: 'working-tree' },

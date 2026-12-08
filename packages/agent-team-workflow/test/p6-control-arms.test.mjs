@@ -20,6 +20,7 @@ import { compareRuns, readRuns, renderMarkdown, soloMetrics } from '../bench/sum
 
 const execFileAsync = promisify(execFile)
 const EVIDENCE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'docs', 'evidence', 'live-p6')
+const SUMMARIZER = fileURLToPath(new URL('../bench/summarize-ab-runs.mjs', import.meta.url))
 const NOW = '2026-12-05T12:00:00.000Z'
 const MODEL = 'mistral/deepseek-v4-1-flash-1017'
 
@@ -417,5 +418,124 @@ test('the summarizer reads solo.json with its judge and leaves team-only metrics
     const markdown = renderMarkdown(report)
     assert.match(markdown, /hidden judge passed 0\/1/)
     assert.match(markdown, /Hidden acceptance cases passed/)
+  })
+})
+
+test('all-zero solo session totals are treated as incomplete coverage (ADR-026)', async () => {
+  const zeroTotals = { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+  await withTemp(async (root) => {
+    const fixture = join(root, 'fixture')
+    await mkdir(fixture)
+    const dshHome = join(root, 'dsh')
+    await writeSession(dshHome, 'session-zero', {
+      cwd: fixture,
+      createdAt: '2026-12-05T10:00:00.000Z',
+      mtime: '2026-12-05T10:01:00.000Z',
+      totals: zeroTotals,
+    })
+    const sessions = await readSoloSessions({ dshHome, fixture })
+    assert.equal(sessions.length, 1)
+    assert.equal(sessions[0].totals, null)
+    const built = buildSoloRecord(sessions, { fixture })
+    assert.equal(built.record.usage.complete, false)
+    assert.equal(built.record.usage.totals, null)
+    assert.ok(built.warnings.some((warning) => /session-zero/.test(warning)))
+    const metrics = soloMetrics(built.record)
+    assert.equal(metrics.usageComplete, false)
+    assert.deepEqual(metrics.usageMissing, ['session-zero'])
+    assert.equal(metrics.totalTokens, null)
+    assert.equal(metrics.cacheHitRatio, null)
+
+    // Even when buildSoloRecord is called directly with an all-zero totals object, complete stays false.
+    const direct = buildSoloRecord(
+      [
+        {
+          id: 'direct-zero',
+          createdAt: '2026-12-05T10:00:00.000Z',
+          updatedAt: '2026-12-05T10:01:00.000Z',
+          subagent: false,
+          label: null,
+          totals: zeroTotals,
+          lastUsed: null,
+        },
+      ],
+      { fixture },
+    )
+    assert.equal(direct.record.usage.complete, false)
+    assert.equal(direct.record.usage.totals, null)
+    assert.ok(direct.warnings.some((warning) => /zero tokens/.test(warning)))
+    assert.deepEqual(soloMetrics(direct.record).usageMissing, ['direct-zero'])
+  })
+})
+
+test('soloMetrics populates usageMissing and crashed hidden acceptance scores 0 in the median', async () => {
+  const incompleteWithSessions = soloMetrics({
+    kind: 'solo',
+    startedAt: '2026-12-05T10:00:00.000Z',
+    endedAt: '2026-12-05T10:05:00.000Z',
+    usage: { totals: TOTALS_A, complete: false, sessionCount: 2 },
+    sessions: [
+      { id: 'session-top', totals: TOTALS_A },
+      { id: 'sub-missing', totals: null },
+    ],
+  })
+  assert.deepEqual(incompleteWithSessions.usageMissing, ['sub-missing'])
+  assert.equal(incompleteWithSessions.totalTokens, null)
+
+  const incompleteEmptySessions = soloMetrics({
+    kind: 'solo',
+    startedAt: '2026-12-05T10:00:00.000Z',
+    endedAt: '2026-12-05T10:05:00.000Z',
+    usage: { totals: null, complete: false, sessionCount: 0 },
+    sessions: [],
+  })
+  assert.deepEqual(incompleteEmptySessions.usageMissing, ['solo'])
+
+  await withTemp(async (root) => {
+    const beforeDir = join(root, 'before')
+    const afterDir = join(root, 'after')
+    await mkdir(join(beforeDir, '1'), { recursive: true })
+    await mkdir(join(beforeDir, '2'), { recursive: true })
+    await mkdir(afterDir, { recursive: true })
+    const solo = {
+      kind: 'solo',
+      startedAt: '2026-12-05T10:00:00.000Z',
+      endedAt: '2026-12-05T10:05:00.000Z',
+      usage: { totals: TOTALS_A, complete: true, sessionCount: 1 },
+      sessions: [{ id: 's1', totals: TOTALS_A }],
+    }
+    const incompleteSolo = {
+      ...solo,
+      usage: { totals: null, complete: false, sessionCount: 1 },
+      sessions: [{ id: 's2', totals: null }],
+    }
+    await writeFile(join(beforeDir, '1', 'solo.json'), JSON.stringify(solo))
+    // Crashed/timed-out acceptance run: passed === false and total === 0 must score 0, not null.
+    await writeFile(
+      join(beforeDir, '1', 'judge.json'),
+      JSON.stringify({ passed: false, acceptance: { total: 0, failed: [], exitCode: 124 } }),
+    )
+    await writeFile(join(beforeDir, '2', 'solo.json'), JSON.stringify(incompleteSolo))
+    await writeFile(
+      join(beforeDir, '2', 'judge.json'),
+      JSON.stringify({ passed: true, acceptance: { total: 8, failed: [] } }),
+    )
+
+    const { runs } = await readRuns(beforeDir)
+    assert.equal(runs[0].hiddenAcceptance, 0)
+    assert.equal(runs[1].hiddenAcceptance, 1)
+
+    const report = compareRuns({ before: { runs, skipped: [] }, after: { runs: [], skipped: [] } })
+    const hiddenRow = report.rows.find((entry) => entry.key === 'hiddenAcceptance')
+    assert.equal(hiddenRow.before.count, 2)
+    assert.equal(hiddenRow.before.median, 0.5)
+    assert.equal(hiddenRow.before.min, 0)
+    assert.equal(hiddenRow.before.max, 1)
+
+    // CLI stderr should name the missing session and mention solo.json on empty sides.
+    const { stderr } = await execFileAsync(process.execPath, [SUMMARIZER, '--before', beforeDir, '--after', afterDir])
+    assert.match(stderr, /token capture misses s2;/)
+    assert.doesNotMatch(stderr, /token capture misses ;/)
+    assert.match(stderr, /no state\.json or solo\.json files/)
   })
 })

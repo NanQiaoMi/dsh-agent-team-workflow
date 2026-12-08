@@ -248,8 +248,9 @@ P 组的步骤与第 3 节相同，`--arm p`；脚本额外核对单 owner、无
 P7 剩余轮次与 S、P 交替：每轮按 a、b、c、d、e、f、s、p 各一次。S、P 各至少 5 次。
 
 ```bash
-node bench/summarize-ab-runs.mjs --before docs/evidence/live-p6/s --after docs/evidence/live-p6/c
-node bench/summarize-ab-runs.mjs --before docs/evidence/live-p6/p --after docs/evidence/live-p6/c
+cd packages/agent-team-workflow
+node bench/summarize-ab-runs.mjs --before ../../docs/evidence/live-p6/s --after ../../docs/evidence/live-p6/c
+node bench/summarize-ab-runs.mjs --before ../../docs/evidence/live-p6/p --after ../../docs/evidence/live-p6/c
 ```
 
 汇总脚本同时读取 `solo.json` 与旁边的 `judge.json`，新增「Hidden acceptance cases passed」一行，并在每组标题后写「hidden judge passed x/y」。
