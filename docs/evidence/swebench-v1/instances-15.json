@@ -1,0 +1,1350 @@
+{
+  "schemaVersion": 1,
+  "dataset": "SWE-bench/SWE-bench_Verified",
+  "subset": "evals/swebench/subset-v1.json",
+  "subsetGeneratedAt": "2026-12-07T09:35:38.310Z",
+  "evalRunId": "run-v1",
+  "judgeRunIds": {
+    "s": "run-v1-15-s",
+    "c": "run-v1-15-c"
+  },
+  "protocol": {
+    "arms": [
+      "s",
+      "c"
+    ],
+    "interleaved": true,
+    "timeoutMinutes": 20,
+    "provider": "magpie",
+    "model": "mistral/deepseek-v4-1-flash-1017",
+    "armSProfile": "headless",
+    "armCProfile": "headless-team",
+    "armCOverlay": "evals/swebench/overlays/arm-c-default.yml",
+    "gitVerifyCommands": [],
+    "integrationVerifyCommands": []
+  },
+  "summary": {
+    "all": {
+      "s": {
+        "n": 15,
+        "resolved": 8,
+        "resolvedRatePct": 53.3,
+        "nonEmptyPatch": 15,
+        "finalized": null,
+        "timedOut": 8,
+        "durationSec": {
+          "median": 1199.88,
+          "min": 69.16,
+          "max": 1200.34
+        },
+        "usageCoverageCompleteCount": 15,
+        "totalTokens": {
+          "median": 5470725,
+          "min": 418793,
+          "max": 22012754,
+          "sumCompleteOnly": 129506650
+        },
+        "costPerResolved": 16188331,
+        "cacheHitRatioMedian": 0.9856
+      },
+      "c": {
+        "n": 15,
+        "resolved": 14,
+        "resolvedRatePct": 93.3,
+        "nonEmptyPatch": 14,
+        "finalized": 13,
+        "timedOut": 2,
+        "durationSec": {
+          "median": 1029.17,
+          "min": 471.85,
+          "max": 1200.77
+        },
+        "usageCoverageCompleteCount": 13,
+        "totalTokens": {
+          "median": 4954538,
+          "min": 2571226,
+          "max": 22876246,
+          "sumCompleteOnly": 97050418
+        },
+        "costPerResolved": null,
+        "cacheHitRatioMedian": 0.9301
+      }
+    },
+    "tier1": {
+      "s": {
+        "n": 10,
+        "resolved": 3,
+        "resolvedRatePct": 30,
+        "nonEmptyPatch": 10,
+        "finalized": null,
+        "timedOut": 7,
+        "durationSec": {
+          "median": 1200.13,
+          "min": 283.36,
+          "max": 1200.34
+        },
+        "usageCoverageCompleteCount": 10,
+        "totalTokens": {
+          "median": 11186752,
+          "min": 1028095,
+          "max": 18167599,
+          "sumCompleteOnly": 96512963
+        },
+        "costPerResolved": 32170988,
+        "cacheHitRatioMedian": 0.9876
+      },
+      "c": {
+        "n": 10,
+        "resolved": 9,
+        "resolvedRatePct": 90,
+        "nonEmptyPatch": 9,
+        "finalized": 8,
+        "timedOut": 2,
+        "durationSec": {
+          "median": 1119.13,
+          "min": 535.23,
+          "max": 1200.77
+        },
+        "usageCoverageCompleteCount": 8,
+        "totalTokens": {
+          "median": 6233025,
+          "min": 2929342,
+          "max": 22876246,
+          "sumCompleteOnly": 77588149
+        },
+        "costPerResolved": null,
+        "cacheHitRatioMedian": 0.9444
+      }
+    },
+    "tier2": {
+      "s": {
+        "n": 5,
+        "resolved": 5,
+        "resolvedRatePct": 100,
+        "nonEmptyPatch": 5,
+        "finalized": null,
+        "timedOut": 1,
+        "durationSec": {
+          "median": 495.5,
+          "min": 69.16,
+          "max": 1200.27
+        },
+        "usageCoverageCompleteCount": 5,
+        "totalTokens": {
+          "median": 4355016,
+          "min": 418793,
+          "max": 22012754,
+          "sumCompleteOnly": 32993687
+        },
+        "costPerResolved": 6598737,
+        "cacheHitRatioMedian": 0.9838
+      },
+      "c": {
+        "n": 5,
+        "resolved": 5,
+        "resolvedRatePct": 100,
+        "nonEmptyPatch": 5,
+        "finalized": 5,
+        "timedOut": 0,
+        "durationSec": {
+          "median": 686.56,
+          "min": 471.85,
+          "max": 835.57
+        },
+        "usageCoverageCompleteCount": 5,
+        "totalTokens": {
+          "median": 3848145,
+          "min": 2571226,
+          "max": 4954538,
+          "sumCompleteOnly": 19462269
+        },
+        "costPerResolved": 3892454,
+        "cacheHitRatioMedian": 0.9279
+      }
+    },
+    "headToHead": {
+      "bothResolved": [
+        "psf__requests-1142",
+        "pallets__flask-5014",
+        "pytest-dev__pytest-10081",
+        "pylint-dev__pylint-4970",
+        "pydata__xarray-4075",
+        "pydata__xarray-3095",
+        "scikit-learn__scikit-learn-12682"
+      ],
+      "onlyArmCResolved": [
+        "astropy__astropy-13398",
+        "django__django-10554",
+        "matplotlib__matplotlib-14623",
+        "mwaskom__seaborn-3187",
+        "pylint-dev__pylint-4551",
+        "pytest-dev__pytest-5840",
+        "sphinx-doc__sphinx-10673"
+      ],
+      "onlyArmSResolved": [
+        "sympy__sympy-13091"
+      ],
+      "neitherResolved": []
+    }
+  },
+  "instances": [
+    {
+      "instance_id": "psf__requests-1142",
+      "repo": "psf/requests",
+      "version": "1.1",
+      "base_commit": "22623bd8c265b78b161542663ee980738441c307",
+      "tier": 2,
+      "difficulty": "<15 min fix",
+      "modified_file_count": 1,
+      "arms": {
+        "s": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8ffe1782fb11c87428f0aa2a7c351899707f5cb3",
+          "startedAt": "2026-12-07T09:36:46.565Z",
+          "endedAt": "2026-12-07T09:45:02.068Z",
+          "durationSec": 495.5,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "workdir",
+          "patchBytes": 5436,
+          "patchLines": 152,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 4355016,
+          "usageTotals": {
+            "uncachedInputTokens": 70109,
+            "outputTokens": 22763,
+            "cacheReadTokens": 4262144,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9838,
+          "modelCalls": 118,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8ffe1782fb11c87428f0aa2a7c351899707f5cb3",
+          "startedAt": "2026-12-07T09:45:02.724Z",
+          "endedAt": "2026-12-07T09:52:54.570Z",
+          "durationSec": 471.85,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "branch:agentteam/run-20261207094552-36oz",
+          "patchBytes": 5231,
+          "patchLines": 122,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 3740533,
+          "usageTotals": {
+            "uncachedInputTokens": 262925,
+            "outputTokens": 81128,
+            "cacheReadTokens": 3396480,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9282
+          },
+          "cacheHitRatio": 0.9282,
+          "modelCalls": 110,
+          "phase": "finalized",
+          "itemCount": 3,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 1
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "pallets__flask-5014",
+      "repo": "pallets/flask",
+      "version": "2.3",
+      "base_commit": "7ee9ceb71e868944a46e1ff00b506772a53a4f1d",
+      "tier": 2,
+      "difficulty": "<15 min fix",
+      "modified_file_count": 1,
+      "arms": {
+        "s": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T09:54:53.188Z",
+          "endedAt": "2026-12-07T09:56:02.352Z",
+          "durationSec": 69.16,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "workdir",
+          "patchBytes": 2213,
+          "patchLines": 65,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 418793,
+          "usageTotals": {
+            "uncachedInputTokens": 21931,
+            "outputTokens": 5566,
+            "cacheReadTokens": 391296,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9469,
+          "modelCalls": 24,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T09:56:02.670Z",
+          "endedAt": "2026-12-07T10:08:45.783Z",
+          "durationSec": 763.11,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "branch:agentteam/run-20261207100626-rtdm",
+          "patchBytes": 1428,
+          "patchLines": 44,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 2571226,
+          "usageTotals": {
+            "uncachedInputTokens": 182852,
+            "outputTokens": 34326,
+            "cacheReadTokens": 2354048,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9279
+          },
+          "cacheHitRatio": 0.9279,
+          "modelCalls": 84,
+          "phase": "finalized",
+          "itemCount": 2,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 0
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "pytest-dev__pytest-10081",
+      "repo": "pytest-dev/pytest",
+      "version": "7.2",
+      "base_commit": "da9a2b584eb7a6c7e924b2621ed0ddaeca0a7bea",
+      "tier": 2,
+      "difficulty": "<15 min fix",
+      "modified_file_count": 1,
+      "arms": {
+        "s": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T10:08:57.890Z",
+          "endedAt": "2026-12-07T10:28:58.164Z",
+          "durationSec": 1200.27,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": true,
+          "patchSource": "workdir",
+          "patchBytes": 65374,
+          "patchLines": 1836,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 22012754,
+          "usageTotals": {
+            "uncachedInputTokens": 107383,
+            "outputTokens": 61019,
+            "cacheReadTokens": 21844352,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9951,
+          "modelCalls": 285,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T10:28:58.778Z",
+          "endedAt": "2026-12-07T10:42:54.349Z",
+          "durationSec": 835.57,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "branch:agentteam/run-20261207103501-1rot",
+          "patchBytes": 2695,
+          "patchLines": 71,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 4954538,
+          "usageTotals": {
+            "uncachedInputTokens": 273094,
+            "outputTokens": 84452,
+            "cacheReadTokens": 4596992,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9439
+          },
+          "cacheHitRatio": 0.9439,
+          "modelCalls": 125,
+          "phase": "finalized",
+          "itemCount": 2,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 0
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "pylint-dev__pylint-4970",
+      "repo": "pylint-dev/pylint",
+      "version": "2.10",
+      "base_commit": "40cc2ffd7887959157aaf469e09585ec2be7f528",
+      "tier": 2,
+      "difficulty": "<15 min fix",
+      "modified_file_count": 1,
+      "arms": {
+        "s": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T10:43:15.741Z",
+          "endedAt": "2026-12-07T10:53:19.290Z",
+          "durationSec": 603.55,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "workdir",
+          "patchBytes": 3780,
+          "patchLines": 105,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 5470725,
+          "usageTotals": {
+            "uncachedInputTokens": 85021,
+            "outputTokens": 16616,
+            "cacheReadTokens": 5369088,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9844,
+          "modelCalls": 95,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T10:53:19.770Z",
+          "endedAt": "2026-12-07T11:03:00.967Z",
+          "durationSec": 581.2,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "branch:agentteam/run-20261207105746-fkv0",
+          "patchBytes": 2041,
+          "patchLines": 59,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 4347827,
+          "usageTotals": {
+            "uncachedInputTokens": 351970,
+            "outputTokens": 88145,
+            "cacheReadTokens": 3907712,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9174
+          },
+          "cacheHitRatio": 0.9174,
+          "modelCalls": 123,
+          "phase": "finalized",
+          "itemCount": 3,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 1
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "pydata__xarray-4075",
+      "repo": "pydata/xarray",
+      "version": "0.12",
+      "base_commit": "19b088636eb7d3f65ab7a1046ac672e0689371d8",
+      "tier": 2,
+      "difficulty": "<15 min fix",
+      "modified_file_count": 1,
+      "arms": {
+        "s": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T11:03:24.638Z",
+          "endedAt": "2026-12-07T11:05:10.471Z",
+          "durationSec": 105.83,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "workdir",
+          "patchBytes": 1867,
+          "patchLines": 48,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 736399,
+          "usageTotals": {
+            "uncachedInputTokens": 23951,
+            "outputTokens": 5120,
+            "cacheReadTokens": 707328,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9672,
+          "modelCalls": 36,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T11:05:10.773Z",
+          "endedAt": "2026-12-07T11:16:37.334Z",
+          "durationSec": 686.56,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "branch:agentteam/run-20261207110621-ejzf",
+          "patchBytes": 4985,
+          "patchLines": 125,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 3848145,
+          "usageTotals": {
+            "uncachedInputTokens": 294698,
+            "outputTokens": 75815,
+            "cacheReadTokens": 3477632,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9219
+          },
+          "cacheHitRatio": 0.9219,
+          "modelCalls": 116,
+          "phase": "finalized",
+          "itemCount": 3,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 1
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "astropy__astropy-13398",
+      "repo": "astropy/astropy",
+      "version": "5.0",
+      "base_commit": "6500928dc0e57be8f06d1162eacc3ba5e2eff692",
+      "tier": 1,
+      "difficulty": "1-4 hours",
+      "modified_file_count": 4,
+      "arms": {
+        "s": {
+          "resolved": false,
+          "judgeStatus": "unresolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T11:17:04.383Z",
+          "endedAt": "2026-12-07T11:37:04.499Z",
+          "durationSec": 1200.12,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": true,
+          "patchSource": "workdir",
+          "patchBytes": 16855,
+          "patchLines": 388,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 8481605,
+          "usageTotals": {
+            "uncachedInputTokens": 89142,
+            "outputTokens": 25999,
+            "cacheReadTokens": 8366464,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9895,
+          "modelCalls": 119,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T12:14:57.500Z",
+          "endedAt": "2026-12-07T12:33:03.026Z",
+          "durationSec": 1085.53,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "branch:agentteam/run-20261207121721-626i",
+          "patchBytes": 31314,
+          "patchLines": 705,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 22876246,
+          "usageTotals": {
+            "uncachedInputTokens": 1033486,
+            "outputTokens": 246472,
+            "cacheReadTokens": 21596288,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9543
+          },
+          "cacheHitRatio": 0.9543,
+          "modelCalls": 382,
+          "phase": "finalized",
+          "itemCount": 4,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 3,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 1
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "django__django-10554",
+      "repo": "django/django",
+      "version": "3.0",
+      "base_commit": "14d026cccb144c6877294ba4cd4e03ebf0842498",
+      "tier": 1,
+      "difficulty": "1-4 hours",
+      "modified_file_count": 2,
+      "arms": {
+        "s": {
+          "resolved": false,
+          "judgeStatus": "unresolved",
+          "patchSuccessfullyApplied": false,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T12:34:29.647Z",
+          "endedAt": "2026-12-07T12:42:20.219Z",
+          "durationSec": 470.57,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "workdir",
+          "patchBytes": 2829,
+          "patchLines": 55,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 2702704,
+          "usageTotals": {
+            "uncachedInputTokens": 50651,
+            "outputTokens": 15125,
+            "cacheReadTokens": 2636928,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9812,
+          "modelCalls": 73,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T12:42:22.107Z",
+          "endedAt": "2026-12-07T13:01:44.138Z",
+          "durationSec": 1162.03,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "branch:agentteam/run-20261207124600-1m8d",
+          "patchBytes": 3425,
+          "patchLines": 68,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 7711276,
+          "usageTotals": {
+            "uncachedInputTokens": 428137,
+            "outputTokens": 143939,
+            "cacheReadTokens": 7139200,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9434
+          },
+          "cacheHitRatio": 0.9434,
+          "modelCalls": 181,
+          "phase": "finalized",
+          "itemCount": 3,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 1
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-14623",
+      "repo": "matplotlib/matplotlib",
+      "version": "3.1",
+      "base_commit": "d65c9ca20ddf81ef91199e6d819f9d3506ef477c",
+      "tier": 1,
+      "difficulty": "15 min - 1 hour",
+      "modified_file_count": 3,
+      "arms": {
+        "s": {
+          "resolved": false,
+          "judgeStatus": "unresolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T13:03:12.737Z",
+          "endedAt": "2026-12-07T13:23:12.932Z",
+          "durationSec": 1200.19,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": true,
+          "patchSource": "workdir",
+          "patchBytes": 1643,
+          "patchLines": 41,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 18167599,
+          "usageTotals": {
+            "uncachedInputTokens": 95102,
+            "outputTokens": 63793,
+            "cacheReadTokens": 18008704,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9947,
+          "modelCalls": 239,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T13:23:15.629Z",
+          "endedAt": "2026-12-07T13:43:10.563Z",
+          "durationSec": 1194.93,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "branch:agentteam/run-20261207132511-wpd1",
+          "patchBytes": 6082,
+          "patchLines": 138,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 5261959,
+          "usageTotals": {
+            "uncachedInputTokens": 358770,
+            "outputTokens": 132501,
+            "cacheReadTokens": 4770688,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9301
+          },
+          "cacheHitRatio": 0.9301,
+          "modelCalls": 144,
+          "phase": "finalized",
+          "itemCount": 3,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 1,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 1
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "mwaskom__seaborn-3187",
+      "repo": "mwaskom/seaborn",
+      "version": "0.12",
+      "base_commit": "22cdfb0c93f8ec78492d87edb810f10cb7f57a31",
+      "tier": 1,
+      "difficulty": "15 min - 1 hour",
+      "modified_file_count": 2,
+      "arms": {
+        "s": {
+          "resolved": false,
+          "judgeStatus": "unresolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T13:43:29.215Z",
+          "endedAt": "2026-12-07T14:03:29.386Z",
+          "durationSec": 1200.17,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": true,
+          "patchSource": "workdir",
+          "patchBytes": 3502,
+          "patchLines": 67,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 16336540,
+          "usageTotals": {
+            "uncachedInputTokens": 103961,
+            "outputTokens": 55683,
+            "cacheReadTokens": 16176896,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9936,
+          "modelCalls": 231,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T14:03:29.723Z",
+          "endedAt": "2026-12-07T14:21:41.466Z",
+          "durationSec": 1091.74,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "workdir",
+          "patchBytes": 2134,
+          "patchLines": 43,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 21812359,
+          "usageTotals": {
+            "uncachedInputTokens": 704310,
+            "outputTokens": 161233,
+            "cacheReadTokens": 20946816,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9675
+          },
+          "cacheHitRatio": 0.9675,
+          "modelCalls": 362,
+          "phase": "finalized",
+          "itemCount": 3,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 6,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 0
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "pydata__xarray-3095",
+      "repo": "pydata/xarray",
+      "version": "0.12",
+      "base_commit": "1757dffac2fa493d7b9a074b84cf8c830a706688",
+      "tier": 1,
+      "difficulty": "15 min - 1 hour",
+      "modified_file_count": 2,
+      "arms": {
+        "s": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T14:21:42.015Z",
+          "endedAt": "2026-12-07T14:26:25.375Z",
+          "durationSec": 283.36,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "workdir",
+          "patchBytes": 6028,
+          "patchLines": 140,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 1028095,
+          "usageTotals": {
+            "uncachedInputTokens": 32271,
+            "outputTokens": 9584,
+            "cacheReadTokens": 986240,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9683,
+          "modelCalls": 43,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T14:26:25.695Z",
+          "endedAt": "2026-12-07T14:43:34.869Z",
+          "durationSec": 1029.17,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "branch:agentteam/run-20261207142932-yyjj",
+          "patchBytes": 8363,
+          "patchLines": 180,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 5886751,
+          "usageTotals": {
+            "uncachedInputTokens": 315288,
+            "outputTokens": 116871,
+            "cacheReadTokens": 5454592,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9454
+          },
+          "cacheHitRatio": 0.9454,
+          "modelCalls": 156,
+          "phase": "finalized",
+          "itemCount": 3,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 1
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "pylint-dev__pylint-4551",
+      "repo": "pylint-dev/pylint",
+      "version": "2.9",
+      "base_commit": "99589b08de8c5a2c6cc61e13a37420a868c80599",
+      "tier": 1,
+      "difficulty": "1-4 hours",
+      "modified_file_count": 4,
+      "arms": {
+        "s": {
+          "resolved": false,
+          "judgeStatus": "unresolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T14:43:35.497Z",
+          "endedAt": "2026-12-07T15:03:35.694Z",
+          "durationSec": 1200.2,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": true,
+          "patchSource": "workdir",
+          "patchBytes": 22166,
+          "patchLines": 597,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 15707158,
+          "usageTotals": {
+            "uncachedInputTokens": 223182,
+            "outputTokens": 62408,
+            "cacheReadTokens": 15421568,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9857,
+          "modelCalls": 199,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T15:03:36.784Z",
+          "endedAt": "2026-12-07T15:12:32.010Z",
+          "durationSec": 535.23,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "branch:agentteam/run-20261207150639-3ypz",
+          "patchBytes": 11491,
+          "patchLines": 313,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 2929342,
+          "usageTotals": {
+            "uncachedInputTokens": 213372,
+            "outputTokens": 53954,
+            "cacheReadTokens": 2662016,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9258
+          },
+          "cacheHitRatio": 0.9258,
+          "modelCalls": 90,
+          "phase": "finalized",
+          "itemCount": 2,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 0
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "pytest-dev__pytest-5840",
+      "repo": "pytest-dev/pytest",
+      "version": "5.1",
+      "base_commit": "73c5b7f4b11a81e971f7d1bb18072e06a87060f4",
+      "tier": 1,
+      "difficulty": "15 min - 1 hour",
+      "modified_file_count": 2,
+      "arms": {
+        "s": {
+          "resolved": false,
+          "judgeStatus": "unresolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T15:12:32.661Z",
+          "endedAt": "2026-12-07T15:23:38.987Z",
+          "durationSec": 666.33,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "workdir",
+          "patchBytes": 2668,
+          "patchLines": 68,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 3294123,
+          "usageTotals": {
+            "uncachedInputTokens": 50477,
+            "outputTokens": 15486,
+            "cacheReadTokens": 3228160,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9846,
+          "modelCalls": 92,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T15:23:39.571Z",
+          "endedAt": "2026-12-07T15:43:39.811Z",
+          "durationSec": 1200.24,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": true,
+          "patchSource": "branch:agentteam/run-20261207153119-sfr4",
+          "patchBytes": 7435,
+          "patchLines": 182,
+          "patchEmpty": false,
+          "usageCoverageComplete": false,
+          "totalTokens": null,
+          "usageTotals": null,
+          "cacheHitRatio": null,
+          "modelCalls": null,
+          "phase": "reviewing",
+          "itemCount": 4,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 1
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-12682",
+      "repo": "scikit-learn/scikit-learn",
+      "version": "0.22",
+      "base_commit": "d360ffa7c5896a91ae498b3fb9cf464464ce8f34",
+      "tier": 1,
+      "difficulty": "15 min - 1 hour",
+      "modified_file_count": 2,
+      "arms": {
+        "s": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T16:09:31.865Z",
+          "endedAt": "2026-12-07T16:29:32.201Z",
+          "durationSec": 1200.34,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": true,
+          "patchSource": "workdir",
+          "patchBytes": 50901417,
+          "patchLines": 1293879,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 2611819,
+          "usageTotals": {
+            "uncachedInputTokens": 37352,
+            "outputTokens": 12931,
+            "cacheReadTokens": 2561536,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9856,
+          "modelCalls": 79,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T16:29:54.339Z",
+          "endedAt": "2026-12-07T16:40:56.240Z",
+          "durationSec": 661.9,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "branch:agentteam/run-20261207163145-6sz8",
+          "patchBytes": 8236,
+          "patchLines": 186,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 4530918,
+          "usageTotals": {
+            "uncachedInputTokens": 362461,
+            "outputTokens": 95369,
+            "cacheReadTokens": 4073088,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9183
+          },
+          "cacheHitRatio": 0.9183,
+          "modelCalls": 131,
+          "phase": "finalized",
+          "itemCount": 4,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 1
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-10673",
+      "repo": "sphinx-doc/sphinx",
+      "version": "5.2",
+      "base_commit": "f35d2a6cc726f97d0e859ca7a0e1729f7da8a6c8",
+      "tier": 1,
+      "difficulty": "15 min - 1 hour",
+      "modified_file_count": 3,
+      "arms": {
+        "s": {
+          "resolved": false,
+          "judgeStatus": "unresolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T16:41:13.717Z",
+          "endedAt": "2026-12-07T17:01:13.601Z",
+          "durationSec": 1199.88,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": true,
+          "patchSource": "workdir",
+          "patchBytes": 3919,
+          "patchLines": 72,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 13891898,
+          "usageTotals": {
+            "uncachedInputTokens": 92850,
+            "outputTokens": 50952,
+            "cacheReadTokens": 13748096,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9933,
+          "modelCalls": 198,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T17:01:15.965Z",
+          "endedAt": "2026-12-07T17:20:22.481Z",
+          "durationSec": 1146.52,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": false,
+          "patchSource": "branch:agentteam/run-20261207170544-403e",
+          "patchBytes": 5742,
+          "patchLines": 118,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 6579298,
+          "usageTotals": {
+            "uncachedInputTokens": 278977,
+            "outputTokens": 125857,
+            "cacheReadTokens": 6174464,
+            "cacheWriteTokens": 0,
+            "cacheHitRatio": 0.9568
+          },
+          "cacheHitRatio": 0.9568,
+          "modelCalls": 158,
+          "phase": "finalized",
+          "itemCount": 2,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 0
+          }
+        }
+      }
+    },
+    {
+      "instance_id": "sympy__sympy-13091",
+      "repo": "sympy/sympy",
+      "version": "1.1",
+      "base_commit": "d1320814eda6549996190618a21eaf212cfd4d1e",
+      "tier": 1,
+      "difficulty": "15 min - 1 hour",
+      "modified_file_count": 21,
+      "arms": {
+        "s": {
+          "resolved": true,
+          "judgeStatus": "resolved",
+          "patchSuccessfullyApplied": true,
+          "infraFailure": false,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T17:21:15.139Z",
+          "endedAt": "2026-12-07T17:41:15.290Z",
+          "durationSec": 1200.15,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": true,
+          "patchSource": "workdir",
+          "patchBytes": 21247,
+          "patchLines": 594,
+          "patchEmpty": false,
+          "usageCoverageComplete": true,
+          "totalTokens": 14291422,
+          "usageTotals": {
+            "uncachedInputTokens": 91873,
+            "outputTokens": 51581,
+            "cacheReadTokens": 14147968,
+            "cacheWriteTokens": 0
+          },
+          "cacheHitRatio": 0.9935,
+          "modelCalls": 183,
+          "stopReason": null
+        },
+        "c": {
+          "resolved": false,
+          "judgeStatus": "empty_patch",
+          "patchSuccessfullyApplied": null,
+          "infraFailure": null,
+          "pluginCommit": "8c5bff895a990e55f0a99199c5afa05c0321fd87",
+          "startedAt": "2026-12-07T17:41:17.622Z",
+          "endedAt": "2026-12-07T18:01:18.396Z",
+          "durationSec": 1200.77,
+          "exitCode": 0,
+          "signal": null,
+          "timedOut": true,
+          "patchSource": "workdir",
+          "patchBytes": 0,
+          "patchLines": 0,
+          "patchEmpty": true,
+          "usageCoverageComplete": false,
+          "totalTokens": null,
+          "usageTotals": null,
+          "cacheHitRatio": null,
+          "modelCalls": null,
+          "phase": "planned",
+          "itemCount": 5,
+          "reworkRounds": 0,
+          "metaStallNudges": 0,
+          "eventStallNudges": 0,
+          "mergeConflicts": 0,
+          "switchEffects": {
+            "autoApprovedItems": 0,
+            "earlyStartedItems": 0,
+            "reviewerFanoutItems": 2
+          }
+        }
+      }
+    }
+  ]
+}
