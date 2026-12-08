@@ -97,6 +97,8 @@ export function createNotificationTracker({ now, settings }) {
           delayMs: stallDelayByTeam.get(teamId) ?? (settings.stallNudgeDelaySeconds ?? 45) * 1000,
           nudgesSent: 0,
           sawRunning: false,
+          runningSince: null,
+          activeWarned: false,
           escalated: false,
         })
         if (stallTracker.size > 5000) {
@@ -138,8 +140,11 @@ export function createNotificationTracker({ now, settings }) {
       if (trackedMember?.status === 'running') {
         entry.sawRunning = true
         entry.lastSentAt = nowMs
+        if (!Number.isFinite(entry.runningSince)) entry.runningSince = nowMs
       } else if (trackedMember) {
         entry.sawRunning = false
+        entry.runningSince = null
+        entry.activeWarned = false
       }
     }
   }

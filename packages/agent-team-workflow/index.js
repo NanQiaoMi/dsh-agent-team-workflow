@@ -35,7 +35,7 @@ import { scopeGuardReason } from './lib/scope-guard.js'
 import { createOrchestrator } from './lib/orchestrator.js'
 import { filterToolsByRole, resolveAllowedToolNames, resolveFullRoleToolNames } from './lib/tool-matrix.js'
 import { createThinkingRouter } from './lib/thinking-router.js'
-import { createUsageLedger } from './lib/telemetry.js'
+import { computeUsage, createUsageLedger } from './lib/telemetry.js'
 import { createTimelineRecorder, tokenTotalOf } from './lib/timeline.js'
 import { pendingReviewFor } from './lib/workflow.js'
 import { resolveMemberRole } from './lib/member-role.js'
@@ -51,14 +51,18 @@ const VERSION = '2.0.0'
 export function apply(ctx, config = {}) {
   const settings = resolveSettings(config)
   const roster = createRoster({ ctx })
-  // Efficiency timeline (docs/45 B4): buffered observations folded into the
-  // next commit, so recording never adds a board revision.
+  // Efficiency timeline (docs/45 B4) and live usage capture (ADR-054):
+  // buffered observations folded into the next commit with zero extra writes.
   let timeline = null
+  let foldLiveUsage = null
   const store = createStore({
     ctx,
     roster,
     settings,
-    decorate: settings.boardEfficiencyTimeline === false ? null : (agent, previous, next) => timeline?.apply(store.teamIdOf(agent), previous, next),
+    decorate: (agent, previous, next) => {
+      if (settings.boardEfficiencyTimeline !== false) timeline?.apply(store.teamIdOf(agent), previous, next)
+      if (settings.persistLiveUsage !== false) foldLiveUsage?.(agent, next)
+    },
   })
 
   // Optional seam: query model reasoning capabilities from Host LLM runtime.
@@ -82,6 +86,8 @@ export function apply(ctx, config = {}) {
   // right before disposal; usage capture merges these samples (P0).
   const usageLedger = createUsageLedger()
   const ledgerKeys = new Map()
+  const teamRoots = new Map()
+  const disposedLeadTeams = new Set()
   const sampleUsage = (agent) => {
     if (agent === null || agent === undefined) return
     let key = null
@@ -94,8 +100,10 @@ export function apply(ctx, config = {}) {
         } catch {
           runId = null
         }
-        key = { teamId: store.teamIdOf(agent), runId, member: { name: membership.name, role: membership.role } }
+        const teamId = store.teamIdOf(agent)
+        key = { teamId, runId, member: { name: membership.name, role: membership.role } }
         ledgerKeys.set(agent.id, key)
+        if (membership.role === 'lead' || membership.root) teamRoots.set(teamId, membership.root ?? agent)
       }
     } catch {
       key = null
@@ -124,6 +132,45 @@ export function apply(ctx, config = {}) {
     tokenUsage: () => tokenUsage,
     usageLedger,
   })
+  const buildLiveUsageSnapshot = (agent, state) => {
+    if (!state || typeof state !== 'object') return null
+    const teamId = state.teamId ?? store.teamIdOf(agent)
+    const liveMembers = []
+    const seen = new Set()
+    for (const candidate of [...(ctx.agents?.list?.() ?? []), ...installed.keys()]) {
+      if (!candidate || seen.has(candidate)) continue
+      seen.add(candidate)
+      const membership = roster.tryMembership(candidate)
+      if (membership === undefined) continue
+      if (store.teamIdOf(candidate) !== teamId) continue
+      sampleUsage(candidate)
+      liveMembers.push({ name: membership.name, role: membership.role, agent: candidate })
+    }
+    const ledger = usageLedger.entries(teamId, state.runId)
+    const routing = thinkingRouter?.snapshot?.(teamId) ?? null
+    const usage = computeUsage({ members: liveMembers, read: tokenUsage, state, routing, metrics: surfaceMetrics, ledger })
+    if (Object.keys(usage.members).length === 0) return null
+    if (routing !== null) usage.routing = routing
+    return usage
+  }
+  foldLiveUsage = (agent, next) => {
+    if (!next || typeof next !== 'object') return
+    if (next.phase === 'finalized' && next.usage) return
+    const snapshot = buildLiveUsageSnapshot(agent, next)
+    if (snapshot !== null) next.usage = snapshot
+  }
+  const flushTeamUsage = (agent) => {
+    if (settings.persistLiveUsage === false || !agent) return
+    const cached = store.peekCachedState?.(agent)
+    if (!cached || cached.phase === 'finalized') return
+    const snapshot = buildLiveUsageSnapshot(agent, cached)
+    if (snapshot !== null) store.flushUsageSync?.(agent, snapshot)
+  }
+  const flushAllLiveUsage = () => {
+    if (settings.persistLiveUsage === false) return
+    for (const agent of installed.keys()) sampleUsage(agent)
+    for (const rootAgent of teamRoots.values()) flushTeamUsage(rootAgent)
+  }
   // Cross-run history (ADR-037): one summary line per ended run.
   const runHistory = createRunHistoryRecorder({
     store,
@@ -271,6 +318,7 @@ export function apply(ctx, config = {}) {
     refreshMemberTools,
     surfaceMetrics,
     usageLedger,
+    timeline,
   })
 
   // Start autonomous watchdog timer
@@ -287,7 +335,7 @@ export function apply(ctx, config = {}) {
       if (!installed.has(agent)) maybeInstall(agent)
       sampleUsage(agent)
       recordStatus(agent, status)
-      if (status !== 'idle') return
+      if (status !== 'idle' && status !== 'error') return
       if (roster.tryMembership(agent) === undefined) return
       orchestrator.scheduleReconcile(agent)
     })
@@ -349,6 +397,9 @@ export function apply(ctx, config = {}) {
 
     const { dispose, toolDisposers } = install(agent, ctx, { settings, tools: scopedTools, store, policy, thinkingRouter })
     installed.set(agent, { dispose, toolDisposers, role: memberRole })
+    if (membership.role === 'lead' || membership.root) {
+      teamRoots.set(store.teamIdOf(agent), membership.root ?? agent)
+    }
     // Warm the prompt-context summary so the first step already sees the run
     // instead of waiting for the member to call a tool. Best effort: a missing
     // or unreadable board is not an installation failure.
@@ -366,15 +417,27 @@ export function apply(ctx, config = {}) {
     // Disposal fires before the session detaches: last chance to read usage.
     sampleUsage(agent)
     recordStatus(agent, 'disposed')
+    const disposedKey = ledgerKeys.get(agent?.id) ?? null
     ledgerKeys.delete(agent?.id)
+    if (disposedKey !== null) {
+      if (disposedKey.member?.role === 'lead') {
+        disposedLeadTeams.add(disposedKey.teamId)
+        flushTeamUsage(agent)
+      } else if (disposedLeadTeams.has(disposedKey.teamId)) {
+        flushTeamUsage(teamRoots.get(disposedKey.teamId) ?? agent)
+      }
+    }
     disposeEntry(installed.get(agent))
     installed.delete(agent)
     thinkingRouter.clearAgent(agent.id)
   })
   ctx.effect(
     () => () => {
+      flushAllLiveUsage()
       for (const entry of installed.values()) disposeEntry(entry)
       installed.clear()
+      teamRoots.clear()
+      disposedLeadTeams.clear()
       thinkingRouter.dispose()
     },
     'agent-team-workflow.scopedTools()',
@@ -397,6 +460,7 @@ export function apply(ctx, config = {}) {
     }
     tokenUsage = read
     scope.effect(() => () => {
+      flushAllLiveUsage()
       tokenUsage = () => null
     }, 'agent-team-workflow: token usage seam')
   })

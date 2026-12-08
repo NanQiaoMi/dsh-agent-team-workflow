@@ -28,6 +28,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   boardEfficiency: true,
   /** Record real phase transitions, member busy spans, Lead wakes and a bounded token sample ring into the board (docs/45 B4). */
   boardEfficiencyTimeline: true,
+  /** Fold live/ledger token usage into state.json on commit and flush on Lead disposal/teardown so interrupted runs preserve usage & coverage (ADR-054). */
+  persistLiveUsage: true,
   /** Host-local tool cards via presentCall/presentResult; opt-in until Probe-2 passes live. */
   richToolPresentation: false,
   /**
@@ -201,6 +203,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   maxStallNudges: 2,
   /** Minimum seconds elapsed since last wake/nudge before treating an inactive member as stalled. */
   stallNudgeDelaySeconds: 45,
+  /** Seconds a continuously running member may stay on an item with zero board progress before warning the Lead (0 disables, ADR-054). */
+  activeStallTimeoutSeconds: 420,
   /** Subscribe to agent/status idle events for near-instant orchestration. */
   eventDrivenOrchestrator: true,
   /** Spawn Wave 1 workers upfront and defer Wave 2+/pure reviewers until ready/reported. */

@@ -138,3 +138,46 @@ export function createStallController({ root, teamId, settings, now, members, ac
     return true
   }
 }
+
+/**
+ * Build the per-pass active-stall controller (ADR-054).
+ *
+ * Unlike `createStallController` (which nudges inactive members), a worker or
+ * reviewer stuck inside a hanging shell command stays `running`. After
+ * `activeStallTimeoutSeconds` without board progress, emit one non-destructive
+ * Lead alert so the Lead can inspect or interrupt it.
+ */
+export function createActiveStallController({ root, teamId, settings, now, members, actionsTaken, stallTracker, sendNotice, recordEvent, getRunSettings }) {
+  return async function maybeHandleActiveStall({ action, targetName, item, role, expectedTool }) {
+    const runSettings = getRunSettings() ?? {}
+    const timeoutSeconds = runSettings.activeStallTimeoutSeconds ?? settings.activeStallTimeoutSeconds ?? 420
+    if (timeoutSeconds <= 0) return false
+    const key = `${teamId}:${action}:${targetName}:${item.id}`
+    const entry = stallTracker.get(key)
+    if (!entry || entry.activeWarned || entry.escalated || !Number.isFinite(entry.runningSince)) return false
+    const checkNow = now()
+    const elapsedMs = checkNow - entry.runningSince
+    if (elapsedMs < timeoutSeconds * 1000) return false
+
+    const elapsedSeconds = Math.max(0, Math.round(elapsedMs / 1000))
+    const leadMember = members.find((m) => m.role === 'lead') ?? { name: 'lead' }
+    const msg = `[LEAD_ARBITRATION_REQUIRED] Member "${targetName}" has been running continuously on ${item.id} "${item.subject}" (${role}) for ${elapsedSeconds}s without calling ${expectedTool}.\nAction: inspect whether it is blocked in a hanging command; if stuck, interrupt with team_flow_stop { action: "interrupt", member: "${targetName}", reason: "long-running command stall" } and steer it to bound or skip the slow check.`
+    const ok = await sendNotice(root, leadMember.name, msg)
+    if (!ok) return false
+    entry.activeWarned = true
+    await recordEvent({
+      at: new Date(checkNow).toISOString(),
+      type: 'member/active-stall-warning',
+      actor: 'orchestrator',
+      detail: `${targetName} on ${item.id} (${role}, running ${elapsedSeconds}s without progress)`,
+    })
+    actionsTaken.push({
+      type: 'active-stall-warning',
+      target: leadMember.name,
+      stalledMember: targetName,
+      itemId: item.id,
+      elapsedSeconds,
+    })
+    return true
+  }
+}

@@ -80,6 +80,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
         }
         const staffed = await staffEntries({ ctx, roster, agent, entries, settings, signal: exec.signal })
         const warnings = staffed.failed.map((entry) => `${entry.name}: ${entry.error}`)
+        if (staffed.skipped.length > 0) warnings.push(`already active (running): ${staffed.skipped.join(', ')} — wait for them to finish instead of re-staffing or polling`)
         if (staffed.needs_spawn.length > 0) warnings.push(`capacity limit: ${staffed.needs_spawn.map((entry) => entry.name).join(', ')}`)
         if (args.reason) warnings.push(`reason: ${String(args.reason).slice(0, 200)}`)
         return {
