@@ -407,12 +407,12 @@ export function createStore({ ctx, roster = null, settings, decorate = null }) {
   async function readArchivedItem(agent, itemId) {
     const path = archivePath(agent, itemId)
     const memorized = memoryArchives.get(path)
-    if (!settings.writeArtifacts && memorized !== undefined) return cloneJson(memorized)
+    if (!settings.writeArtifacts && memorized !== undefined) return structuredClone(memorized)
     let raw
     try {
       raw = await readFile(path, 'utf8')
     } catch (error) {
-      if (error?.code === 'ENOENT') return memorized === undefined ? null : cloneJson(memorized)
+      if (error?.code === 'ENOENT') return memorized === undefined ? null : structuredClone(memorized)
       throw new RunStateError(`cannot read archived item at ${path}: ${error.message}`, 'WORKFLOW_ARCHIVE_UNREADABLE')
     }
     let parsed
@@ -422,7 +422,7 @@ export function createStore({ ctx, roster = null, settings, decorate = null }) {
       throw new RunStateError(`archived item at ${path} is not valid JSON: ${error.message}`, 'WORKFLOW_ARCHIVE_CORRUPT')
     }
     memoryArchives.set(path, parsed)
-    return parsed
+    return structuredClone(parsed)
   }
 
   /**

@@ -37,18 +37,20 @@ export async function checkLiveBudgetBreaker({
   markNotified,
   sendNotice,
 }) {
+  const tokenBudgetPerRun = state?.settings?.tokenBudgetPerRun ?? settings.tokenBudgetPerRun ?? 0
+  const tokenBudgetPerMember = state?.settings?.tokenBudgetPerMember ?? settings.tokenBudgetPerMember ?? 0
   const sampledUsage = readUsage(members, state)
-  if (sampledUsage === null || !(settings.tokenBudgetPerMember > 0 || settings.tokenBudgetPerRun > 0)) {
+  if (sampledUsage === null || !(tokenBudgetPerMember > 0 || tokenBudgetPerRun > 0)) {
     return null
   }
   const violations = []
-  if (settings.tokenBudgetPerRun > 0 && tokenTotal(sampledUsage.totals) > settings.tokenBudgetPerRun) {
-    violations.push(`run used ${tokenTotal(sampledUsage.totals)} tokens (budget ${settings.tokenBudgetPerRun})`)
+  if (tokenBudgetPerRun > 0 && tokenTotal(sampledUsage.totals) > tokenBudgetPerRun) {
+    violations.push(`run used ${tokenTotal(sampledUsage.totals)} tokens (budget ${tokenBudgetPerRun})`)
   }
-  if (settings.tokenBudgetPerMember > 0) {
+  if (tokenBudgetPerMember > 0) {
     for (const [name, totals] of Object.entries(sampledUsage.members)) {
-      if (tokenTotal(totals) > settings.tokenBudgetPerMember) {
-        violations.push(`member "${name}" used ${tokenTotal(totals)} tokens (budget ${settings.tokenBudgetPerMember})`)
+      if (tokenTotal(totals) > tokenBudgetPerMember) {
+        violations.push(`member "${name}" used ${tokenTotal(totals)} tokens (budget ${tokenBudgetPerMember})`)
       }
     }
   }
@@ -122,17 +124,17 @@ export async function provisionUnblockedWorktrees({
   lastRevByTeam,
 }) {
   if (
-    !settings.autoWakeUnblocked ||
-    !state.settings?.gitEnabled ||
-    state.settings?.worktreeIsolation === 'off' ||
-    state.settings?.autoWorktree === false
+    (state.settings?.autoWakeUnblocked ?? settings.autoWakeUnblocked) === false ||
+    !(state.settings?.gitEnabled ?? settings.gitEnabled) ||
+    (state.settings?.worktreeIsolation ?? settings.worktreeIsolation ?? 'off') === 'off' ||
+    (state.settings?.autoWorktree ?? settings.autoWorktree) === false
   ) {
     return { state, stateRev }
   }
   const needsWorktree = []
   for (const item of state.items) {
     if (item.status !== ITEM_STATUS.PENDING && item.status !== ITEM_STATUS.CHANGES_REQUESTED) continue
-    if (isItemBlockedByExternalReview(state, item, { settings })) continue
+    if (isItemBlockedByExternalReview(state, item, { settings: state.settings ?? settings })) continue
     if (typeof item.owner !== 'string' || item.owner.length === 0) continue
     if (item.git?.worktreePath) continue
     if (!dependenciesAllowStart(state, item)) continue
