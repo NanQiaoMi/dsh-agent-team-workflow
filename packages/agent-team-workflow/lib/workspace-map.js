@@ -13,17 +13,32 @@
  * never an error, and a missing map yields no section at all.
  */
 
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import { join, extname } from 'node:path'
 
 import { readDevkitSummaryReadOnly } from './devkit.js'
+import { detectProjectRuntime } from './devkit/scanner.js'
 
 /** Hard byte budget for the rendered map (the brief has its own budget). */
 export const WORKSPACE_MAP_BUDGET = 700
 /** Maximum files listed across all scopes. */
 export const MAX_MAP_FILES = 12
 /** Directory names never descended into. */
-const SKIP_DIRS = new Set(['node_modules', '.git', '.agentteam', 'dist', 'build', 'coverage', '.dsh-state', '.dsh-artifacts'])
+const SKIP_DIRS = new Set([
+  'node_modules',
+  '.git',
+  '.agentteam',
+  'dist',
+  'build',
+  'coverage',
+  '.dsh-state',
+  '.dsh-artifacts',
+  '__pycache__',
+  '.venv',
+  'venv',
+  'target',
+  'vendor',
+])
 /** Extensions worth listing; everything else would be noise. */
 const CODE_EXT = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.go', '.rs', '.java', '.rb', '.php', '.json'])
 
@@ -65,12 +80,16 @@ async function collectFiles(cwd, scope, out, limit) {
 
 /** @returns the discovered test command, or ''. */
 async function discoverTestCommand(cwd, devkit) {
-  const runner = typeof devkit?.runtime?.testRunner === 'string' ? devkit.runtime.testRunner.trim() : ''
-  if (runner.length > 0) return runner
+  if (devkit?.runtime && typeof devkit.runtime === 'object') {
+    return typeof devkit.runtime.testRunner === 'string' ? devkit.runtime.testRunner.trim() : ''
+  }
   try {
-    const pkg = JSON.parse(String(await readFile(join(cwd, 'package.json'), 'utf8')))
-    const test = typeof pkg?.scripts?.test === 'string' ? pkg.scripts.test.trim() : ''
-    return test.length > 0 ? `npm test (${test})` : ''
+    const detected = await detectProjectRuntime(cwd)
+    if (detected.runtime.type === 'node') {
+      const test = typeof detected.pkg?.scripts?.test === 'string' ? detected.pkg.scripts.test.trim() : ''
+      return test.length > 0 ? `npm test (${test})` : ''
+    }
+    return typeof detected.runtime.testRunner === 'string' ? detected.runtime.testRunner.trim() : ''
   } catch {
     return ''
   }
@@ -82,7 +101,8 @@ async function discoverTestCommand(cwd, devkit) {
  * the remaining budget allows.
  */
 function renderMap({ files, testCommand, moduleNames }) {
-  const test = testCommand.length > 120 ? `${testCommand.slice(0, 119)}…` : testCommand
+  const cleanTest = typeof testCommand === 'string' ? testCommand.trim() : ''
+  const test = cleanTest.length > 120 ? `${cleanTest.slice(0, 119)}…` : cleanTest
   const testLine = test.length > 0 ? `Test: ${test}` : ''
   const moduleLine = moduleNames.length > 0 ? `Devkit modules: ${moduleNames.join(', ')}` : ''
   const reserved = [testLine, moduleLine].filter((line) => line.length > 0).reduce((sum, line) => sum + line.length + 1, 0)

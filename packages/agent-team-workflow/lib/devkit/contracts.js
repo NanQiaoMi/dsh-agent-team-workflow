@@ -5,8 +5,9 @@
  * `../contract-stubs.js`.
  */
 
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, resolve } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { mkdir, readdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { validateContract } from '../contract-stubs.js'
 import { devkitDir, ensureDevkit, extractExports } from './scanner.js'
@@ -74,7 +75,7 @@ export async function publishContract(cwd, contract) {
   await mkdir(dir, { recursive: true })
   const safeId = id.replace(/[^A-Za-z0-9._-]/g, '_')
   const target = join(dir, `${safeId}.json`)
-  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`
+  const tmp = `${target}.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}.tmp`
   await writeFile(tmp, JSON.stringify(contract, null, 2), 'utf8')
   await rename(tmp, target)
 
@@ -196,6 +197,19 @@ export async function scaffoldContract(cwd, options = {}) {
 }
 
 /**
+ * Return true iff `targetPath` is strictly inside `rootDir` (separator-safe;
+ * rejects parent traversal, cross-drive paths, and sibling-prefix escapes such
+ * as `/repo-evil/x.js` against `/repo`).
+ * @param {string} rootDir
+ * @param {string} targetPath
+ * @returns {boolean}
+ */
+function isInsideRoot(rootDir, targetPath) {
+  const rel = relative(rootDir, targetPath)
+  return rel.length > 0 && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
+}
+
+/**
  * Validate an item handoff packet against registered devkit contracts.
  * @param {string} cwd - workspace root.
  * @param {object} handoffPacket - handoff packet from report or item.
@@ -231,12 +245,15 @@ export async function validateItemHandoff(cwd, handoffPacket) {
   if (handoffPacket.entry && typeof handoffPacket.entry === 'string') {
     const entryPath = resolve(cwd, handoffPacket.entry)
     const normalizedCwd = resolve(cwd)
-    if (entryPath.startsWith(normalizedCwd)) {
+    if (isInsideRoot(normalizedCwd, entryPath)) {
       try {
-        const content = await readFile(entryPath, 'utf8')
-        entryExists = true
-        const parsed = extractExports(content)
-        for (const exp of parsed) exportsSet.add(exp)
+        const [realCwd, realEntry] = await Promise.all([realpath(normalizedCwd), realpath(entryPath)])
+        if (isInsideRoot(realCwd, realEntry)) {
+          const content = await readFile(realEntry, 'utf8')
+          entryExists = true
+          const parsed = extractExports(content)
+          for (const exp of parsed) exportsSet.add(exp)
+        }
       } catch {
         entryExists = false
       }
