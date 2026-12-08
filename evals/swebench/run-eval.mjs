@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * Automated SWE-bench Verified runner for DSH headless (Arm S) and headless-team (Arm C / P).
+ * Automated SWE-bench Verified runner for DSH headless (Arm S) and headless-team (Arm C / C+ / P).
  * Zero external dependencies.
  */
 
@@ -52,10 +52,21 @@ export const PATCH_EXCLUDE_PATHSPECS = Object.freeze([
 
 const APPROVING_VERDICTS = new Set(['approve', 'approve_with_nits'])
 const ERROR_FINAL_REASONS = new Set(['error', 'aborted', 'timeout', 'cancelled', 'canceled', 'failed'])
+const VALID_ARMS = ['s', 'c', 'c2', 'p']
+
+export function normalizeArmId(raw) {
+  const normalized = String(raw ?? '').trim().toLowerCase()
+  if (normalized === 'c+' || normalized === 'c-plus') return 'c2'
+  return normalized
+}
+
+export function isTeamArm(arm) {
+  return arm === 'c' || arm === 'c2' || arm === 'p'
+}
 
 const USAGE_TEXT = `Usage: node evals/swebench/run-eval.mjs [options]
   --subset <path>        Subset JSON (default: evals/swebench/subset-v1.json)
-  --arms <s,c[,p]>       Comma-separated arms (default: s,c)
+  --arms <s,c[,c2,p]>    Comma-separated arms (default: s,c; aliases: c+, c-plus)
   --only <instance_id>   Run only this instance_id
   --limit <n>            Max tasks from subset to run
   --tier <1|2>           Filter by tier
@@ -96,7 +107,7 @@ export function parseArgs(argv) {
     const a = argv[i]
     if (a === '--subset') { args.subset = path.resolve(takeValue(i, a)); i += 1 }
     else if (a === '--arms') {
-      args.arms = takeValue(i, a).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
+      args.arms = takeValue(i, a).split(',').map((s) => normalizeArmId(s)).filter(Boolean)
       i += 1
     }
     else if (a === '--only') { args.only = takeValue(i, a); i += 1 }
@@ -116,11 +127,11 @@ export function parseArgs(argv) {
   }
   if (args.help) return args
   if (args.arms.length === 0) {
-    throw new Error('At least one arm must be specified via --arms (valid: s, c, p)')
+    throw new Error(`At least one arm must be specified via --arms (valid: ${VALID_ARMS.join(', ')})`)
   }
   for (const arm of args.arms) {
-    if (!['s', 'c', 'p'].includes(arm)) {
-      throw new Error(`Invalid arm "${arm}". Valid arms: s, c, p`)
+    if (!VALID_ARMS.includes(arm)) {
+      throw new Error(`Invalid arm "${arm}". Valid arms: ${VALID_ARMS.join(', ')}`)
     }
   }
   if (!Number.isFinite(args.timeoutMin) || args.timeoutMin <= 0) {
@@ -152,6 +163,10 @@ export function parseOverlayYaml(yamlText) {
     model: null,
     fastPath: null,
     hostVerifyOnReport: null,
+    autoDiscoverVerifyCommands: null,
+    persistLiveUsage: null,
+    activeStallTimeoutSeconds: null,
+    lazySpawnTimeoutSeconds: null,
     gitVerifyCommands: [],
   }
   const lines = String(yamlText ?? '').split(/\r?\n/)
@@ -197,12 +212,27 @@ export function parseOverlayYaml(yamlText) {
       if (key === 'provider' && val) result.provider = unquoteYamlScalar(val)
       else if (key === 'model' && val) result.model = unquoteYamlScalar(val)
     } else if (currentId === 'agent-team-workflow') {
+      const scalar = unquoteYamlScalar(val)
       if (key === 'fastPath') {
-        if (val === 'true') result.fastPath = true
-        else if (val === 'false') result.fastPath = false
+        if (scalar === 'true') result.fastPath = true
+        else if (scalar === 'false') result.fastPath = false
       } else if (key === 'hostVerifyOnReport') {
-        if (val === 'true') result.hostVerifyOnReport = true
-        else if (val === 'false') result.hostVerifyOnReport = false
+        if (scalar === 'true') result.hostVerifyOnReport = true
+        else if (scalar === 'false') result.hostVerifyOnReport = false
+      } else if (key === 'autoDiscoverVerifyCommands') {
+        if (scalar === 'true') result.autoDiscoverVerifyCommands = true
+        else if (scalar === 'false') result.autoDiscoverVerifyCommands = false
+      } else if (key === 'persistLiveUsage') {
+        if (scalar === 'true') result.persistLiveUsage = true
+        else if (scalar === 'false') result.persistLiveUsage = false
+      } else if (key === 'activeStallTimeoutSeconds') {
+        if (scalar !== '' && Number.isFinite(Number(scalar))) {
+          result.activeStallTimeoutSeconds = Number(scalar)
+        }
+      } else if (key === 'lazySpawnTimeoutSeconds') {
+        if (scalar !== '' && Number.isFinite(Number(scalar))) {
+          result.lazySpawnTimeoutSeconds = Number(scalar)
+        }
       } else if (key === 'gitVerifyCommands') {
         result.gitVerifyCommands = []
         if (val === '' || val === null) {
@@ -224,26 +254,39 @@ export function parseOverlayYaml(yamlText) {
 }
 
 export function overlayPathForArm(arm) {
-  const overlayFile = arm === 's' ? 'arm-s-solo.yml' : arm === 'p' ? 'arm-p-fastpath.yml' : 'arm-c-default.yml'
+  const id = normalizeArmId(arm)
+  const overlayFile = !isTeamArm(id)
+    ? 'arm-s-solo.yml'
+    : id === 'p'
+      ? 'arm-p-fastpath.yml'
+      : id === 'c2'
+        ? 'arm-c-plus.yml'
+        : 'arm-c-default.yml'
   return path.join(__dirname, 'overlays', overlayFile)
 }
 
 export async function validateArmOverlays(arms, { overlayPaths = {} } = {}) {
   const infoByArm = {}
-  for (const arm of arms) {
-    const overlayPath = overlayPaths[arm] ?? overlayPathForArm(arm)
+  for (const rawArm of arms) {
+    const arm = normalizeArmId(rawArm)
+    const overlayPath = overlayPaths[arm] ?? overlayPaths[rawArm] ?? overlayPathForArm(arm)
     if (!fsSync.existsSync(overlayPath)) {
       throw new Error(`Missing overlay file for arm "${arm}": ${overlayPath}`)
     }
     const yamlText = await fs.readFile(overlayPath, 'utf8')
     const parsed = parseOverlayYaml(yamlText)
-    if (arm === 'p' && parsed.fastPath === true) {
-      if (parsed.hostVerifyOnReport === false || parsed.gitVerifyCommands.length === 0) {
+    if (isTeamArm(arm) && parsed.fastPath === true) {
+      if (
+        parsed.hostVerifyOnReport === false ||
+        (parsed.gitVerifyCommands.length === 0 && parsed.autoDiscoverVerifyCommands !== true)
+      ) {
         throw new Error(
-          `Arm "p" (${path.basename(overlayPath)}) has fastPath: true with ` +
-            `gitVerifyCommands=[${parsed.gitVerifyCommands.join(', ')}] and hostVerifyOnReport=${parsed.hostVerifyOnReport}. ` +
+          `Arm "${arm}" (${path.basename(overlayPath)}) has fastPath: true with ` +
+            `gitVerifyCommands=[${parsed.gitVerifyCommands.join(', ')}], ` +
+            `autoDiscoverVerifyCommands=${parsed.autoDiscoverVerifyCommands}, and ` +
+            `hostVerifyOnReport=${parsed.hostVerifyOnReport}. ` +
             `team_flow_plan hard-throws when fastPath is enabled without host verification commands. ` +
-            `Configure non-empty repo/task-appropriate gitVerifyCommands (and hostVerifyOnReport: true) in ${overlayPath} before running --arms p.`,
+            `Configure non-empty gitVerifyCommands or set autoDiscoverVerifyCommands: true (and hostVerifyOnReport: true) in ${overlayPath} before running --arms ${arm}.`,
         )
       }
     }
@@ -392,7 +435,7 @@ export async function prepareWorkdir(mirrorDir, taskWorkdir, baseCommit) {
 }
 
 function buildPrompt(task, arm) {
-  if (arm === 's') {
+  if (!isTeamArm(normalizeArmId(arm))) {
     return [
       `You are solving a real repository issue (${task.instance_id} in ${task.repo}).`,
       `Fix the bug or implement the requested change directly in the current working tree.`,
@@ -423,7 +466,7 @@ function buildPrompt(task, arm) {
 }
 
 export function dshArgsForArm(arm, overlayPath = overlayPathForArm(arm)) {
-  if (arm === 's') {
+  if (!isTeamArm(normalizeArmId(arm))) {
     return ['--profile', 'headless', '--patch', overlayPath, '--approval-policy', 'never', '--json', '-']
   }
   return ['--profile', 'headless-team', '--patch', overlayPath, '--approval-policy', 'never', '--json', '-']
@@ -746,11 +789,17 @@ export function summarizeTeamState(stateObj) {
       phase: null,
       usageCoverageComplete: false,
       totalTokens: null,
+      partialTotalTokens: null,
       usageTotals: null,
       itemCount: null,
       reworkRounds: null,
       stallNudges: null,
       modelCalls: null,
+      verifyCommandsSource: null,
+      resolvedVerifyCommands: [],
+      lazySpawnEvents: 0,
+      mergeConflicts: 0,
+      autoApprovedItems: 0,
     }
   }
   const complete = stateObj.usage?.coverage?.complete === true
@@ -758,6 +807,19 @@ export function summarizeTeamState(stateObj) {
   const totalTokens = complete && t
     ? (t.uncachedInputTokens || 0) + (t.outputTokens || 0) + (t.cacheReadTokens || 0) + (t.cacheWriteTokens || 0)
     : null
+  let partialTotalTokens = null
+  if (!complete && t && typeof t === 'object') {
+    const parts = [
+      t.uncachedInputTokens ?? 0,
+      t.outputTokens ?? 0,
+      t.cacheReadTokens ?? 0,
+      t.cacheWriteTokens ?? 0,
+    ]
+    if (parts.every(Number.isFinite)) {
+      const sum = parts[0] + parts[1] + parts[2] + parts[3]
+      if (sum > 0) partialTotalTokens = sum
+    }
+  }
   const items = Array.isArray(stateObj.items) ? stateObj.items : []
   const events = Array.isArray(stateObj.events) ? stateObj.events : []
   const reworkRounds = items.reduce((acc, it) => {
@@ -770,6 +832,19 @@ export function summarizeTeamState(stateObj) {
   const stallNudges = events.filter(
     (e) => e && (e.type === 'member/stall-nudge' || e.type === 'member/active-stall-warning'),
   ).length
+  const lazySpawnEvents = events.filter(
+    (e) => e && (e.type === 'member/lazy-spawn-retry' || e.type === 'member/lazy-spawn-timeout'),
+  ).length
+  const mergeConflicts = events.filter(
+    (e) => e && e.type === 'git/worktree-merge-conflict',
+  ).length
+  const autoApprovedItems = items.filter(
+    (it) => it && (it.approvedBy === 'host:auto-low-risk' || it.approvedBy === 'host:low-risk' || it.approvedBy === 'host:fast-path'),
+  ).length
+  const verifyCommandsSource = stateObj.settings?.verifyCommandsSource ?? null
+  const resolvedVerifyCommands = Array.isArray(stateObj.settings?.gitVerifyCommands)
+    ? stateObj.settings.gitVerifyCommands
+    : []
   const routing = stateObj.usage?.routing
   let modelCalls = null
   if (routing && typeof routing === 'object') {
@@ -779,11 +854,17 @@ export function summarizeTeamState(stateObj) {
     phase: stateObj.phase ?? null,
     usageCoverageComplete: complete,
     totalTokens,
+    partialTotalTokens,
     usageTotals: t,
     itemCount: items.length,
     reworkRounds,
     stallNudges,
     modelCalls,
+    verifyCommandsSource,
+    resolvedVerifyCommands,
+    lazySpawnEvents,
+    mergeConflicts,
+    autoApprovedItems,
   }
 }
 
@@ -883,7 +964,7 @@ async function main() {
     })
 
     let stateObj = null
-    if (arm === 'c' || arm === 'p') {
+    if (isTeamArm(arm)) {
       const statePath = await findLatestTeamState(taskWorkdir)
       if (statePath) {
         const raw = await fs.readFile(statePath, 'utf8')
@@ -900,9 +981,9 @@ async function main() {
     const patchEmpty = patch.trim().length === 0
 
     const eventsText = await fs.readFile(eventsPath, 'utf8').catch(() => '')
-    const metrics = arm === 's'
-      ? parseSoloUsageFromEvents(eventsText, { timedOut: proc.timedOut, exitCode: proc.exitCode })
-      : summarizeTeamState(stateObj)
+    const metrics = isTeamArm(arm)
+      ? summarizeTeamState(stateObj)
+      : parseSoloUsageFromEvents(eventsText, { timedOut: proc.timedOut, exitCode: proc.exitCode })
 
     const meta = {
       instance_id: task.instance_id,

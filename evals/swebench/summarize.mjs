@@ -13,10 +13,24 @@ import { fileURLToPath } from 'node:url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
+export const SUMMARY_ARMS = Object.freeze(['s', 'c', 'c2', 'p'])
+
+const ARM_DISPLAY_LABELS = Object.freeze({
+  s: 'Arm S',
+  c: 'Arm C',
+  c2: 'Arm C+',
+  p: 'Arm P',
+})
+
+export function armDisplayLabel(arm) {
+  return ARM_DISPLAY_LABELS[arm] ?? `Arm ${String(arm).toUpperCase()}`
+}
+
 const USAGE_TEXT = `Usage: node evals/swebench/summarize.mjs [options]
   --results-dir <path>   Results directory (default: evals/swebench/results/latest)
   --judge-s <path>       Official judge JSON for Arm S
   --judge-c <path>       Official judge JSON for Arm C
+  --judge-c2 <path>      Official judge JSON for Arm C+ (alias: --judge-c-plus)
   --judge-p <path>       Official judge JSON for Arm P
   --out <path>           Write Markdown summary to this file`
 
@@ -38,6 +52,7 @@ export function parseArgs(argv) {
     if (a === '--results-dir') { args.resultsDir = path.resolve(takeValue(i, a)); i += 1 }
     else if (a === '--judge-s') { args.judges.s = path.resolve(takeValue(i, a)); i += 1 }
     else if (a === '--judge-c') { args.judges.c = path.resolve(takeValue(i, a)); i += 1 }
+    else if (a === '--judge-c2' || a === '--judge-c-plus') { args.judges.c2 = path.resolve(takeValue(i, a)); i += 1 }
     else if (a === '--judge-p') { args.judges.p = path.resolve(takeValue(i, a)); i += 1 }
     else if (a === '--out') { args.out = path.resolve(takeValue(i, a)); i += 1 }
     else if (a === '--help' || a === '-h') { args.help = true }
@@ -155,7 +170,7 @@ export function computeStats(runs, judgeReport) {
   const nonEmpty = runs.filter((r) => r.patchEmpty === false).length
   const timeouts = runs.filter((r) => r.timedOut === true).length
   const finalized = runs.filter((r) => r.phase === 'finalized').length
-  const isTeam = runs.some((r) => r.arm === 'c' || r.arm === 'p')
+  const isTeam = runs.some((r) => r.arm === 'c' || r.arm === 'c2' || r.arm === 'p')
   const durations = runs.map((r) => r.durationSec).filter((v) => typeof v === 'number')
   const completeTokens = runs
     .filter((r) => r.usageCoverageComplete === true && typeof r.totalTokens === 'number')
@@ -225,13 +240,7 @@ export function renderArmRow(label, stats) {
   return `| ${label} | ${stats.n} | ${resolved} | ${pct(stats.nonEmpty, stats.n)} | ${fin} | ${pct(stats.timeouts, stats.n)} | ${durStr} | ${tokStr} | ${cpr} |`
 }
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2))
-  if (args.help) {
-    console.log(USAGE_TEXT)
-    return
-  }
-
+export async function buildSummaryMarkdown(args) {
   const lines = [
     `# SWE-bench Verified 实测汇总 (ADR-008)`,
     ``,
@@ -244,19 +253,20 @@ async function main() {
 
   let anyPartialJudge = false
 
-  for (const arm of ['s', 'c', 'p']) {
+  for (const arm of SUMMARY_ARMS) {
     const runs = await loadArmRuns(args.resultsDir, arm)
     if (runs.length === 0) continue
-    const judgeReport = await loadJudgeReport(args.judges[arm])
+    const judgeReport = await loadJudgeReport(args.judges?.[arm])
     const overall = computeStats(runs, judgeReport)
     if (overall.judgePartial) anyPartialJudge = true
-    lines.push(renderArmRow(`Arm ${arm.toUpperCase()} (总计)`, overall))
+    const displayLabel = armDisplayLabel(arm)
+    lines.push(renderArmRow(`${displayLabel} (总计)`, overall))
     for (const tier of [1, 2]) {
       const sub = runs.filter((r) => r.tier === tier)
       if (sub.length > 0) {
         const subStats = computeStats(sub, judgeReport)
         if (subStats.judgePartial) anyPartialJudge = true
-        lines.push(renderArmRow(`Arm ${arm.toUpperCase()} · Tier ${tier}`, subStats))
+        lines.push(renderArmRow(`${displayLabel} · Tier ${tier}`, subStats))
       }
     }
   }
@@ -269,7 +279,17 @@ async function main() {
     lines.push(`- 警告：部分组别存在未全量裁判样本（标有 \`[partial: g/n graded]\`），Resolved 比率以已裁判样本数 \`g\` 为分母，且 Cost / Resolved 置为 \`n/a\`。`)
   }
 
-  const md = lines.join('\n') + '\n'
+  return lines.join('\n') + '\n'
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2))
+  if (args.help) {
+    console.log(USAGE_TEXT)
+    return
+  }
+
+  const md = await buildSummaryMarkdown(args)
   if (args.out) {
     await fs.writeFile(args.out, md, 'utf8')
     console.log(`Wrote summary to ${args.out}`)

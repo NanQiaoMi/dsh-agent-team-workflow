@@ -17,6 +17,7 @@
     routeCaching: true
     boardEfficiency: true
     boardEfficiencyTimeline: true
+    persistLiveUsage: true
     richToolPresentation: false
     suppressNoOpWakeups: true
     autoConcludeTerminalTools: false
@@ -43,6 +44,7 @@
     gitRemote: origin
     gitBranchPrefix: agentteam/
     gitVerifyCommands: []
+    autoDiscoverVerifyCommands: false
     integrationVerifyCommands: []
     gitRequireVerify: false
     hostVerifyOnReport: true
@@ -93,6 +95,8 @@
     watchdogMaxIntervalSeconds: 180
     maxStallNudges: 2
     stallNudgeDelaySeconds: 45
+    activeStallTimeoutSeconds: 0
+    lazySpawnTimeoutSeconds: 0
     presetToolPruning: true
     legacyAllTools: false
     roleToolScoping: true
