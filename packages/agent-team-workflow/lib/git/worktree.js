@@ -59,7 +59,7 @@ export async function gitWorktreeRemove(input = {}) {
   }
 }
 
-/** @returns the registered worktrees `{ ok, worktrees: [{path, branch}] }`. */
+/** @returns the registered worktrees `{ ok, worktrees: [{path, branch, head, detached, bare}] }`. */
 export async function gitWorktreeList(input = {}) {
   try {
     const cwd = textOf(input.cwd).trim()
@@ -69,15 +69,37 @@ export async function gitWorktreeList(input = {}) {
     const listed = await git(input.exec, root, ['worktree', 'list', '--porcelain'])
     if (listed.exitCode !== 0) return fail(`worktree list failed: ${tailOf(listed.stderr || listed.stdout, ERROR_TAIL)}`)
     const worktrees = []
-    let current = {}
-    for (const line of listed.stdout.split('\n')) {
-      if (line.startsWith('worktree ')) current = { path: line.slice(9).trim(), branch: null }
-      else if (line.startsWith('branch ')) {
-        current.branch = line.slice(7).trim().replace(/^refs\/heads\//, '')
-        worktrees.push(current)
-        current = {}
+    let current = null
+    const flush = () => {
+      if (current === null) return
+      worktrees.push(current)
+      current = null
+    }
+    for (const rawLine of listed.stdout.split(/\r?\n/)) {
+      const line = rawLine.trimEnd()
+      if (line.trim().length === 0) {
+        flush()
+        continue
+      }
+      if (line.startsWith('worktree ')) {
+        flush()
+        current = { path: line.slice(9).trim(), branch: null, head: null, detached: false, bare: false }
+        continue
+      }
+      if (current === null) continue
+      if (line.startsWith('HEAD ')) {
+        current.head = line.slice(5).trim() || null
+      } else if (line.startsWith('branch ')) {
+        current.branch = line.slice(7).trim().replace(/^refs\/heads\//, '') || null
+        current.detached = false
+      } else if (line === 'detached') {
+        current.branch = null
+        current.detached = true
+      } else if (line === 'bare') {
+        current.bare = true
       }
     }
+    flush()
     return ok({ worktrees })
   } catch (error) {
     return fail(`gitWorktreeList failed: ${messageOf(error)}`)

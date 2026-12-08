@@ -22,6 +22,7 @@ export async function runHostVerifyIfEnabled({ cwd, snapshot, item, settings, no
   const diagnostics = pick('structuredFailureDiagnostics', true) !== false
   const verified = await verifyWithCache({
     cwd: verifyCwd,
+    keyCwd: cwd || verifyCwd,
     commands: verifyCommands,
     timeoutMs: secondsToMs(pick('hostVerifyTimeoutSeconds', 600), 600_000),
     concurrency: pick('verifyCommandConcurrency', 1),

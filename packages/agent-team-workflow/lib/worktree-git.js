@@ -5,19 +5,42 @@
  */
 
 import { execFile } from 'node:child_process'
+import { appendFile, mkdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import * as W from './workflow.js'
 
 export const slug = (val) => String(val).replace(/[^A-Za-z0-9._/-]+/g, '-')
 
+/**
+ * Resolve the repository's `info/exclude` file path.
+ *
+ * Uses `<root>/.git/info/exclude` directly when `.git` is a directory (zero
+ * extra git subprocesses in standard checkouts), and falls back to
+ * `git rev-parse --git-path info/exclude` for linked worktrees or submodules
+ * where `.git` is a gitdir pointer file.
+ */
+export async function resolveExcludePath(status, cwd) {
+  const base = typeof status?.root === 'string' && status.root.length > 0
+    ? status.root
+    : (typeof cwd === 'string' && cwd.length > 0 ? cwd : null)
+  if (base === null) return null
+  const dotGit = path.join(base, '.git')
+  const dotGitStat = await stat(dotGit).catch(() => null)
+  if (dotGitStat?.isDirectory()) return path.join(dotGit, 'info', 'exclude')
+  const gitPath = await execGit(base, ['rev-parse', '--git-path', 'info/exclude'])
+  if (gitPath === null) return null
+  return path.resolve(base, gitPath)
+}
+
 /** Keep `.agentteam/` (worktrees, state, temp files) out of the repo's status. */
 export async function ensureExcludeAgentteam(status, cwd) {
   try {
-    const fs = await import('node:fs/promises')
-    const excludePath = path.join(status.root ?? cwd, '.git', 'info', 'exclude')
-    const currentExclude = await fs.readFile(excludePath, 'utf8').catch(() => '')
+    const excludePath = await resolveExcludePath(status, cwd)
+    if (excludePath === null) return
+    const currentExclude = await readFile(excludePath, 'utf8').catch(() => '')
     if (!currentExclude.includes('.agentteam')) {
-      await fs.appendFile(excludePath, '\n.agentteam/\n', 'utf8').catch(() => {})
+      await mkdir(path.dirname(excludePath), { recursive: true }).catch(() => {})
+      await appendFile(excludePath, '\n.agentteam/\n', 'utf8').catch(() => {})
     }
   } catch {}
 }
