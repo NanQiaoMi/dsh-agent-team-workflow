@@ -69,7 +69,8 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── history-route.js    # Authenticated read-only run history route: GET summary lines with ETag/304 (ADR-037)
     │   │   ├── git.js              # Thin barrel facade over lib/git/*.js (repo, PR, worktree)
     │   │   ├── git/                # repo.js, pr.js, worktree.js, core.js (shared helpers)
-    │   │   ├── devkit.js           # Project devkit scanning & test command discovery (stub generation re-exported)
+    │   │   ├── devkit.js           # Thin barrel facade aggregating lib/devkit/*.js and lib/contract-stubs.js (ADR-053)
+    │   │   ├── devkit/             # Devkit submodules (scanner, contracts, lookup)
     │   │   ├── contract-stubs.js   # Contract validation, TS/ESM mock stub generation
     │   │   ├── scope-guard.js      # Runtime write-scope enforcement
     │   │   ├── tool-guard.js       # Team role subject resolver for tool-guard-kit
@@ -77,12 +78,12 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── member-role.js      # Single effective-role resolver (policy, tool matrix, thinking routing; ADR-027)
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 55 Node test suites (*.test.mjs)
+    │   └── test/                   # 58 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
     │   ├── lib/git-engine.js       # Porcelain v2 parser, DAG layout, snapshot/commit inspection, multi-worktree list
-    │   └── test/                   # 4 Node test suites (*.test.mjs)
+    │   └── test/                   # 5 Node test suites (*.test.mjs)
     └── tool-guard-kit/             # Reusable per-agent tool sandbox (@local/dsh-tool-guard-kit)
         ├── index.js                # Policy-driven ctx.tools.guard wrapper + audit ring buffer
         └── test/                   # 1 Node test suite (kit.test.mjs)
