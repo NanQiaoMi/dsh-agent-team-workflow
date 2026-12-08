@@ -266,7 +266,7 @@ export async function computeRepoFingerprint(repoRoot, gitDir, options = {}) {
       }
     }),
   )
-  return `${repoRoot}\u0000${stamps.join('|')}`
+  return `${repoRoot}\u0000${gitDir}\u0000${stamps.join('|')}`
 }
 
 /** @returns a stable digest of the working-tree status shown in the graph. */
@@ -284,7 +284,8 @@ function statusDigest(status) {
         staged: status.staged,
         unstaged: status.unstaged,
         untracked: status.untracked,
-        files: files.map((file) => [file.path, file.xy]),
+        unmerged: status.unmerged ?? 0,
+        files: files.map((file) => [file.path, file.origPath ?? '', file.xy]),
       }),
     )
     .digest('hex')
@@ -317,8 +318,8 @@ export function snapshotEtag(snapshot, limit) {
     `branch=${status.headBranch ?? ''}`,
     `upstream=${status.upstream ?? ''}`,
     `ab=${status.ahead ?? 0}/${status.behind ?? 0}`,
-    `sut=${status.staged ?? 0}/${status.unstaged ?? 0}/${status.untracked ?? 0}`,
-    `files=${files.map((file) => `${file.path}\u0000${file.xy}`).join('\u0001')}`,
+    `sut=${status.staged ?? 0}/${status.unstaged ?? 0}/${status.untracked ?? 0}/${status.unmerged ?? 0}`,
+    `files=${files.map((file) => `${file.path}\u0000${file.origPath ?? ''}\u0000${file.xy}`).join('\u0001')}`,
     `branches=${branches.join('\u0001')}`,
     `worktrees=${worktrees
       .map((entry) => `${entry.path}\u0000${entry.head}\u0000${entry.branch ?? ''}\u0000${entry.dirty === true ? 1 : 0}\u0000${entry.ahead ?? 0}/${entry.behind ?? 0}\u0000${entry.locked ? 1 : 0}\u0000${entry.prunable ? 1 : 0}`)
@@ -339,6 +340,7 @@ function emptyStatus() {
     staged: 0,
     unstaged: 0,
     untracked: 0,
+    unmerged: 0,
     totalChanged: 0,
     isDirty: false,
     files: [],
@@ -359,9 +361,10 @@ export function parseGitStatus(rawStatus) {
   let staged = 0
   let unstaged = 0
   let untracked = 0
+  let unmerged = 0
   const files = []
 
-  const lines = rawStatus.split('\n')
+  const lines = String(rawStatus ?? '').split(/\r?\n/)
   for (const line of lines) {
     if (!line) continue
     if (line.startsWith('# branch.oid ')) {
@@ -376,10 +379,11 @@ export function parseGitStatus(rawStatus) {
         ahead = parseInt(match[1], 10)
         behind = parseInt(match[2], 10)
       }
-    } else if (line.startsWith('1 ') || line.startsWith('2 ')) {
-      // Ordinary or renamed changed entry:
+    } else if (line.startsWith('1 ')) {
+      // Ordinary changed entry:
       // 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
       const parts = line.split(' ')
+      if (parts.length < 9) continue
       const xy = parts[1] || '..'
       const path = parts.slice(8).join(' ')
       const stagedChar = xy[0]
@@ -398,9 +402,54 @@ export function parseGitStatus(rawStatus) {
         unstaged: isUnstaged,
         status: translateStatus(xy),
       })
+    } else if (line.startsWith('2 ')) {
+      // Renamed or copied entry:
+      // 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path><sep><origPath>
+      const parts = line.split(' ')
+      if (parts.length < 10) continue
+      const xy = parts[1] || '..'
+      const rawPaths = parts.slice(9).join(' ')
+      const tabIdx = rawPaths.indexOf('\t')
+      const path = tabIdx === -1 ? rawPaths : rawPaths.slice(0, tabIdx)
+      const origPath = tabIdx === -1 ? undefined : rawPaths.slice(tabIdx + 1)
+      const stagedChar = xy[0]
+      const unstagedChar = xy[1]
+
+      const isStaged = stagedChar !== '.' && stagedChar !== '?'
+      const isUnstaged = unstagedChar !== '.' && unstagedChar !== '?'
+
+      if (isStaged) staged++
+      if (isUnstaged) unstaged++
+
+      const entry = {
+        path,
+        xy,
+        staged: isStaged,
+        unstaged: isUnstaged,
+        status: translateStatus(xy),
+      }
+      if (origPath !== undefined) entry.origPath = origPath
+      files.push(entry)
+    } else if (line.startsWith('u ')) {
+      // Unmerged entry:
+      // u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
+      const parts = line.split(' ')
+      if (parts.length < 11) continue
+      const xy = parts[1] || 'UU'
+      const path = parts.slice(10).join(' ')
+      unmerged++
+      files.push({
+        path,
+        xy,
+        staged: false,
+        unstaged: true,
+        unmerged: true,
+        conflict: true,
+        status: 'unmerged',
+      })
     } else if (line.startsWith('? ')) {
       untracked++
-      const path = line.slice(2).trim()
+      const path = line.slice(2)
       files.push({
         path,
         xy: '??',
@@ -412,7 +461,7 @@ export function parseGitStatus(rawStatus) {
   }
 
   const isDetached = headBranch === '(detached)'
-  const totalChanged = staged + unstaged + untracked
+  const totalChanged = staged + unstaged + untracked + unmerged
 
   return {
     headOid,
@@ -424,6 +473,7 @@ export function parseGitStatus(rawStatus) {
     staged,
     unstaged,
     untracked,
+    unmerged,
     totalChanged,
     isDirty: totalChanged > 0,
     files: files.slice(0, 50), // Cap files list to 50 items for bounded payload
@@ -444,30 +494,71 @@ function translateStatus(xy) {
   }
 }
 
+const DEFAULT_REMOTE_NAMES = new Set(['origin'])
+
+function normalizeRemoteSet(remotes) {
+  if (remotes === undefined || remotes === null) return DEFAULT_REMOTE_NAMES
+  const out = new Set()
+  for (const name of remotes) {
+    if (typeof name === 'string') {
+      const trimmed = name.trim().replace(/\/+$/, '')
+      if (trimmed.length > 0) out.add(trimmed)
+    }
+  }
+  return out
+}
+
+function stripRefPrefix(value, prefix) {
+  return value.startsWith(prefix) ? value.slice(prefix.length) : value
+}
+
 /**
- * Parse refs decoration string (from %D) into typed ref badges.
- * e.g. "HEAD -> main, origin/main, origin/HEAD, tag: v1.0.0"
+ * Parse refs decoration string (from %D, supporting both `--decorate=full` and short form)
+ * into typed ref badges.
+ *
+ * Full ref prefixes (`refs/heads/`, `refs/remotes/`, `refs/tags/`) classify unambiguously
+ * even for local slash branches (`feat/foo`, `agentteam/run-1`) and custom remote names.
+ * Short ref decorations classify `<remote>/*` against `options.remotes` (default `['origin']`)
+ * rather than treating every `/` as a remote ref.
+ *
  * @param {string} rawRefs
+ * @param {{ remotes?: Iterable<string> }} [options]
  * @returns {Array<{ type: 'head'|'branch'|'remote'|'tag', name: string }>}
  */
-export function parseRefs(rawRefs) {
+export function parseRefs(rawRefs, options = {}) {
   if (!rawRefs || !rawRefs.trim()) return []
+  const remoteNames = normalizeRemoteSet(options?.remotes)
   const items = rawRefs.split(',').map((r) => r.trim()).filter(Boolean)
   const results = []
 
   for (const item of items) {
     if (item.startsWith('HEAD -> ')) {
-      results.push({ type: 'head', name: item.slice(8) })
+      results.push({ type: 'head', name: stripRefPrefix(item.slice(8), 'refs/heads/') })
     } else if (item === 'HEAD') {
       results.push({ type: 'head', name: 'HEAD' })
     } else if (item.startsWith('tag: ')) {
-      results.push({ type: 'tag', name: item.slice(5) })
-    } else if (item.startsWith('origin/') || item.includes('/')) {
-      if (!item.endsWith('/HEAD')) {
-        results.push({ type: 'remote', name: item })
+      results.push({ type: 'tag', name: stripRefPrefix(item.slice(5), 'refs/tags/') })
+    } else if (item.startsWith('refs/tags/')) {
+      results.push({ type: 'tag', name: item.slice('refs/tags/'.length) })
+    } else if (item.startsWith('refs/remotes/')) {
+      const name = item.slice('refs/remotes/'.length)
+      if (!name.endsWith('/HEAD') && !name.includes('/HEAD -> ')) {
+        results.push({ type: 'remote', name })
       }
+    } else if (item.startsWith('refs/heads/')) {
+      results.push({ type: 'branch', name: item.slice('refs/heads/'.length) })
+    } else if (item === 'refs/stash') {
+      continue
     } else {
-      results.push({ type: 'branch', name: item })
+      const slashIdx = item.indexOf('/')
+      const maybeRemote = slashIdx > 0 ? item.slice(0, slashIdx) : ''
+      if (maybeRemote && remoteNames.has(maybeRemote)) {
+        if (!item.endsWith('/HEAD') && !item.includes('/HEAD -> ')) {
+          results.push({ type: 'remote', name: item })
+        }
+      } else {
+        results.push({ type: 'branch', name: item })
+      }
     }
   }
   return results
@@ -537,7 +628,7 @@ export function layoutGitGraph(rawCommits, status) {
       email: '',
       date: new Date().toISOString(),
       relativeTime: 'now',
-      subject: `Uncommitted Changes (${status.staged} staged, ${status.unstaged} unstaged, ${status.untracked} untracked)`,
+      subject: `Uncommitted Changes (${status.staged} staged, ${status.unstaged} unstaged, ${status.untracked} untracked${status.unmerged ? `, ${status.unmerged} unmerged` : ''})`,
       refs: [{ type: 'head', name: status.headBranch || 'working tree' }],
       isHead: false,
       isMerge: false,
@@ -690,7 +781,9 @@ export function layoutGitGraph(rawCommits, status) {
  * @returns {Promise<object>} Complete Git snapshot
  */
 export async function getGitSnapshot(cwd, limit = 60, options = {}) {
-  const key = `${cwd}\u0000${limit}`
+  const probeWorktrees = options.probeWorktrees !== false
+  const resolvedCwd = resolve(cwd)
+  const key = `${resolvedCwd}\u0000${limit}\u0000${probeWorktrees ? '1' : '0'}`
   const inFlight = inFlightSnapshots.get(key)
   if (inFlight !== undefined) return inFlight
   const task = buildGitSnapshot(cwd, limit, options).finally(() => {
@@ -786,16 +879,22 @@ async function buildGitSnapshot(cwd, limit, options) {
   }
 
   const commonDir = await resolveCommonDir(gitDir, options)
+  const resolvedCwd = resolve(cwd)
   const probeWorktrees = options.probeWorktrees !== false
   const fetchWorktreeList = () => (probeWorktrees ? fetchWorktrees({ git, runOptions, commonDir, repoRoot, statFn }) : Promise.resolve([]))
 
-  const cacheKey = `${cwd}\u0000${limit}`
+  const cacheKey = `${resolvedCwd}\u0000${repoRoot}\u0000${gitDir}\u0000${limit}\u0000${probeWorktrees ? '1' : '0'}`
   const fingerprint = enableCache
     ? await computeRepoFingerprint(repoRoot, gitDir, options).catch(() => null)
     : null
   const cached = enableCache ? snapshotCache.get(cacheKey) : undefined
   const sameFingerprint =
-    cached !== undefined && fingerprint !== null && cached.fingerprint === fingerprint && cached.repoRoot === repoRoot
+    cached !== undefined &&
+    fingerprint !== null &&
+    cached.fingerprint === fingerprint &&
+    cached.repoRoot === repoRoot &&
+    cached.gitDir === gitDir &&
+    cached.probeWorktrees === probeWorktrees
 
   // Within the reuse window an unchanged `.git` means no subprocess at all.
   // A TTL of 0 disables this fast path so status is re-checked every time.
@@ -815,7 +914,7 @@ async function buildGitSnapshot(cwd, limit, options) {
     const format = `%H${RECORD_SEP}%h${RECORD_SEP}%P${RECORD_SEP}%an${RECORD_SEP}%ae${RECORD_SEP}%aI${RECORD_SEP}%s${RECORD_SEP}%D`
     try {
       const { stdout } = await git(
-        ['log', `-${limit}`, '--all', '--date=iso-strict', `--format=${format}`],
+        ['log', `-${limit}`, '--all', '--decorate=full', '--date=iso-strict', `--format=${format}`],
         repoRoot,
         4000,
         runOptions,
@@ -898,6 +997,8 @@ async function buildGitSnapshot(cwd, limit, options) {
     }
     snapshotCache.set(cacheKey, {
       repoRoot,
+      gitDir,
+      probeWorktrees,
       fingerprint,
       at: now(),
       statusDigest: statusDigest(status),

@@ -161,7 +161,7 @@ test('getCommitDetails retrieves metadata and changed files for a real commit', 
 // ---------------------------------------------------------------------------
 // v2.6 PR-1: subprocess budget, fingerprint cache, single-flight and ETag
 // ---------------------------------------------------------------------------
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, writeFile, rm, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -397,5 +397,296 @@ test('getGitSnapshot lists linked worktrees with badges, dirty and ahead/behind'
     clearGitSnapshotCache()
     await rm(repo, { recursive: true, force: true })
     await rm(wtPath, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------------------------
+// Track Q1: Porcelain v2 rename/unmerged, slash-branch refs & cache scoping
+// ---------------------------------------------------------------------------
+
+test('parseGitStatus parses porcelain v2 renames (2 ), copies, unmerged (u ), ordinary (1 ), and untracked (? )', () => {
+  const sample = [
+    '# branch.oid 6fe0e3454ad39e30fb61b1d81820607ac0692d1c',
+    '# branch.head feat/parser-fix',
+    '1 .M N... 100644 100644 100644 c4b2a8d c4b2a8d src/modified file.js',
+    '2 R. N... 100644 100644 100644 9709b14 9709b14 R100 dir/new name.txt\tdir/old name.txt',
+    '2 CM N... 100644 100644 100644 9709b14 9709b14 C092 copied file.js\torig file.js',
+    'u UU N... 100644 100644 100644 100644 1111111 2222222 3333333 src/conflict file.js',
+    'u AA N... 000000 100644 100644 100644 0000000 4444444 5555555 both-added.js',
+    '? notes/new untracked.md',
+  ].join('\n')
+
+  const res = parseGitStatus(sample)
+  assert.equal(res.staged, 2) // R. + CM
+  assert.equal(res.unstaged, 2) // .M + CM
+  assert.equal(res.unmerged, 2) // UU + AA
+  assert.equal(res.untracked, 1)
+  assert.equal(res.totalChanged, 7)
+  assert.equal(res.isDirty, true)
+  assert.equal(res.files.length, 6)
+
+  // Ordinary entry (1 )
+  assert.deepEqual(res.files[0], {
+    path: 'src/modified file.js',
+    xy: '.M',
+    staged: false,
+    unstaged: true,
+    status: 'modified',
+  })
+
+  // Renamed entry (2 ) with spaces — R100 must NOT leak into path
+  assert.deepEqual(res.files[1], {
+    path: 'dir/new name.txt',
+    origPath: 'dir/old name.txt',
+    xy: 'R.',
+    staged: true,
+    unstaged: false,
+    status: 'renamed',
+  })
+
+  // Copied + unstaged-modified entry (2 )
+  assert.deepEqual(res.files[2], {
+    path: 'copied file.js',
+    origPath: 'orig file.js',
+    xy: 'CM',
+    staged: true,
+    unstaged: true,
+    status: 'copied',
+  })
+
+  // Unmerged entries (u )
+  assert.deepEqual(res.files[3], {
+    path: 'src/conflict file.js',
+    xy: 'UU',
+    staged: false,
+    unstaged: true,
+    unmerged: true,
+    conflict: true,
+    status: 'unmerged',
+  })
+  assert.deepEqual(res.files[4], {
+    path: 'both-added.js',
+    xy: 'AA',
+    staged: false,
+    unstaged: true,
+    unmerged: true,
+    conflict: true,
+    status: 'unmerged',
+  })
+
+  // Untracked entry (? )
+  assert.deepEqual(res.files[5], {
+    path: 'notes/new untracked.md',
+    xy: '??',
+    staged: false,
+    unstaged: true,
+    status: 'untracked',
+  })
+})
+
+test('parseGitStatus marks working tree dirty when only unmerged conflicts exist', () => {
+  const sample = [
+    '# branch.oid aabbccdd',
+    '# branch.head main',
+    'u DU N... 100644 000000 100644 100644 1111111 0000000 3333333 deleted-by-us.txt',
+  ].join('\n')
+
+  const res = parseGitStatus(sample)
+  assert.equal(res.unmerged, 1)
+  assert.equal(res.totalChanged, 1)
+  assert.equal(res.isDirty, true)
+  assert.equal(res.files[0].status, 'unmerged')
+  assert.equal(res.files[0].conflict, true)
+  assert.equal(res.files[0].xy, 'DU')
+
+  const graph = layoutGitGraph([], res)
+  assert.equal(graph.nodes.length, 1)
+  assert.equal(graph.nodes[0].isWorkingTree, true)
+  assert.match(graph.nodes[0].subject, /1 unmerged/)
+})
+
+test('parseRefs distinguishes local slash branches from remote-tracking refs', () => {
+  // Short-form decoration string
+  const shortRefs = parseRefs(
+    'HEAD -> main, feat/x, fix/bar, agentteam/run-1, agentteam-wt/run-1/W1, origin/main, origin/feat/x, origin/HEAD, tag: v1.2.3',
+  )
+  assert.deepEqual(shortRefs, [
+    { type: 'head', name: 'main' },
+    { type: 'branch', name: 'feat/x' },
+    { type: 'branch', name: 'fix/bar' },
+    { type: 'branch', name: 'agentteam/run-1' },
+    { type: 'branch', name: 'agentteam-wt/run-1/W1' },
+    { type: 'remote', name: 'origin/main' },
+    { type: 'remote', name: 'origin/feat/x' },
+    { type: 'tag', name: 'v1.2.3' },
+  ])
+
+  // Custom remote list with short-form decorations
+  const customRemotes = parseRefs('upstream/main, upstream/HEAD, feat/x, origin/main', {
+    remotes: ['origin', 'upstream'],
+  })
+  assert.deepEqual(customRemotes, [
+    { type: 'remote', name: 'upstream/main' },
+    { type: 'branch', name: 'feat/x' },
+    { type: 'remote', name: 'origin/main' },
+  ])
+
+  // Full --decorate=full format (used by getGitSnapshot)
+  const fullRefs = parseRefs(
+    'HEAD -> refs/heads/feat/x, refs/heads/agentteam/run-1, refs/remotes/origin/main, refs/remotes/origin/feat/x, refs/remotes/upstream/release/v2, refs/remotes/origin/HEAD, tag: refs/tags/v2.0.0',
+  )
+  assert.deepEqual(fullRefs, [
+    { type: 'head', name: 'feat/x' },
+    { type: 'branch', name: 'agentteam/run-1' },
+    { type: 'remote', name: 'origin/main' },
+    { type: 'remote', name: 'origin/feat/x' },
+    { type: 'remote', name: 'upstream/release/v2' },
+    { type: 'tag', name: 'v2.0.0' },
+  ])
+})
+
+test('getGitSnapshot parses real renames, merge conflicts, and local slash branches vs remotes', async () => {
+  clearGitSnapshotCache()
+  const repo = await createRepo()
+  try {
+    await writeFile(join(repo, 'old name.txt'), 'content for rename detection\nline 2\n')
+    await writeFile(join(repo, 'conflict name.txt'), 'base\n')
+    await runGit(['add', '.'], repo)
+    await runGit(['commit', '-q', '-m', 'add files'], repo)
+
+    // Create local slash branches + simulated remote tracking refs
+    await runGit(['checkout', '-q', '-b', 'feat/x'], repo)
+    await writeFile(join(repo, 'conflict name.txt'), 'feat version\n')
+    await runGit(['commit', '-q', '-am', 'feat edit'], repo)
+    await runGit(['branch', 'agentteam/run-1'], repo)
+    await runGit(['update-ref', 'refs/remotes/origin/feat/x', 'HEAD'], repo)
+    await runGit(['update-ref', 'refs/remotes/upstream/main', 'HEAD'], repo)
+
+    await runGit(['checkout', '-q', '-'], repo)
+    await writeFile(join(repo, 'conflict name.txt'), 'main version\n')
+    await runGit(['commit', '-q', '-am', 'main edit'], repo)
+    await runGit(['update-ref', 'refs/remotes/origin/main', 'HEAD'], repo)
+    await runGit(['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], repo)
+
+    // Stage a rename with spaces
+    await runGit(['mv', 'old name.txt', 'new name.txt'], repo)
+
+    const renameCounter = countingRunner()
+    const renameSnap = await getGitSnapshot(repo, 10, { runGit: renameCounter.runGit, enableCache: false })
+    assert.ok(renameCounter.calls.length <= 4, `expected <= 4 git calls, got ${renameCounter.calls.length}`)
+    const renamed = renameSnap.status.files.find((f) => f.status === 'renamed')
+    assert.ok(renamed, 'expected renamed file entry')
+    assert.equal(renamed.path, 'new name.txt')
+    assert.equal(renamed.origPath, 'old name.txt')
+
+    // Verify local slash branches are 'branch' and remote refs are 'remote'
+    const allRefs = renameSnap.graph.nodes.flatMap((n) => n.refs)
+    assert.ok(allRefs.some((r) => r.type === 'branch' && r.name === 'feat/x'), 'feat/x must be branch')
+    assert.ok(allRefs.some((r) => r.type === 'branch' && r.name === 'agentteam/run-1'), 'agentteam/run-1 must be branch')
+    assert.ok(allRefs.some((r) => r.type === 'remote' && r.name === 'origin/main'), 'origin/main must be remote')
+    assert.ok(allRefs.some((r) => r.type === 'remote' && r.name === 'origin/feat/x'), 'origin/feat/x must be remote')
+    assert.ok(allRefs.some((r) => r.type === 'remote' && r.name === 'upstream/main'), 'upstream/main must be remote')
+
+    // Trigger a real merge conflict
+    await runGit(['reset', '--hard', '-q'], repo)
+    await runGit(['merge', 'feat/x'], repo).catch(() => {})
+    const conflictSnap = await getGitSnapshot(repo, 10, { enableCache: false })
+    assert.equal(conflictSnap.status.unmerged, 1)
+    assert.equal(conflictSnap.status.isDirty, true)
+    const conflict = conflictSnap.status.files.find((f) => f.path === 'conflict name.txt')
+    assert.ok(conflict, 'expected conflict file entry')
+    assert.equal(conflict.status, 'unmerged')
+    assert.equal(conflict.unmerged, true)
+    assert.equal(conflict.conflict, true)
+    assert.equal(conflict.xy, 'UU')
+  } finally {
+    clearGitSnapshotCache()
+    await rm(repo, { recursive: true, force: true })
+  }
+})
+
+test('snapshot cache scopes probeWorktrees and repo/cwd transitions without stale leakage', async () => {
+  clearGitSnapshotCache()
+  const repoA = await createRepo()
+  const repoB = await createRepo()
+  const wtA = `${repoA}-wt-A1`
+  const linkPath = `${repoA}-active-link`
+  try {
+    await runGit(['worktree', 'add', '-q', '-b', 'agentteam-wt/run-9/A1', wtA], repoA)
+    await writeFile(join(repoB, 'b-only.txt'), 'b\n')
+    await runGit(['add', 'b-only.txt'], repoB)
+    await runGit(['commit', '-q', '-m', 'repo B commit'], repoB)
+
+    // 1. probeWorktrees: false must NOT poison cache for probeWorktrees: true (or vice versa)
+    const withoutWt = await getGitSnapshot(repoA, 10, {
+      enableCache: true,
+      cacheTtlMs: 60000,
+      probeWorktrees: false,
+      now: () => 1000,
+    })
+    assert.deepEqual(withoutWt.worktrees, [])
+
+    const withWt = await getGitSnapshot(repoA, 10, {
+      enableCache: true,
+      cacheTtlMs: 60000,
+      probeWorktrees: true,
+      now: () => 1100,
+    })
+    assert.equal(withWt.worktrees.length, 2, 'probeWorktrees:true must not reuse probeWorktrees:false cache entry')
+
+    const withoutWtAgain = await getGitSnapshot(repoA, 10, {
+      enableCache: true,
+      cacheTtlMs: 60000,
+      probeWorktrees: false,
+      now: () => 1200,
+    })
+    assert.deepEqual(withoutWtAgain.worktrees, [], 'probeWorktrees:false must not reuse probeWorktrees:true cache entry')
+
+    // 2. Switching to another repo or linked worktree must never return stale entries
+    const snapB = await getGitSnapshot(repoB, 10, {
+      enableCache: true,
+      cacheTtlMs: 60000,
+      probeWorktrees: true,
+      now: () => 1300,
+    })
+    assert.deepEqual(snapB.worktrees, [])
+    assert.notEqual(snapB.status.headOid, withWt.status.headOid)
+
+    const snapWtA = await getGitSnapshot(wtA, 10, {
+      enableCache: true,
+      cacheTtlMs: 60000,
+      probeWorktrees: true,
+      now: () => 1400,
+    })
+    assert.equal(snapWtA.status.headBranch, 'agentteam-wt/run-9/A1')
+    assert.notEqual(snapWtA.repoRoot, withWt.repoRoot)
+
+    // 3. Even if the same symlink path is repointed from repoA to repoB within TTL, cache must not return repoA
+    await symlink(repoA, linkPath)
+    const viaLinkA = await getGitSnapshot(linkPath, 10, {
+      enableCache: true,
+      cacheTtlMs: 60000,
+      probeWorktrees: true,
+      now: () => 1500,
+    })
+    assert.equal(viaLinkA.worktrees.length, 2)
+
+    await unlink(linkPath)
+    await symlink(repoB, linkPath)
+    const viaLinkB = await getGitSnapshot(linkPath, 10, {
+      enableCache: true,
+      cacheTtlMs: 60000,
+      probeWorktrees: true,
+      now: () => 1600,
+    })
+    assert.deepEqual(viaLinkB.worktrees, [])
+    assert.equal(viaLinkB.status.headOid, snapB.status.headOid)
+  } finally {
+    await runGit(['worktree', 'remove', '--force', wtA], repoA).catch(() => {})
+    clearGitSnapshotCache()
+    await rm(linkPath, { recursive: true, force: true })
+    await rm(repoA, { recursive: true, force: true })
+    await rm(repoB, { recursive: true, force: true })
+    await rm(wtA, { recursive: true, force: true })
   }
 })
