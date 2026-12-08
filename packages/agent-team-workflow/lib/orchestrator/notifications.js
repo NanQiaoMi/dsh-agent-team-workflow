@@ -34,6 +34,8 @@ export function createNotificationTracker({ now, settings }) {
   const lastRevByTeam = new Map()
   // Per-(team, action, target, item) stall tracking for graduated nudging & Lead escalation
   const stallTracker = new Map()
+  // Per-(team, action, target, item) tracking for lazy-spawned members awaiting roster arrival
+  const lazySpawnTracker = new Map()
   // Per-team nudge delay captured from run settings, used to schedule the next tick
   const stallDelayByTeam = new Map()
 
@@ -109,6 +111,53 @@ export function createNotificationTracker({ now, settings }) {
         existing.progress = progress
       }
     }
+    if ((action === 'lazy-spawn-worker' || action === 'lazy-spawn-reviewer') && itemId) {
+      const existing = lazySpawnTracker.get(key)
+      const progressChanged = progress !== null && existing && existing.progress !== null && existing.progress !== progress
+      const revChanged = progress === null && Number.isInteger(rev) && existing && existing.rev !== rev
+      if (!existing || progressChanged || revChanged) {
+        lazySpawnTracker.set(key, {
+          teamId,
+          action,
+          target,
+          itemId,
+          rev: Number.isInteger(rev) ? rev : (existing?.rev ?? null),
+          progress,
+          firstSpawnedAt: currentNow,
+          lastSpawnedAt: currentNow,
+          retries: 0,
+          escalated: false,
+        })
+        if (lazySpawnTracker.size > 5000) {
+          const first = lazySpawnTracker.keys().next().value
+          if (first !== undefined) lazySpawnTracker.delete(first)
+        }
+      } else {
+        existing.lastSpawnedAt = currentNow
+        if (Number.isInteger(rev)) existing.rev = rev
+        if (progress !== null && existing.progress === null) existing.progress = progress
+      }
+    }
+  }
+
+  /** Clear cached revision/cooldown gates for one notice so a retry can proceed. */
+  function clearNotice(teamId, action, target, itemId = '') {
+    const key = `${teamId}:${action}:${target}:${itemId}`
+    sentForRev.delete(key)
+    cooldowns.delete(key)
+  }
+
+  /** Remove all per-team tracking entries when a run finishes or resets. */
+  function clearTeam(teamId) {
+    if (!teamId) return
+    const prefix = `${teamId}:`
+    for (const map of [cooldowns, sentForRev, stallTracker, lazySpawnTracker]) {
+      for (const key of map.keys()) {
+        if (key.startsWith(prefix)) map.delete(key)
+      }
+    }
+    lastRevByTeam.delete(teamId)
+    stallDelayByTeam.delete(teamId)
   }
 
   /** Record the run's configured nudge delay for one team. */
@@ -147,6 +196,24 @@ export function createNotificationTracker({ now, settings }) {
         entry.activeWarned = false
       }
     }
+    for (const [key, entry] of lazySpawnTracker.entries()) {
+      if (entry.teamId !== teamId) continue
+      if (memberMap.has(entry.target)) {
+        lazySpawnTracker.delete(key)
+        continue
+      }
+      const trackedItem = itemById.get(entry.itemId)
+      if (!trackedItem || trackedItem.status === ITEM_STATUS.APPROVED) {
+        lazySpawnTracker.delete(key)
+        continue
+      }
+      const currProg = itemProgressFingerprint(trackedItem)
+      if (entry.progress !== null && entry.progress !== currProg) {
+        lazySpawnTracker.delete(key)
+        continue
+      }
+      if (entry.progress === null) entry.progress = currProg
+    }
   }
 
   return {
@@ -154,11 +221,14 @@ export function createNotificationTracker({ now, settings }) {
     sentForRev,
     lastRevByTeam,
     stallTracker,
+    lazySpawnTracker,
     stallDelayByTeam,
     isThrottled,
     alreadySentForRev,
     markSentForRev,
     markNotified,
+    clearNotice,
+    clearTeam,
     setStallDelay,
     refreshStallTracking,
   }

@@ -24,6 +24,15 @@ import {
   syncTaskComplete,
 } from './shared.js'
 
+function effectiveRunSettings(state, settings) {
+  if (!state?.settings || typeof state.settings !== 'object') return settings
+  const merged = { ...settings }
+  for (const [key, value] of Object.entries(state.settings)) {
+    if (value !== undefined) merged[key] = value
+  }
+  return merged
+}
+
 export function buildDomainTools({ ctx, roster, settings, store, orchestrator, triggerOrchestrator }) {
   return [
     {
@@ -96,8 +105,9 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         const files = (Array.isArray(args.files) ? args.files : []).map((file) => W.normalizePath(file)).filter((file) => file.length > 0)
         const cwd = store.workingDir(agent)
         const snapshot = await store.readState(agent)
+        const snapshotSettings = effectiveRunSettings(snapshot, settings)
         const targetItem = snapshot?.items?.find((it) => it.id === String(args.item_id ?? ''))
-        if (targetItem && W.isItemBlockedByExternalReview(snapshot, targetItem, { settings: snapshot?.settings ?? settings })) {
+        if (targetItem && W.isItemBlockedByExternalReview(snapshot, targetItem, { settings: snapshotSettings })) {
           const ext = snapshot.externalReview
           throw new Error(
             `team_flow_report blocked: external review checkpoint is awaiting on wave ${ext?.wave ?? 0} (${(ext?.itemIds ?? []).join(', ')}); downstream item "${targetItem.id}" cannot report until the external reviewer approves.`,
@@ -106,7 +116,8 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         let autoCommit = null
         let hostVerified = null
         if (targetItem && targetItem.owner === membership.name && targetItem.status !== W.ITEM_STATUS.APPROVED) {
-          autoCommit = await autoCommitWorktreeIfSafe({ cwd, state: snapshot, item: targetItem })
+          const effectiveSnapshot = snapshot ? { ...snapshot, settings: snapshotSettings } : snapshot
+          autoCommit = await autoCommitWorktreeIfSafe({ cwd, state: effectiveSnapshot, item: targetItem })
           if (autoCommit.ok === false) {
             if (autoCommit.outOfScope && !args.deviation) {
               throw new Error(
@@ -126,9 +137,9 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
           }
           hostVerified = await runHostVerifyIfEnabled({
             cwd,
-            snapshot,
+            snapshot: effectiveSnapshot,
             item: targetItem,
-            settings,
+            settings: snapshotSettings,
             now,
             toolName: 'team_flow_report',
             allowDeviation: Boolean(args.deviation),
@@ -172,14 +183,15 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         let state = await store.mutateState(agent, (current) => {
           if (current === null) throw new Error('no workflow run exists yet; the Lead must call team_flow_plan first')
           requireWritableRun(current, 'team_flow_report')
-          assertRoleAllowed(settings, current, membership.name, 'team_flow_report')
+          const runCfg = effectiveRunSettings(current, settings)
+          assertRoleAllowed(runCfg, current, membership.name, 'team_flow_report')
           const item = W.findItem(current, String(args.item_id ?? ''))
           if (item.owner !== membership.name) {
             throw new Error(`item "${item.id}" belongs to "${item.owner}"; only its owner may report it. If the owner is stuck, message it or escalate.`)
           }
           if (item.status === W.ITEM_STATUS.APPROVED) throw new Error(`item "${item.id}" is already approved; do not report it again`)
 
-          if (settings.preReportCheck !== false) {
+          if (runCfg.preReportCheck !== false) {
             const failedCommands = commands.filter((c) => Number.isInteger(c.exitCode) && c.exitCode !== 0)
             if (failedCommands.length > 0 && !args.deviation) {
               const summary = failedCommands.map((c) => `"${c.command}" (exit code ${c.exitCode})`).join(', ')
@@ -192,7 +204,7 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
                 }),
               )
             }
-            if (settings.strictScopes) {
+            if (runCfg.strictScopes) {
               const outside = files.filter((f) => item.writeScopes.length > 0 && !item.writeScopes.some((s) => W.pathInScope(f, s)))
               if (outside.length > 0 && !args.deviation) {
                 throw new Error(
@@ -205,7 +217,7 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
                 )
               }
             }
-            if (settings.strictContracts && contractValidation && !contractValidation.ok && !args.deviation) {
+            if (runCfg.strictContracts && contractValidation && !contractValidation.ok && !args.deviation) {
               const summary = contractValidation.error || `missing required methods [${contractValidation.missing.join(', ')}]`
               throw new Error(
                 formatToolValidationError({
@@ -218,7 +230,7 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
             }
           }
 
-          const applied = W.applyReport(current, { itemId: item.id, caller: membership.name, report, handoffPacket, now, settings: current.settings })
+          const applied = W.applyReport(current, { itemId: item.id, caller: membership.name, report, handoffPacket, now, settings: runCfg })
           if (autoCommit?.committed === true) {
             applied.item.git = {
               ...(applied.item.git ?? {}),
@@ -243,10 +255,11 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
               W.appendEvent(current, { at: now, type: 'verify/cache-hit', actor: 'host', detail: `${item.id} ${hostVerified.cacheHits} command(s)` })
             }
           }
-          applied.item.resolvedReview = classifyDiffRisk({ files: applied.item.report.files, item: applied.item, settings: current.settings })
+          applied.item.resolvedReview = classifyDiffRisk({ files: applied.item.report.files, item: applied.item, settings: runCfg })
           outcome = applied
           return current
         })
+        const effective = effectiveRunSettings(state, settings)
         const item = outcome.item
         const scopeWarnings = item.report.files.filter((file) => item.writeScopes.length > 0 && !item.writeScopes.some((scope) => W.pathInScope(file, scope)))
         const syncWarnings = []
@@ -268,15 +281,15 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
             orchestrator?.markNotified?.(teamKey, 'arbitrate-escalation', 'lead', item.id, state.rev)
           } else syncWarnings.push(failure)
         } else if (item.status === W.ITEM_STATUS.APPROVED) {
-          state = await mergeAndProvisionAfterApproval({ cwd, state, itemId: item.id, agent, store, orchestrator })
+          state = await mergeAndProvisionAfterApproval({ cwd, state: { ...state, settings: effective }, itemId: item.id, agent, store, orchestrator })
         } else {
           const reviewTargets = Array.isArray(outcome.nextReviewers) && outcome.nextReviewers.length > 0
             ? outcome.nextReviewers
             : (outcome.review !== null && outcome.nextReviewer !== null ? [outcome.nextReviewer] : [])
           if (reviewTargets.length > 0) {
             const cwd = store.workingDir(agent)
-            const diff = await reviewDiffFor({ ctx, cwd, state, item, settings })
-            const risk = classifyDiffRisk({ files: item.report.files, diff, item, settings: state.settings })
+            const diff = await reviewDiffFor({ ctx, cwd, state, item, settings: effective })
+            const risk = classifyDiffRisk({ files: item.report.files, diff, item, settings: effective })
             if (risk.depth !== item.resolvedReview?.depth || risk.changedLines !== item.resolvedReview?.changedLines || risk.profile !== item.resolvedReview?.profile) {
               item.resolvedReview = risk
               state = await store.mutateState(agent, (current) => {
@@ -288,10 +301,10 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
             }
             for (const targetReviewer of reviewTargets) {
               if (!(await isLiveMember(roster, agent, targetReviewer))) {
-                syncWarnings.push(W.reviewerAutoSpawns(settings)
+                syncWarnings.push(W.reviewerAutoSpawns(effective)
                   ? W.lazyReviewerHint(targetReviewer)
                   : `reviewer "${targetReviewer}" is not in the roster; spawn it with the reviewer prompt from team_flow_plan, then the author can re-report or the Lead can re-notify.`)
-              } else if (settings.autoNotify) {
+              } else if (effective.autoNotify) {
                 const failure = await sendPeer(roster, agent, targetReviewer, await reviewRequestMessageWithHead(state, item, diff, risk, { readHead: worktreeHeadReader(cwd) }), exec.signal)
                 if (failure === null) {
                   notified.push(targetReviewer)
@@ -304,13 +317,13 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         const status = W.buildStatus(state, {
           me: { name: membership.name, role: membership.role },
           role: membership.role,
-          settings: state.settings,
+          settings: effective,
           members: [],
           artifacts: {},
         })
         triggerOrchestrator(agent)
         // Terminal turn (opt-in): failures above throw, so only success arrives.
-        maybeConcludeTurn({ exec, settings, state, name: membership.name, exceptItemId: item.id })
+        maybeConcludeTurn({ exec, settings: effective, state, name: membership.name, exceptItemId: item.id })
         const contractWarnings = contractValidation && !contractValidation.ok
           ? [contractValidation.error || `contract "${contractValidation.contractId}" missing methods: [${contractValidation.missing.join(', ')}]`]
           : []

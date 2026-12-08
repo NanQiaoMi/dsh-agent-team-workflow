@@ -120,7 +120,7 @@ export async function runConvergencePhase({
   }
 
   // Auto-finalize if configured and all items are approved and merged cleanly
-  if (settings.autoFinalize && allApprovedAndMerged) {
+  if ((state.settings?.autoFinalize ?? settings.autoFinalize) && allApprovedAndMerged) {
     let nativeTasks = []
     try {
       nativeTasks = ctx.agentTeams.listTasks(root).map((task) => ({ id: task.id, status: task.status, revision: task.revision }))
@@ -136,7 +136,10 @@ export async function runConvergencePhase({
     // does, otherwise live budgets and the board's usage panel are blind.
     if (usage !== null) gate.usage = usage
     if (usage !== null) {
-      const budget = { perMember: state.settings.tokenBudgetPerMember, perRun: state.settings.tokenBudgetPerRun }
+      const budget = {
+        perMember: state.settings?.tokenBudgetPerMember ?? settings.tokenBudgetPerMember ?? 0,
+        perRun: state.settings?.tokenBudgetPerRun ?? settings.tokenBudgetPerRun ?? 0,
+      }
       if (budget.perMember > 0) {
         for (const [name, totals] of Object.entries(usage.members)) {
           const used = tokenTotal(totals)
@@ -273,7 +276,7 @@ export async function runConvergencePhase({
     }
   }
 
-  if (settings.autoNotifyConverged && !state.convergedNotified) {
+  if ((state.settings?.autoNotifyConverged ?? settings.autoNotifyConverged) && !state.convergedNotified) {
     const leadMember = members.find((m) => m.role === 'lead') ?? { name: 'lead' }
     if (options.force || (!isThrottled(teamId, 'converge-notice', leadMember.name, '') && !alreadySentForRev(teamId, 'converge-notice', leadMember.name, '', stateRev))) {
       const msg = `[TEAM_CONVERGED] All ${state.items.length} work items have been approved! The team has converged. Please run team_flow_gate {finalize: true} to verify final quality gates and produce the final delivery report.`

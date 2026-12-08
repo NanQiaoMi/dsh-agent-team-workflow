@@ -25,6 +25,15 @@ import {
   syncTaskReopen,
 } from './shared.js'
 
+function effectiveRunSettings(state, settings) {
+  if (!state?.settings || typeof state.settings !== 'object') return settings
+  const merged = { ...settings }
+  for (const [key, value] of Object.entries(state.settings)) {
+    if (value !== undefined) merged[key] = value
+  }
+  return merged
+}
+
 export function buildDomainTools({ ctx, roster, settings, store, orchestrator, triggerOrchestrator }) {
   return [
     {
@@ -97,33 +106,33 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         if (!W.VERDICTS.includes(args.verdict)) throw new Error(`verdict must be one of ${W.VERDICTS.join('/')}`)
         const dodChecks = normalizeDodChecks(args.dod_checks)
 
-        if (
-          settings.nitTolerance !== false &&
-          args.verdict === 'request_changes' &&
-          findings.length > 0 &&
-          findings.every((f) => f.severity === 'nit')
-        ) {
-          throw new Error(
-            formatToolValidationError({
-              tool: 'team_flow_review_submit',
-              reason:
-                'all findings have "nit" severity. Non-blocking stylistic notes do not justify a blocking rework cycle. Use verdict: "approve_with_nits" to record observations without blocking the run, or elevate at least one finding to "minor", "major", or "blocker" if author rework is necessary.',
-              missing: ['verdict: "approve_with_nits" or >=1 non-nit finding'],
-              example: {
-                item_id: String(args.item_id ?? 'W1'),
-                verdict: 'approve_with_nits',
-                summary: 'Approved with minor style observations',
-                findings,
-                evidence_checked: ['diff and tests verified'],
-              },
-            }),
-          )
-        }
-
         let outcome = null
         let state = await store.mutateState(agent, async (current) => {
           if (current === null) throw new Error('no workflow run exists yet')
           requireWritableRun(current, 'team_flow_review_submit')
+          const runCfg = effectiveRunSettings(current, settings)
+          if (
+            runCfg.nitTolerance !== false &&
+            args.verdict === 'request_changes' &&
+            findings.length > 0 &&
+            findings.every((f) => f.severity === 'nit')
+          ) {
+            throw new Error(
+              formatToolValidationError({
+                tool: 'team_flow_review_submit',
+                reason:
+                  'all findings have "nit" severity. Non-blocking stylistic notes do not justify a blocking rework cycle. Use verdict: "approve_with_nits" to record observations without blocking the run, or elevate at least one finding to "minor", "major", or "blocker" if author rework is necessary.',
+                missing: ['verdict: "approve_with_nits" or >=1 non-nit finding'],
+                example: {
+                  item_id: String(args.item_id ?? 'W1'),
+                  verdict: 'approve_with_nits',
+                  summary: 'Approved with minor style observations',
+                  findings,
+                  evidence_checked: ['diff and tests verified'],
+                },
+              }),
+            )
+          }
           const item = W.findItem(current, String(args.item_id ?? ''))
           const pending = W.pendingReviewFor(item, membership.name) ?? W.pendingReview(item)
           if (pending === null) throw new Error(`item "${item.id}" has no pending review for you`)
@@ -131,7 +140,7 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
             throw new Error(`the pending review of "${item.id}" is assigned to "${pending.reviewer}", not "${membership.name}". Do not review items assigned to a peer.`)
           }
           const evidenceChecked = (Array.isArray(args.evidence_checked) ? args.evidence_checked : []).map((entry) => String(entry))
-          if (W.isApproving(args.verdict) && evidenceChecked.length === 0 && current.settings.requireReviewEvidence !== false) {
+          if (W.isApproving(args.verdict) && evidenceChecked.length === 0 && runCfg.requireReviewEvidence !== false) {
             throw new W.WorkflowError(
               'an approving verdict must declare what you actually inspected in evidence_checked (read the files, re-run a command, or quote the evidence you checked)',
               'WORKFLOW_REVIEW_EVIDENCE_REQUIRED',
@@ -142,7 +151,7 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
               item: { id: item.id, subject: item.subject, owner: item.owner, writeScopes: item.writeScopes, status: item.status },
               verdict: args.verdict,
               reviewer: membership.name,
-            }, { agent, settings: current.settings, store, signal: exec?.signal })
+            }, { agent, settings: runCfg, store, signal: exec?.signal })
           }
           const reviewedSha = await resolveWorktreeHead(item)
           outcome = W.applyReviewSubmit(current, {
@@ -153,11 +162,11 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
             findings,
             evidenceChecked,
             dodChecks,
-            settings: current.settings,
+            settings: runCfg,
             reviewedSha,
             now,
           })
-          if (current.settings?.archiveApprovedItems && outcome.item.status === W.ITEM_STATUS.APPROVED) {
+          if (runCfg.archiveApprovedItems && outcome.item.status === W.ITEM_STATUS.APPROVED) {
             const archivePath = await store.archiveItem(agent, outcome.item)
             outcome.item.archived = true
             if (outcome.item.report) {
@@ -195,19 +204,20 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         const notified = []
         const wakeSuppressed = []
         const teamKey = state.teamId ?? store.teamIdOf?.(agent) ?? agent.id
+        const effective = effectiveRunSettings(state, settings)
         await notifyOwnerAfterVerdict({
           send: (target, text) => sendPeer(roster, agent, target, text, exec.signal),
-          settings, state, item, review: outcome.review, teamKey, notified, wakeSuppressed, syncWarnings, orchestrator,
+          settings: effective, state, item, review: outcome.review, teamKey, notified, wakeSuppressed, syncWarnings, orchestrator,
         })
         if (item.status === W.ITEM_STATUS.APPROVED) {
-          state = await mergeAndProvisionAfterApproval({ cwd: store.workingDir(agent), state, itemId: item.id, agent, store, orchestrator })
+          state = await mergeAndProvisionAfterApproval({ cwd: store.workingDir(agent), state: { ...state, settings: effective }, itemId: item.id, agent, store, orchestrator })
         }
         if (outcome.nextReviewOpened === true && outcome.nextReviewer !== null && outcome.nextReviewer !== undefined) {
           if (!(await isLiveMember(roster, agent, outcome.nextReviewer))) {
-            syncWarnings.push(W.reviewerAutoSpawns(settings) ? W.lazyReviewerHint(outcome.nextReviewer) : `next reviewer "${outcome.nextReviewer}" is not in the roster`)
-          } else if (settings.autoNotify) {
+            syncWarnings.push(W.reviewerAutoSpawns(effective) ? W.lazyReviewerHint(outcome.nextReviewer) : `next reviewer "${outcome.nextReviewer}" is not in the roster`)
+          } else if (effective.autoNotify) {
             const cwd = store.workingDir(agent)
-            const diff = await reviewDiffFor({ ctx, cwd, state, item, settings })
+            const diff = await reviewDiffFor({ ctx, cwd, state, item, settings: effective })
             const failure = await sendPeer(roster, agent, outcome.nextReviewer, await reviewRequestMessageWithHead(state, item, diff, item.resolvedReview, { readHead: worktreeHeadReader(cwd) }), exec.signal)
             if (failure === null) {
               notified.push(outcome.nextReviewer)
@@ -218,13 +228,13 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         const status = W.buildStatus(state, {
           me: { name: membership.name, role: membership.role },
           role: membership.role,
-          settings: state.settings,
+          settings: effective,
           members: [],
           artifacts: {},
         })
         triggerOrchestrator(agent)
         // Terminal turn (opt-in): failures above throw, so only success arrives.
-        maybeConcludeTurn({ exec, settings, state, name: membership.name, exceptItemId: item.id })
+        maybeConcludeTurn({ exec, settings: effective, state, name: membership.name, exceptItemId: item.id })
         return {
           item_id: item.id,
           verdict: outcome.review.verdict,
@@ -307,8 +317,9 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         }
         const cwd = store.workingDir(agent)
         const snapshot = await store.readState(agent)
+        const snapshotSettings = effectiveRunSettings(snapshot, settings)
         const targetItem = snapshot?.items?.find((it) => it.id === String(args.item_id ?? ''))
-        if (targetItem && W.isItemBlockedByExternalReview(snapshot, targetItem, { settings: snapshot?.settings ?? settings })) {
+        if (targetItem && W.isItemBlockedByExternalReview(snapshot, targetItem, { settings: snapshotSettings })) {
           const ext = snapshot.externalReview
           throw new Error(
             `team_flow_report blocked: external review checkpoint is awaiting on wave ${ext?.wave ?? 0} (${(ext?.itemIds ?? []).join(', ')}); downstream item "${targetItem.id}" cannot report until the external reviewer approves.`,
@@ -317,7 +328,8 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         let autoCommit = null
         let hostVerified = null
         if (targetItem && targetItem.owner === membership.name && targetItem.status !== W.ITEM_STATUS.APPROVED) {
-          autoCommit = await autoCommitWorktreeIfSafe({ cwd, state: snapshot, item: targetItem })
+          const effectiveSnapshot = snapshot ? { ...snapshot, settings: snapshotSettings } : snapshot
+          autoCommit = await autoCommitWorktreeIfSafe({ cwd, state: effectiveSnapshot, item: targetItem })
           if (autoCommit.ok === false) {
             if (autoCommit.outOfScope) {
               throw new Error(`team_flow_review_respond rejected: worktree has uncommitted changes outside declared writeScopes (${autoCommit.outside.join(', ')}).`)
@@ -326,9 +338,9 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
           }
           hostVerified = await runHostVerifyIfEnabled({
             cwd,
-            snapshot,
+            snapshot: effectiveSnapshot,
             item: targetItem,
-            settings,
+            settings: snapshotSettings,
             now,
             toolName: 'team_flow_review_respond',
             allowDeviation: false,
@@ -340,9 +352,10 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         let state = await store.mutateState(agent, async (current) => {
           if (current === null) throw new Error('no workflow run exists yet')
           requireWritableRun(current, 'team_flow_review_respond')
+          const runCfg = effectiveRunSettings(current, settings)
           const item = W.findItem(current, String(args.item_id ?? ''))
           if (item.owner !== membership.name) throw new Error(`item "${item.id}" belongs to "${item.owner}"; only the author may answer its review`)
-          outcome = W.applyReviewRespond(current, { itemId: item.id, author: membership.name, responses, now, settings: current.settings })
+          outcome = W.applyReviewRespond(current, { itemId: item.id, author: membership.name, responses, now, settings: runCfg })
           if (autoCommit?.committed === true) {
             outcome.item.git = {
               ...(outcome.item.git ?? {}),
@@ -356,7 +369,7 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
                 if (normalized.length > 0 && !mergedFiles.includes(normalized)) mergedFiles.push(normalized)
               }
               outcome.item.report.files = mergedFiles
-              outcome.item.resolvedReview = classifyDiffRisk({ files: mergedFiles, item: outcome.item, settings: current.settings })
+              outcome.item.resolvedReview = classifyDiffRisk({ files: mergedFiles, item: outcome.item, settings: runCfg })
             }
             W.appendEvent(current, { at: now, type: 'git/auto-commit', actor: 'worktree-manager', detail: `${item.id} (${autoCommit.files.length} file(s), ${autoCommit.sha?.slice(0, 7) ?? ''})` })
           }
@@ -369,6 +382,7 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
           }
           return current
         })
+        const effective = effectiveRunSettings(state, settings)
         const item = outcome.item
         const syncWarnings = []
         const notified = []
@@ -392,11 +406,11 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
             : (outcome.nextReviewer !== null && outcome.nextReviewer !== undefined ? [outcome.nextReviewer] : [])
           for (const targetReviewer of targets) {
             if (!(await isLiveMember(roster, agent, targetReviewer))) {
-              syncWarnings.push(W.reviewerAutoSpawns(settings) ? W.lazyReviewerHint(targetReviewer) : `reviewer "${targetReviewer}" is not in the roster`)
-            } else if (settings.autoNotify) {
+              syncWarnings.push(W.reviewerAutoSpawns(effective) ? W.lazyReviewerHint(targetReviewer) : `reviewer "${targetReviewer}" is not in the roster`)
+            } else if (effective.autoNotify) {
               const previousReview = item.reviews.filter((r) => r.status === 'submitted' && r.reviewer === targetReviewer).at(-1) ??
                 item.reviews.filter((r) => r.status === 'submitted').at(-1) ?? null
-              const diff = await reviewDiffFor({ ctx, cwd, state, item, settings, sinceSha: previousReview?.reviewedSha ?? null })
+              const diff = await reviewDiffFor({ ctx, cwd, state, item, settings: effective, sinceSha: previousReview?.reviewedSha ?? null })
               const msg = previousReview !== null
                 ? reReviewRequestMessage(state, item, previousReview, diff)
                 : await reviewRequestMessageWithHead(state, item, diff, item.resolvedReview, { readHead: worktreeHeadReader(cwd) })
@@ -411,7 +425,7 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
         const status = W.buildStatus(state, {
           me: { name: membership.name, role: membership.role },
           role: membership.role,
-          settings: state.settings,
+          settings: effective,
           members: [],
           artifacts: {},
         })

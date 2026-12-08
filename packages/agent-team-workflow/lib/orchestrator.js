@@ -34,7 +34,11 @@ import {
   notifyLeadAlerts,
   provisionUnblockedWorktrees,
 } from './orchestrator/pass-guards.js'
-import { runReviewerDispatchPhase, runWorkerDispatchPhase } from './orchestrator/pass-dispatch.js'
+import {
+  createLazySpawnTimeoutController,
+  runReviewerDispatchPhase,
+  runWorkerDispatchPhase,
+} from './orchestrator/pass-dispatch.js'
 import { runConvergencePhase } from './orchestrator/convergence.js'
 
 /**
@@ -55,6 +59,7 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
       isWatchdogRunning: () => false,
       nextWatchdogDelayMs: () => null,
       metricsSnapshot: () => ({ reconcilePasses: 0, reconcileDurationMs: 0, dispatchSuppressed: 0 }),
+      trackedSizes: () => ({ earlyStarted: 0, lazySpawns: 0, stalls: 0, sentForRev: 0, cooldowns: 0 }),
     }
   }
 
@@ -65,6 +70,7 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
   // `${teamId}:${itemId}` of items dispatched under earlyDownstreamStart; the
   // first pass that sees all their dependencies approved sends a release notice.
   const earlyStarted = new Set()
+  const runIdByTeam = new Map()
 
   /** @returns a defensive copy of the process-level orchestrator counters. */
   function metricsSnapshot() {
@@ -76,12 +82,38 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
     sentForRev,
     lastRevByTeam,
     stallTracker,
+    lazySpawnTracker,
     cooldowns,
     isThrottled,
     alreadySentForRev,
+    markSentForRev,
     markNotified,
+    clearNotice,
+    clearTeam,
     refreshStallTracking,
   } = tracker
+
+  const clearTeamState = (teamId) => {
+    if (!teamId) return
+    const prefix = `${teamId}:`
+    for (const key of earlyStarted) if (key.startsWith(prefix)) earlyStarted.delete(key)
+    clearTeam(teamId)
+    runIdByTeam.delete(teamId)
+  }
+  const trackedSizes = () => ({ earlyStarted: earlyStarted.size, lazySpawns: lazySpawnTracker.size, stalls: stallTracker.size, sentForRev: sentForRev.size, cooldowns: cooldowns.size })
+
+  store?.subscribe?.((agent, state) => {
+    if (!state) return
+    const ids = new Set([state.teamId, store.teamIdOf?.(agent), agent?.id].filter(Boolean))
+    if (state.phase === RUN_PHASE.FINALIZED || state.phase === RUN_PHASE.ABORTED) {
+      for (const tid of ids) clearTeamState(tid)
+      return
+    }
+    for (const tid of ids) if (runIdByTeam.has(tid) && runIdByTeam.get(tid) !== state.runId) clearTeamState(tid)
+  })
+  store?.onRunEnded?.((agent, state) => {
+    for (const tid of new Set([state?.teamId, store.teamIdOf?.(agent), agent?.id].filter(Boolean))) clearTeamState(tid)
+  })
 
   /**
    * Read the Host token-meter projection for every member. Used by the
@@ -121,11 +153,14 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
       return { actionsTaken: [], converged: false }
     }
 
+    const teamId = state.teamId ?? teamKey ?? root.id
     if (state.phase === RUN_PHASE.FINALIZED || state.phase === RUN_PHASE.ABORTED) {
+      clearTeamState(teamId)
       return { actionsTaken: [], converged: false, skipped: 'inactive-run' }
     }
-
-    const teamId = state.teamId ?? teamKey ?? root.id
+    if (runIdByTeam.has(teamId) && runIdByTeam.get(teamId) !== state.runId) clearTeamState(teamId)
+    runIdByTeam.set(teamId, state.runId)
+    const effectiveSettings = state.settings ? { ...settings, ...Object.fromEntries(Object.entries(state.settings).filter(([, v]) => v !== undefined)) } : settings
     const actionsTaken = []
     let members = []
     try {
@@ -188,6 +223,12 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
       getRunSettings: () => state.settings,
     })
 
+    const maybeHandleLazySpawnTimeout = createLazySpawnTimeoutController({
+      root, teamId, settings, now, members, actionsTaken, lazySpawnTracker, stallTracker, cooldowns,
+      clearNotice, markSentForRev, sendNotice, recordEvent: recordStallEvent,
+      getRunSettings: () => state.settings, getStateRev: () => stateRev,
+    })
+
     // Live budget breaker: sampling the projection is cheap and lets the team
     // stop spending before the gate, instead of only failing at finalize.
     const budgetResult = await checkLiveBudgetBreaker({
@@ -204,7 +245,7 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
     })
     if (budgetResult !== null) return budgetResult
 
-    const lazyEnabled = Boolean(settings.lazyStaffing ?? state.settings?.lazyStaffing)
+    const lazyEnabled = Boolean(state.settings?.lazyStaffing ?? settings.lazyStaffing)
 
     // External review checkpoint (wave boundary): pause before provisioning or
     // dispatching the next wave so an external reviewer can inspect and approve
@@ -243,7 +284,7 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
     const tryLazySpawn = createLazySpawner({
       ctx,
       roster,
-      settings,
+      settings: effectiveSettings,
       root,
       teamId,
       members,
@@ -259,7 +300,7 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
       force: Boolean(options.force),
     })
 
-    const computeDiffForItem = createPassDiffCache({ store, settings, root, getState: () => state })
+    const computeDiffForItem = createPassDiffCache({ store, settings: effectiveSettings, root, getState: () => state })
 
     // Per-member queue so multiple unblocked/review assignments coalesce into 1 digest
     const queuedDispatches = new Map()
@@ -272,47 +313,20 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
     }
 
     // 1. Check unblocked tasks and wake or lazy-spawn assigned workers
-    if (settings.autoWakeUnblocked) {
+    if (effectiveSettings.autoWakeUnblocked) {
       await runWorkerDispatchPhase({
-        ctx,
-        store,
-        root,
-        teamId,
-        state,
-        stateRev,
-        settings,
-        options,
-        memberMap,
-        lazyEnabled,
-        earlyStarted,
-        isThrottled,
-        alreadySentForRev,
-        tryLazySpawn,
-        enqueueDispatch,
-        maybeHandleStall,
-        maybeHandleActiveStall,
+        ctx, store, root, teamId, state, stateRev, settings, options, memberMap, lazyEnabled, earlyStarted,
+        isThrottled, alreadySentForRev, tryLazySpawn, enqueueDispatch,
+        maybeHandleStall, maybeHandleActiveStall, maybeHandleLazySpawnTimeout,
       })
     }
 
     // 2. Check pending reviews and wake or lazy-spawn assigned reviewers
-    if (settings.autoWakeReviewers) {
+    if (effectiveSettings.autoWakeReviewers) {
       await runReviewerDispatchPhase({
-        store,
-        root,
-        teamId,
-        state,
-        stateRev,
-        settings,
-        options,
-        memberMap,
-        lazyEnabled,
-        isThrottled,
-        alreadySentForRev,
-        computeDiffForItem,
-        tryLazySpawn,
-        enqueueDispatch,
-        maybeHandleStall,
-        maybeHandleActiveStall,
+        store, root, teamId, state, stateRev, settings, options, memberMap, lazyEnabled,
+        isThrottled, alreadySentForRev, computeDiffForItem, tryLazySpawn, enqueueDispatch,
+        maybeHandleStall, maybeHandleActiveStall, maybeHandleLazySpawnTimeout,
       })
     }
 
@@ -375,7 +389,10 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
       markNotified,
       sendNotice,
     })
-    if (convergence.terminal !== null) return convergence.terminal
+    if (convergence.terminal !== null) {
+      if (convergence.terminal.finalized === true) clearTeamState(teamId)
+      return convergence.terminal
+    }
     return { actionsTaken, converged: convergence.converged }
   }
 
@@ -401,5 +418,6 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
     isWatchdogRunning: scheduler.isWatchdogRunning,
     nextWatchdogDelayMs: scheduler.nextWatchdogDelayMs,
     metricsSnapshot,
+    trackedSizes,
   }
 }
