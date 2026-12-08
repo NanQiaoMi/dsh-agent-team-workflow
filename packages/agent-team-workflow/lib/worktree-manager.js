@@ -459,6 +459,7 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
   }
 
   const mergedAt = new Date().toISOString()
+  const mergeSha = merged.ok === true && typeof merged.sha === 'string' && merged.sha.length > 0 ? merged.sha : null
   await store.mutateState(agent, (current) => {
     W.ensureCollaboration(current)
     const target = W.findItem(current, item.id)
@@ -466,6 +467,7 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
       target.git = {
         ...(target.git ?? {}),
         worktreeMergedAt: mergedAt,
+        worktreeMergeSha: mergeSha,
         worktreeMergeMethod: 'squash',
         worktreeMergeError: null,
         worktreeConflictedFiles: null,
@@ -490,8 +492,8 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
   })
 
   repoContext.branch = state.git.branch
-  repoContext.runHeadSha = merged.sha ?? null
-  return { ok: true, itemId: item.id, mergedAt, presynced, headSha: merged.sha ?? null }
+  repoContext.runHeadSha = mergeSha
+  return { ok: true, itemId: item.id, mergedAt, presynced, headSha: mergeSha }
 }
 
 /**

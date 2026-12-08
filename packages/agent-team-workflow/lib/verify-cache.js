@@ -13,7 +13,7 @@
 
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import { gitVerify } from './git.js'
@@ -22,9 +22,74 @@ import { normalizeVerifyCommands } from './verify-command.js'
 const CACHE_VERSION = 1
 const TREE_TIMEOUT_MS = 5_000
 const MAX_BUFFER = 1024 * 1024
+const LOCK_TIMEOUT_MS = 2_000
+const STALE_LOCK_MS = 15_000
+const LOCK_RETRY_MS = 15
 export const DEFAULT_SUCCESS_TTL_MS = 30 * 60_000
 export const DEFAULT_FAILURE_TTL_MS = 60_000
 export const DEFAULT_MAX_ENTRIES = 200
+
+/** In-process per-file lock queue, mirroring `store.js` so concurrent writers serialize. */
+const cacheLocks = new Map()
+
+function withInProcessLock(key, task) {
+  const previous = cacheLocks.get(key) ?? Promise.resolve()
+  const run = previous.then(() => task(), () => task())
+  const settled = run.then(() => undefined, () => undefined)
+  cacheLocks.set(key, settled)
+  settled.then(() => {
+    if (cacheLocks.get(key) === settled) cacheLocks.delete(key)
+  })
+  return run
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
+}
+
+/**
+ * Serialize cache updates both within the current process (promise queue) and
+ * across processes (atomic `wx` lockfile with stale-lock recovery). Fails open
+ * if the lock cannot be acquired within `LOCK_TIMEOUT_MS`.
+ */
+async function withCacheLock(filePath, task) {
+  return withInProcessLock(filePath, async () => {
+    const lockPath = `${filePath}.lock`
+    const deadline = Date.now() + LOCK_TIMEOUT_MS
+    let acquired = false
+    try {
+      await mkdir(dirname(filePath), { recursive: true })
+      while (true) {
+        let handle = null
+        try {
+          handle = await open(lockPath, 'wx')
+          await handle.writeFile(`${process.pid}:${Date.now()}\n`, 'utf8')
+          acquired = true
+          break
+        } catch (error) {
+          if (error?.code !== 'EEXIST') return
+          const info = await stat(lockPath).catch(() => null)
+          if (info !== null && Date.now() - info.mtimeMs > STALE_LOCK_MS) {
+            await unlink(lockPath).catch(() => {})
+            continue
+          }
+          if (Date.now() >= deadline) return
+          await sleep(LOCK_RETRY_MS + Math.floor(Math.random() * LOCK_RETRY_MS))
+        } finally {
+          await handle?.close().catch(() => {})
+        }
+      }
+      return await task()
+    } catch {
+      // fail-open: cache persistence must never break verification
+    } finally {
+      if (acquired) await unlink(lockPath).catch(() => {})
+    }
+  })
+}
 
 /** @returns a defensive empty cache. */
 function emptyCache() {
@@ -88,26 +153,44 @@ export async function readCacheFile(filePath) {
   }
 }
 
-/**
- * Atomically persist one cache file, keeping the newest `maxEntries` records.
- * Failures are swallowed: the cache is an optimization, never a correctness
- * dependency.
- */
-export async function writeCacheFile(filePath, cache, { maxEntries = DEFAULT_MAX_ENTRIES } = {}) {
-  if (typeof filePath !== 'string' || filePath.length === 0) return
+async function writeCacheFileUnlocked(filePath, cache, { maxEntries = DEFAULT_MAX_ENTRIES } = {}) {
+  const entries = Object.entries(cache?.entries ?? {})
+    .filter(([, entry]) => entry !== null && typeof entry === 'object')
+    .sort((left, right) => (Number(right[1]?.verifiedAt) || 0) - (Number(left[1]?.verifiedAt) || 0))
+    .slice(0, Math.max(1, Number.isFinite(maxEntries) ? Math.trunc(maxEntries) : DEFAULT_MAX_ENTRIES))
+  const next = { version: CACHE_VERSION, entries: Object.fromEntries(entries) }
+  await mkdir(dirname(filePath), { recursive: true })
+  const temporary = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
   try {
-    const entries = Object.entries(cache?.entries ?? {})
-      .filter(([, entry]) => entry !== null && typeof entry === 'object')
-      .sort((left, right) => (Number(right[1]?.verifiedAt) || 0) - (Number(left[1]?.verifiedAt) || 0))
-      .slice(0, Math.max(1, Number.isFinite(maxEntries) ? Math.trunc(maxEntries) : DEFAULT_MAX_ENTRIES))
-    const next = { version: CACHE_VERSION, entries: Object.fromEntries(entries) }
-    await mkdir(dirname(filePath), { recursive: true })
-    const temporary = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
     await writeFile(temporary, `${JSON.stringify(next)}\n`, 'utf8')
     await rename(temporary, filePath)
   } catch {
-    // fail-open
+    await unlink(temporary).catch(() => {})
   }
+}
+
+/**
+ * Atomically persist one cache file under a per-file lock, keeping the newest
+ * `maxEntries` records. Failures are swallowed: the cache is an optimization,
+ * never a correctness dependency.
+ */
+export async function writeCacheFile(filePath, cache, { maxEntries = DEFAULT_MAX_ENTRIES } = {}) {
+  if (typeof filePath !== 'string' || filePath.length === 0) return
+  await withCacheLock(filePath, () => writeCacheFileUnlocked(filePath, cache, { maxEntries }))
+}
+
+/**
+ * Atomically read-modify-write one cache file under the per-file lock so
+ * concurrent workers/reviewers merge their entries instead of clobbering each
+ * other's updates.
+ */
+export async function updateCacheFile(filePath, mutator, { maxEntries = DEFAULT_MAX_ENTRIES } = {}) {
+  if (typeof filePath !== 'string' || filePath.length === 0 || typeof mutator !== 'function') return
+  await withCacheLock(filePath, async () => {
+    const current = await readCacheFile(filePath)
+    mutator(current)
+    await writeCacheFileUnlocked(filePath, current, { maxEntries })
+  })
 }
 
 /** Build the stable cache key for one (tree, command, cwd) triple. */
@@ -205,6 +288,8 @@ export async function verifyWithCache({
   const currentNow = typeof now === 'function' ? now() : Date.now()
   const results = new Array(entries.length)
   const misses = []
+  const hitKeys = []
+  const storedResults = []
   let cacheHits = 0
 
   entries.forEach((entry, index) => {
@@ -215,6 +300,7 @@ export async function verifyWithCache({
       return
     }
     cacheHits += 1
+    hitKeys.push(key)
     markCacheHit(cached)
     results[index] = {
       command: entry.command,
@@ -238,14 +324,30 @@ export async function verifyWithCache({
       const result = runResults[offset] ?? { command: miss.entry.command, exitCode: null, outputTail: '', skipped: true }
       results[miss.index] = result
       if (aborted !== true && miss.key !== null && result.skipped !== true && Number.isInteger(result.exitCode)) {
-        storeCachedResult(cache, miss.key, result, { now: currentNow })
+        storedResults.push({ key: miss.key, result })
       }
     })
   }
 
   // A cancelled run must never persist a partial result: the next attempt has
   // to execute for real instead of trusting a killed command's exit code.
-  if (cacheable && aborted !== true) await writeCacheFile(cacheFile, cache, { maxEntries })
+  // Merge into the latest on-disk cache under the file lock so parallel
+  // workers/reviewers never clobber each other's entries.
+  if (cacheable && aborted !== true && (hitKeys.length > 0 || storedResults.length > 0)) {
+    await updateCacheFile(
+      cacheFile,
+      (latest) => {
+        for (const key of hitKeys) {
+          const existing = latest.entries?.[key]
+          if (existing !== null && typeof existing === 'object') markCacheHit(existing)
+        }
+        for (const { key, result } of storedResults) {
+          storeCachedResult(latest, key, result, { now: currentNow })
+        }
+      },
+      { maxEntries },
+    )
+  }
 
   if (aborted === true) {
     return { ok: false, aborted: true, error: 'verify aborted', results, cacheHits, treeSha: effectiveTreeSha, cacheable }
