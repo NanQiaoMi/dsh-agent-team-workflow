@@ -12,7 +12,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
 ├── docs/
 │   ├── DECISIONS.md                # Architecture Decision Records (ADRs)
 │   ├── 42-reliability-and-efficiency-v2.1-plan.md  # v2.1–v2.5 roadmap & delivery log
-│   └── 47-v2.9-roadmap-plan.md     # v2.9 roadmap, audit & Wave 1–3 delivery log
+│   └── 47-v2.9-roadmap-plan.md     # v2.9 roadmap, audit & Wave 1–5 delivery log
 ├── evals/
 │   └── swebench/                   # SWE-bench Verified stratified eval harness (ADR-052)
 │       ├── select-subset.mjs       # Stratified Tier-1/Tier-2 subset selector
@@ -28,7 +28,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   ├── client.js               # Live dashboard webview bundle incl. efficiency, workflow & history views (grouped by template), switch-effect panel + template editor (ADR-034/035/036/037/044/050; must obey zero-require sandbox)
     │   ├── cordis.patch.yml        # Default deployment patch overrides
     │   ├── bench/
-    │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check); client.js & dsh-git-graph/lib sizes as info
+    │   │   ├── check-architecture.mjs # Zero-deps, acyclic DAG & module size gate (--check) for agent-team-workflow/lib & dsh-git-graph/lib; client.js & dsh-git-graph/lib sizes as info
     │   │   ├── measure-payloads.mjs   # Prompt/tool payload size budget gate (--check)
     │   │   ├── measure-runtime.mjs    # State I/O, git calls, stall deadline, verify cache, guard hot path, board-route 304, large-board snapshot size, efficiency timeline bounds & recorded-board snapshot size, board webview render element count (incl. grouped history), transcript tail-scan & git-graph subprocess bench (--check)
     │   │   ├── client-harness.mjs     # Zero-deps React hook stub that mounts client.js under Node for the render bench, with extra route bodies & click() (docs/45 P-b, W5-b)
@@ -49,6 +49,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── verify-cache.js     # Content-addressed verify cache (tree SHA + command + cwd)
     │   │   ├── verify-command.js   # Verify command normalization shared by git verify, cache & integration gate
     │   │   ├── verify-diagnostics.js # Failure signal lines (assertions, stacks, conflict markers) under a fixed budget
+    │   │   ├── verify-discovery.js # Whitelisted read-only verify-command probe (autoDiscoverVerifyCommands, ADR-055)
     │   │   ├── host-verify.js      # Host-side verify snapshot on report + failing-command diagnostics
     │   │   ├── review-merge.js     # Post-approval worktree merge + provisioning shared by report/review tools
     │   │   ├── worktree-manager.js # Lazy Wave 1+ worktrees, merge orchestration (integration gate & worktree-diff re-exported)
@@ -64,7 +65,7 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── actionable.js       # "member still has work?" query for wake suppression & terminal turns
     │   │   ├── tool-matrix.js      # Role/preset scoping + full role surface for stable/defer strategies
     │   │   ├── tools.js            # Thin barrel facade aggregating lib/tools/*.js
-    │   │   ├── tools/              # Domain tool submodules (shared, plan-tools, gate-and-repair-tools, staff-and-stop-tools, execution-and-review → report-tool + review-tools, escalate-tool, git-tools, collab-tools, devkit-tools)
+    │   │   ├── tools/              # Domain tool submodules (shared, plan-tools → plan-run-tool + plan-approval-tool + plan-helpers, gate-and-repair-tools → status-and-repair-tools + gate-tool, staff-and-stop-tools, execution-and-review → report-tool + review-tools, escalate-tool, git-tools, collab-tools → collab-item-talk-tools + collab-work-decide-tools, devkit-tools)
     │   │   ├── thinking-router.js  # Model selection via agent.model.select(), capability cache, routing telemetry
     │   │   ├── thinking-plan.js    # Pure plan selection: role × stage × complexity → tier + role route
     │   │   ├── thinking-effort.js  # Tier→effort mapping & budget pressure, pure helpers
@@ -89,14 +90,15 @@ This repository is a zero-dependency Node.js (ESM) monorepo hosting DeepSeek Har
     │   │   ├── member-role.js      # Single effective-role resolver (policy, tool matrix, thinking routing; ADR-027)
     │   │   ├── hooks.js            # Hook helpers
     │   │   └── transcript.js       # Session log summarizer
-    │   └── test/                   # 61 Node test suites (*.test.mjs)
+    │   └── test/                   # 63 Node test suites (*.test.mjs)
     ├── dsh-git-graph/              # Git commit DAG & branch visualizer (@local/dsh-git-graph)
     │   ├── index.js                # Cordis plugin entrypoint & git_graph_* tools
     │   ├── client.js               # Webview UI bundle (zero-require sandbox)
     │   ├── lib/
-    │   │   ├── git-engine.js       # Porcelain v2 parser, DAG layout, snapshot/commit inspection, multi-worktree list
+    │   │   ├── git-engine.js       # Thin barrel facade aggregating lib/engine/*.js (ADR-056)
+    │   │   ├── engine/             # Acyclic submodules: git-runner, parsers, graph-layout, snapshot
     │   │   └── route.js            # Authenticated Connection route with workspace cwd boundary & ETag/304 caching
-    │   └── test/                   # 5 Node test suites (*.test.mjs)
+    │   └── test/                   # 6 Node test suites (*.test.mjs)
     └── tool-guard-kit/             # Reusable per-agent tool sandbox (@local/dsh-tool-guard-kit)
         ├── index.js                # Policy-driven ctx.tools.guard wrapper + audit ring buffer
         └── test/                   # 1 Node test suite (kit.test.mjs)
