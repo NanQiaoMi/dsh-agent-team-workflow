@@ -134,8 +134,32 @@ function resolveVerifyCommandsSource(settings) {
 }
 
 /**
+ * Resolve how post-merge integration verification commands were (or will be) obtained.
+ * Prefers the persisted `state.integrationGate.verifySource` when present, then
+ * falls back to frozen `state.settings` without guessing beyond recorded fields.
+ */
+function resolveIntegrationVerifySource(state, settings) {
+  if (isRecord(state.integrationGate)) {
+    const recorded = textOf(state.integrationGate.verifySource).trim()
+    if (recorded === 'configured' || recorded === 'auto-discovered' || recorded === 'none') return recorded
+  }
+  if (!isRecord(settings)) return 'unknown'
+  if (Array.isArray(settings.integrationVerifyCommands) && settings.integrationVerifyCommands.length > 0) {
+    return 'configured'
+  }
+  if (settings.autoDiscoverIntegrationVerify === true) {
+    if (Array.isArray(settings.gitVerifyCommands) && settings.gitVerifyCommands.length > 0) {
+      return 'auto-discovered'
+    }
+    return 'unknown'
+  }
+  if (Array.isArray(settings.integrationVerifyCommands)) return 'none'
+  return 'unknown'
+}
+
+/**
  * @param state - persisted run state (blackboard).
- * @returns `{ verifyCommandsSource, autoApproveLowRisk, earlyDownstreamStart, reviewerFanout }`, or null for an unusable state.
+ * @returns `{ verifyCommandsSource, integrationVerifySource, autoApproveLowRisk, earlyDownstreamStart, reviewerFanout }`, or null for an unusable state.
  */
 export function buildSwitchEffects(state) {
   if (!isRecord(state)) return null
@@ -146,6 +170,7 @@ export function buildSwitchEffects(state) {
   const byId = new Map(items.map((raw) => [textOf(raw.id), raw]))
   return {
     verifyCommandsSource: resolveVerifyCommandsSource(settings),
+    integrationVerifySource: resolveIntegrationVerifySource(state, settings),
     autoApproveLowRisk: autoApproveEffect(items, settings),
     earlyDownstreamStart: earlyStartEffect(items, byId, settings),
     reviewerFanout: fanoutEffect(items, settings),

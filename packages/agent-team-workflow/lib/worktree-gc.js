@@ -14,6 +14,7 @@
 import { execFile } from 'node:child_process'
 import { readdir, stat, unlink } from 'node:fs/promises'
 import path from 'node:path'
+import { execGit, listDirtyWorktreeFiles } from './worktree-git.js'
 
 /** Default age after which an orphaned `.tmp` file is safe to delete. */
 export const ORPHAN_TMP_MAX_AGE_MS = 60 * 60_000
@@ -91,4 +92,65 @@ export async function pruneOrphanWorktrees({ cwd, state = null, now = Date.now()
   const removed = []
   await sweepStaleTmp(path.join(cwd, '.agentteam'), removed, now - maxAgeMs)
   return { ok: pruned.ok, pruned: pruned.ok, removed, pruneError: pruned.error }
+}
+
+/**
+ * Read-only diagnostic helper for unmerged item worktrees left behind after an
+ * interrupted or stalled run. Inspects each unmerged item's worktree directory
+ * for dirty uncommitted files (`git status --porcelain`) and HEAD movement
+ * relative to `item.git.worktreeBaseSha` (`git rev-parse HEAD`).
+ *
+ * Strictly read-only, fail-open on missing directories or git errors, and never
+ * mutates git repositories or run state.
+ *
+ * @param options - `{ cwd?, state }`
+ * @returns `Promise<{ ok: true, orphans: Array<{ itemId, owner, status, worktreePath, exists, dirtyFiles, headMoved, headSha, baseSha }> }>`
+ */
+export async function inspectOrphanedWorktrees({ cwd = null, state = null } = {}) {
+  const items = Array.isArray(state?.items) ? state.items : []
+  const orphans = []
+
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue
+    const rawPath = typeof item.git?.worktreePath === 'string' ? item.git.worktreePath.trim() : ''
+    if (rawPath.length === 0) continue
+    if (item.git?.worktreeMergedAt) continue
+
+    const worktreePath = path.isAbsolute(rawPath)
+      ? rawPath
+      : (typeof cwd === 'string' && cwd.length > 0 ? path.resolve(cwd, rawPath) : rawPath)
+    const baseSha = typeof item.git?.worktreeBaseSha === 'string' && item.git.worktreeBaseSha.trim().length > 0
+      ? item.git.worktreeBaseSha.trim()
+      : null
+
+    let exists = false
+    try {
+      const info = await stat(worktreePath)
+      exists = info.isDirectory()
+    } catch {
+      exists = false
+    }
+
+    let dirtyFiles = []
+    let headSha = null
+    if (exists) {
+      dirtyFiles = await listDirtyWorktreeFiles(worktreePath).catch(() => [])
+      headSha = await execGit(worktreePath, ['rev-parse', 'HEAD']).catch(() => null)
+    }
+
+    const headMoved = headSha !== null && baseSha !== null && headSha !== baseSha
+    orphans.push({
+      itemId: typeof item.id === 'string' ? item.id : null,
+      owner: typeof item.owner === 'string' ? item.owner : null,
+      status: typeof item.status === 'string' ? item.status : null,
+      worktreePath,
+      exists,
+      dirtyFiles,
+      headMoved,
+      headSha,
+      baseSha,
+    })
+  }
+
+  return { ok: true, orphans }
 }
