@@ -22,7 +22,7 @@ export function buildDomainTools({ ctx, roster, settings, store, refreshMemberTo
     {
       name: 'team_flow_item',
       description:
-        'Add a run item.',
+        'Add item.',
       parameters: {
         type: 'object',
         properties: {
@@ -161,7 +161,7 @@ export function buildDomainTools({ ctx, roster, settings, store, refreshMemberTo
     {
       name: 'team_flow_talk',
       description:
-        'Peer channel: message a teammate or "team".',
+        'Message teammate or "team".',
       parameters: {
         type: 'object',
         properties: {

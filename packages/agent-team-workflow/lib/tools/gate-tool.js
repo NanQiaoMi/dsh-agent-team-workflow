@@ -27,11 +27,11 @@ export function buildGateTools({ ctx, roster, settings, store, tokenUsage, orche
     {
       name: 'team_flow_gate',
       description:
-        'Lead-only. Evaluate quality gates and optionally finalize the run.',
+        'Lead-only. Check gates; finalize on pass; overrides accept risk.',
       parameters: {
         type: 'object',
         properties: {
-          finalize: { type: 'boolean', description: 'Finalize and write report when gates pass.' },
+          finalize: { type: 'boolean' },
           overrides: {
             type: 'array',
             items: {
@@ -42,7 +42,6 @@ export function buildGateTools({ ctx, roster, settings, store, tokenUsage, orche
               },
               required: ['item_id', 'reason'],
             },
-            description: 'Explicit Lead risk acceptances.',
           },
           external_review: {
             type: 'object',

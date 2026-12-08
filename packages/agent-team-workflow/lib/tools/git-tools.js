@@ -26,7 +26,7 @@ export function buildDomainTools({ ctx, roster, settings, store }) {
       // status/diff/pr_inspect only read; commit/push/merge mutate the repo.
       isConcurrencySafe: (args) => ['status', 'diff', 'pr_inspect'].includes(args?.action),
       description:
-        'Git/PR workflow (when gitEnabled).',
+        'Git/PR ops (gitEnabled).',
       parameters: {
         type: 'object',
         properties: {

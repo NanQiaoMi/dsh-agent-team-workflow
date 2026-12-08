@@ -23,7 +23,7 @@ export function buildStatusTools({ ctx, roster, settings, store }) {
       // Pure read of the board: safe alongside other reads.
       isConcurrencySafe: () => true,
       description:
-        'Read board state, items, reviews, and next actions.',
+        'Read board state.',
       parameters: {
         type: 'object',
         properties: {
@@ -142,15 +142,15 @@ export function buildRepairTools({ ctx, roster, store, refreshMemberTools, trigg
     {
       name: 'team_flow_repair',
       description:
-        'Lead-only. Repair a stuck item (reopen, reassign owner, or reset_review) with an audited reason.',
+        'Lead-only. Repair item (reopen, reassign owner, reset_review reviewer?).',
       parameters: {
         type: 'object',
         properties: {
           item_id: { type: 'string' },
           action: { type: 'string', enum: ['reopen', 'reassign', 'reset_review'] },
           reason: { type: 'string' },
-          owner: { type: 'string', description: 'reassign: new owner name.' },
-          reviewer: { type: 'string', description: 'reset_review: reviewer name (optional).' },
+          owner: { type: 'string' },
+          reviewer: { type: 'string' },
         },
         required: ['item_id', 'action', 'reason'],
       },
