@@ -34,9 +34,9 @@ export function apply(ctx, config) {
   installToolSandbox(ctx, {
     policies: settings.roles,                        // { role: { readOnly?, allow?, deny? } }
     resolveSubject: createTeamSubjectResolver({
-      ctx,
+      identify: (agent) => roster.tryMembership(agent),
       stateFor: (exec) => {
-        const m = ctx.agentTeams.tryMembership(exec.agent)
+        const m = roster.tryMembership(exec.agent)
         return m ? store.cachedState(m.root) : null  // synchronous snapshot
       },
     }),
@@ -73,7 +73,7 @@ installToolSandbox(ctx, {
 | `installToolSandbox(ctx, options)` | registers the guard under `ctx.effect`, returns sandbox + `dispose()` |
 | `normalizePolicies(raw)` | `Map<role, {role, readOnly, allow, deny, allowSet, denySet, allowText}>` compiled from objects/Maps; unknown fields ignored |
 | `isMutatingTool(name, options?)` | write/edit/bash/terminal + `terminal_*` / `str_replace_*` families |
-| `createTeamSubjectResolver({ctx, stateFor, roleFromState?})` | Agent Teams adapter; Lead/outsiders resolve to null |
+| `createTeamSubjectResolver({identify?, ctx?, stateFor, roleFromState?})` | Agent Teams adapter; Lead/outsiders resolve to null |
 | `roleFromTeamState(state, name)` | reference role resolution (roleAssignments → unique owned item role) |
 | `DEFAULT_MUTATING_TOOLS`, `DEFAULT_MUTATING_PREFIXES` | classification defaults |
 
