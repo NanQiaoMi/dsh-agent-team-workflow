@@ -7,8 +7,8 @@ modal_eval breakage in 4.1.0/5.0.2).
 """
 
 import argparse
-import base64
 import json
+import shlex
 from pathlib import Path
 
 import modal
@@ -16,17 +16,16 @@ from datasets import load_dataset
 from swebench.harness.grading import get_eval_report
 from swebench.harness.utils import make_test_spec
 
+CANONICAL_DATASET = "princeton-nlp/SWE-bench_Verified"
+WRITE_CHUNK_BYTES = 64 * 1024
+
 
 def write_sandbox_file(sb: modal.Sandbox, remote_path: str, text: str) -> None:
-    b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
-    p = sb.exec("bash", "-c", f"base64 -d > {remote_path}")
-    p.stdin.write(b64.encode("ascii"))
-    p.stdin.write_eof()
-    p.stdin.drain()
-    rc = p.wait()
-    if rc != 0:
-        err = p.stderr.read()
-        raise RuntimeError(f"Failed writing {remote_path} in sandbox (exit {rc}): {err}")
+    """Write UTF-8 text into the Modal sandbox via chunked sb.open()."""
+    data = text.encode("utf-8")
+    with sb.open(remote_path, "wb") as f:
+        for offset in range(0, len(data), WRITE_CHUNK_BYTES):
+            f.write(data[offset : offset + WRITE_CHUNK_BYTES])
 
 
 def grade_one(
@@ -52,26 +51,33 @@ def grade_one(
             "log_file": str(log_file),
         }
 
+    patch_path = "/tmp/patch.diff"
+    eval_path = "/tmp/eval.sh"
+    q_patch = shlex.quote(patch_path)
+    q_eval = shlex.quote(eval_path)
+
     image = modal.Image.from_registry(ts.image)
     sb = modal.Sandbox.create(image=image, app=app, timeout=timeout, cpu=2)
     try:
-        write_sandbox_file(sb, "/tmp/patch.diff", patch if patch.endswith("\n") else patch + "\n")
-        write_sandbox_file(sb, "/tmp/eval.sh", ts.eval_script)
+        write_sandbox_file(sb, patch_path, patch if patch.endswith("\n") else patch + "\n")
+        write_sandbox_file(sb, eval_path, ts.eval_script)
 
+        # Reset /testbed between failed apply strategies so partial hunks and .rej
+        # files from `git apply --reject` are never double-applied by `patch`.
         apply_cmd = (
-            "cd /testbed && "
-            "(git apply -v /tmp/patch.diff || "
-            "git apply -v --reject /tmp/patch.diff || "
-            "patch --batch --fuzz=5 -p1 -i /tmp/patch.diff)"
+            "cd /testbed && ("
+            f"git apply -v {q_patch} || "
+            f"(git checkout -- . && git clean -fd && git apply -v --reject {q_patch}) || "
+            f"(git checkout -- . && git clean -fd && patch --batch --fuzz=5 -p1 -i {q_patch})"
+            ") 2>&1"
         )
         p_apply = sb.exec("bash", "-c", apply_cmd)
         apply_out = p_apply.stdout.read()
-        apply_err = p_apply.stderr.read()
         apply_rc = p_apply.wait()
 
         if apply_rc != 0:
             log_file.write_text(
-                f">>>>> Patch Apply Failed (exit {apply_rc})\n{apply_out}\n{apply_err}\n",
+                f">>>>> Patch Apply Failed (exit {apply_rc})\n{apply_out}\n",
                 encoding="utf-8",
             )
             return {
@@ -81,14 +87,16 @@ def grade_one(
                 "log_file": str(log_file),
             }
 
-        p_eval = sb.exec("bash", "/tmp/eval.sh")
+        # Merge stderr into stdout so test runner output stays chronologically inside
+        # `>>>>> Start Test Output` / `>>>>> End Test Output` markers and avoids
+        # separate-pipe deadlocks.
+        p_eval = sb.exec("bash", "-c", f"bash {q_eval} 2>&1")
         eval_out = p_eval.stdout.read()
-        eval_err = p_eval.stderr.read()
         eval_rc = p_eval.wait()
 
         combined = (
-            f">>>>> Applied Patch\n{apply_out}\n{apply_err}\n"
-            f">>>>> Eval Output (exit {eval_rc})\n{eval_out}\n{eval_err}\n"
+            f">>>>> Applied Patch\n{apply_out}\n"
+            f">>>>> Eval Output (exit {eval_rc})\n{eval_out}\n"
         )
         log_file.write_text(combined, encoding="utf-8")
     finally:
@@ -116,7 +124,11 @@ def main() -> None:
     parser.add_argument("--predictions", required=True, help="Path to predictions-*.jsonl")
     parser.add_argument("--run-id", required=True, help="Run identifier")
     parser.add_argument("--out", required=True, help="Output judge JSON path")
-    parser.add_argument("--dataset", default="SWE-bench/SWE-bench_Verified", help="HF dataset name")
+    parser.add_argument(
+        "--dataset",
+        default=CANONICAL_DATASET,
+        help=f"HF dataset name (default: {CANONICAL_DATASET}; HF alias: SWE-bench/SWE-bench_Verified)",
+    )
     parser.add_argument("--timeout", type=int, default=600, help="Sandbox timeout seconds")
     parser.add_argument("--log-dir", default=None, help="Directory to store per-instance logs")
     args = parser.parse_args()

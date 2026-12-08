@@ -1,4 +1,12 @@
 # SWE-bench Verified overlay — Arm P (Arm C + fastPath: true).
+# IMPORTANT: `fastPath: true` replaces peer review with host verification and
+# requires BOTH `hostVerifyOnReport: true` and a non-empty `gitVerifyCommands`
+# list (`team_flow_plan` hard-throws when `gitVerifyCommands` is `[]`).
+# Because SWE-bench Verified spans heterogeneous Python repositories with
+# repo-specific virtualenvs/test commands, `gitVerifyCommands` is intentionally
+# left empty here as a safe placeholder. Before running `--arms p`, populate
+# `gitVerifyCommands` below with the repo/task-appropriate test command(s);
+# `run-eval.mjs` fails early with an actionable error if `gitVerifyCommands` is empty.
 - id: agent-default-model
   config:
     provider: magpie

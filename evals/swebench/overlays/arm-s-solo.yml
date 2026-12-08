@@ -1,0 +1,12 @@
+# SWE-bench Verified overlay — Arm S (solo control arm).
+# Disables agent-team and agent-team-workflow while pinning the exact same
+# provider/model as Arm C/P for config parity (ADR-051).
+- id: agent-default-model
+  config:
+    provider: magpie
+    model: mistral/deepseek-v4-1-flash-1017
+- id: agent-team
+  config:
+    defaultEnabled: false
+    maxTasks: 64
+- { id: agent-team-workflow, disabled: true }
