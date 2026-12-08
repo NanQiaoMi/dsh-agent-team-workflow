@@ -28,8 +28,11 @@ export function parseImportArgs(argv, cwd = process.cwd()) {
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (arg === '--label') options.label = argv[++index] ?? null
-    else if (arg === '--into') options.into = resolve(cwd, argv[++index] ?? '')
-    else if (arg === '--dry-run') options.dryRun = true
+    else if (arg === '--into') {
+      const value = argv[++index]
+      if (!value || value.startsWith('--')) throw new Error(`--into requires a directory path\n${usage}`)
+      options.into = resolve(cwd, value)
+    } else if (arg === '--dry-run') options.dryRun = true
     else if (arg === '--help' || arg === '-h') throw new Error(usage)
     else if (arg.startsWith('--')) throw new Error(`unknown option ${arg}\n${usage}`)
     else options.dirs.push(resolve(cwd, arg))

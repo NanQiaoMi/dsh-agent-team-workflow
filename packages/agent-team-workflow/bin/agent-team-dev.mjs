@@ -14,6 +14,7 @@
  *   agent-team-dev validate <contractId> (--exports <sym1,sym2> | --entry <file>)
  */
 
+import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import {
   ensureDevkit,
@@ -60,23 +61,55 @@ if (argv.length === 0 || argv.includes('--help') || argv.includes('-h')) {
 
 const command = argv[0].toLowerCase()
 
-// Helper to extract flags
-function getFlag(flag) {
-  const idx = argv.indexOf(flag)
-  if (idx !== -1 && idx + 1 < argv.length) return argv[idx + 1]
-  return null
+const VALUE_FLAGS = new Set(['--cwd', '--format', '--write', '--id', '--title', '--entry', '--exports'])
+const BOOL_FLAGS = new Set(['--json', '--refresh', '--help', '-h'])
+const flagValues = new Map()
+const positionals = []
+
+for (let i = 1; i < argv.length; i += 1) {
+  const arg = argv[i]
+  if (VALUE_FLAGS.has(arg)) {
+    const next = argv[i + 1]
+    if (next === undefined || next.startsWith('-')) {
+      console.error(`Error: missing value for ${arg}`)
+      process.exit(1)
+    }
+    flagValues.set(arg, next)
+    i += 1
+  } else if (BOOL_FLAGS.has(arg)) {
+    flagValues.set(arg, true)
+  } else if (arg.startsWith('-')) {
+    console.error(`Error: unknown option "${arg}"`)
+    process.exit(1)
+  } else {
+    positionals.push(arg)
+  }
 }
-const isJson = argv.includes('--json')
-const isRefresh = argv.includes('--refresh')
+
+function getFlag(flag) {
+  const val = flagValues.get(flag)
+  return typeof val === 'string' ? val : null
+}
+const isJson = flagValues.get('--json') === true
+const isRefresh = flagValues.get('--refresh') === true
 const cwd = resolve(getFlag('--cwd') ?? process.cwd())
 
 async function run() {
   switch (command) {
     case 'scan': {
-      const targetDir = argv.slice(1).find((a) => !a.startsWith('--')) ?? cwd
+      const targetDir = positionals[0] ?? cwd
       const resolvedDir = resolve(targetDir)
-      console.log(`[devkit] Scanning codebase at: ${resolvedDir}`)
-      const res = await ensureDevkit(resolvedDir, { refresh: true })
+      let info
+      try {
+        info = await stat(resolvedDir)
+      } catch {
+        throw new Error(`Target directory does not exist: ${resolvedDir}`)
+      }
+      if (!info.isDirectory()) {
+        throw new Error(`Target path is not a directory: ${resolvedDir}`)
+      }
+      if (!isJson) console.log(`[devkit] Scanning codebase at: ${resolvedDir}`)
+      const res = await ensureDevkit(resolvedDir, { refresh: isRefresh })
       if (isJson) {
         console.log(JSON.stringify(res.manifest, null, 2))
       } else {
@@ -90,7 +123,7 @@ async function run() {
       break
     }
     case 'inspect': {
-      const modName = argv.slice(1).find((a) => !a.startsWith('--'))
+      const modName = positionals[0]
       if (modName) {
         const res = await lookupStructure(cwd, { action: 'module', module: modName })
         if (isJson) {
@@ -111,9 +144,11 @@ async function run() {
         if (isJson) {
           console.log(JSON.stringify(res, null, 2))
         } else {
+          const modEntries = Object.entries(res.modules ?? {})
+          const modCount = res.count ?? res.module_count ?? modEntries.length
           console.log(`Project: ${res.project} (${res.runtime.type}/${res.runtime.module})`)
-          console.log(`Modules (${res.count}):`)
-          for (const [name, mod] of Object.entries(res.modules)) {
+          console.log(`Modules (${modCount}):`)
+          for (const [name, mod] of modEntries) {
             console.log(`  - ${name.padEnd(16)} ${mod.entry ?? mod.path}`)
           }
         }
@@ -135,7 +170,7 @@ async function run() {
       break
     }
     case 'contract': {
-      const contractId = argv.slice(1).find((a) => !a.startsWith('--'))
+      const contractId = positionals[0]
       if (!contractId) {
         console.error('Error: missing contract id. Usage: agent-team-dev contract <contractId>')
         process.exit(1)
@@ -160,7 +195,7 @@ async function run() {
       break
     }
     case 'scaffold': {
-      const target = argv.slice(1).find((a) => !a.startsWith('--'))
+      const target = positionals[0]
       if (!target) {
         console.error('Error: missing module or file path. Usage: agent-team-dev scaffold <module|file> [--id <id>]')
         process.exit(1)
@@ -186,7 +221,7 @@ async function run() {
       break
     }
     case 'stub': {
-      const contractId = argv.slice(1).find((a) => !a.startsWith('--'))
+      const contractId = positionals[0]
       if (!contractId) {
         console.error('Error: missing contract id. Usage: agent-team-dev stub <contractId> [--format esm|dts|json] [--write <path>]')
         process.exit(1)
@@ -207,7 +242,7 @@ async function run() {
       break
     }
     case 'validate': {
-      const contractId = argv.slice(1).find((a) => !a.startsWith('--'))
+      const contractId = positionals[0]
       if (!contractId) {
         console.error('Error: missing contract id. Usage: agent-team-dev validate <contractId> [--entry <file>] [--exports <a,b>]')
         process.exit(1)
