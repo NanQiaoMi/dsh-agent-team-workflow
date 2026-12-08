@@ -36,29 +36,45 @@ export function buildDomainTools({ ctx, roster, settings, store }) {
       async execute(args, exec) {
         const { agent, membership } = resolveCaller(roster, exec, 'team_flow_escalate')
         const now = new Date().toISOString()
-        const resolving = typeof args.escalation_id === 'string' && args.escalation_id.length > 0
+        const escalationId = typeof args.escalation_id === 'string' ? args.escalation_id.trim() : ''
+        const resolving = escalationId.length > 0
         if (resolving) {
           requireLead(membership, 'team_flow_escalate (resolve mode)')
           const resolution = String(args.resolution ?? '').trim()
-          if (resolution.length === 0) throw new Error('resolving an escalation requires a resolution text recording the decision')
+          if (resolution.length === 0) throw new Error('resolving an escalation requires a resolution text recording the decision (pass { escalation_id, resolution: "..." })')
           const state = await store.mutateState(agent, async (current) => {
-            if (current === null) throw new Error('no workflow run exists yet')
-            W.resolveEscalation(current, { escalationId: String(args.escalation_id), resolution, actor: membership.name, now })
+            if (current === null) throw new Error('no workflow run exists yet; the Lead must call team_flow_plan first (team_flow_escalate)')
+            const list = Array.isArray(current.escalations) ? current.escalations : []
+            if (!list.some((candidate) => candidate.id === escalationId)) {
+              const openIds = list.filter((candidate) => !candidate.resolved).map((candidate) => candidate.id)
+              const allIds = list.map((candidate) => candidate.id)
+              const hint = openIds.length > 0
+                ? `open escalations: ${openIds.join(', ')}`
+                : allIds.length > 0
+                  ? `all escalations are already resolved (${allIds.join(', ')})`
+                  : 'no escalations exist in this run'
+              throw new Error(`unknown escalation "${escalationId}" (${hint})`)
+            }
+            W.resolveEscalation(current, { escalationId, resolution, actor: membership.name, now })
             return current
           })
           const status = W.buildStatus(state, { me: { name: membership.name, role: membership.role }, role: membership.role, settings: state.settings, members: [], artifacts: {} })
-          return { escalation_id: String(args.escalation_id), resolved: true, notified: [], sync_warnings: [], next_actions: status.next_actions }
+          return { escalation_id: escalationId, resolved: true, notified: [], sync_warnings: [], next_actions: status.next_actions }
         }
         const kind = String(args.kind ?? 'blocker')
-        if (!W.ESCALATION_KINDS.includes(kind)) throw new Error(`kind must be one of ${W.ESCALATION_KINDS.join('/')}`)
+        if (!W.ESCALATION_KINDS.includes(kind)) {
+          throw new Error(`invalid team_flow_escalate kind "${kind}"; kind must be one of ${W.ESCALATION_KINDS.join(', ')}`)
+        }
         const subject = String(args.subject ?? '').trim()
-        if (subject.length === 0) throw new Error('a new escalation needs a subject')
+        if (subject.length === 0) {
+          throw new Error(`a new escalation needs a subject (pass { kind: "${W.ESCALATION_KINDS.join('|')}", subject: "...", detail?: "..." }, or pass escalation_id + resolution to resolve an existing one)`)
+        }
         const detail = String(args.detail ?? '').trim()
         let escalation = null
         const state = await store.mutateState(agent, async (current) => {
-          if (current === null) throw new Error('no workflow run exists yet')
+          if (current === null) throw new Error('no workflow run exists yet; the Lead must call team_flow_plan first (team_flow_escalate)')
           requireWritableRun(current, 'team_flow_escalate')
-          const item = args.item_id === undefined ? null : W.findItem(current, String(args.item_id))
+          const item = args.item_id === undefined || args.item_id === null ? null : W.findItem(current, String(args.item_id).trim())
           escalation = W.raiseEscalation(current, {
             kind,
             subject,
