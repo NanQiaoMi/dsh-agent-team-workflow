@@ -16,6 +16,8 @@ import {
   staffEntries,
 } from './shared.js'
 
+const STOP_ACTIONS = Object.freeze(['request', 'accept', 'reject', 'interrupt', 'status'])
+
 export function buildDomainTools({ ctx, roster, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, triggerOrchestrator }) {
   return [
     {
@@ -128,10 +130,10 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
         if (action === 'request' || action === 'interrupt') {
           requireLead(membership, `team_flow_stop ${action}`)
           const target = String(args.member ?? '').trim()
-          if (target.length === 0) throw new Error(`team_flow_stop ${action} needs member`)
+          if (target.length === 0) throw new Error(`team_flow_stop ${action} needs member (pass member: "<teammate-name>", not "lead")`)
           let record = null
           await store.mutateState(agent, async (current) => {
-            if (current === null) throw new Error('no workflow run exists yet')
+            if (current === null) throw new Error('no workflow run exists yet; the Lead must call team_flow_plan first (team_flow_stop)')
             W.ensureCollaboration(current)
             if (action === 'interrupt') {
               const open = (current.stops ?? []).filter((stop) => stop.target === target && stop.status !== 'rejected' && stop.status !== 'interrupted').at(-1)
@@ -158,7 +160,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
         if (action === 'accept' || action === 'reject') {
           let record = null
           await store.mutateState(agent, async (current) => {
-            if (current === null) throw new Error('no workflow run exists yet')
+            if (current === null) throw new Error('no workflow run exists yet; the Lead must call team_flow_plan first (team_flow_stop)')
             W.ensureCollaboration(current)
             if (action === 'accept') {
               await runHook('teammateIdle', {
@@ -174,7 +176,7 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
           if (failure !== null) warnings.push(failure)
           return { action, stop: record, warnings }
         }
-        throw new Error(`unknown team_flow_stop action "${action}"`)
+        throw new Error(`unknown team_flow_stop action "${action}"; valid actions: ${STOP_ACTIONS.join(', ')}`)
       },
     },
   ]

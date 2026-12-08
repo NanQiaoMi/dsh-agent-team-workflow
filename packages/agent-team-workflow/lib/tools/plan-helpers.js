@@ -23,6 +23,14 @@ import {
   staffEntries,
 } from './shared.js'
 
+/** Format a concise valid-roles hint from `settings.roles` for error messages. */
+function formatValidRolesHint(roles) {
+  const valid = Object.keys(roles ?? {}).sort()
+  return valid.length > 0
+    ? `valid roles: ${valid.join(', ')}; or omit role to use default`
+    : 'no roles configured; omit role to use default'
+}
+
 /**
  * Normalize items, load templates/presets, auto-discover verify commands,
  * validate workers/fastPath, run `taskCreated` hooks, validate/preflight,
@@ -85,8 +93,12 @@ export async function preparePlanInputs({ args, exec, agent, membership, setting
     effective = { ...effective, ...expanded.settings }
     if (W.templateNeedsHostVerify(workflow.template)) {
       const verifyCommands = effective.gitVerifyCommands ?? settings.gitVerifyCommands
-      if ((effective.hostVerifyOnReport ?? settings.hostVerifyOnReport) === false || !Array.isArray(verifyCommands) || verifyCommands.length === 0) {
-        throw new Error(`workflow "${workflow.template.name}" has a host-verify stage: configure gitVerifyCommands and keep hostVerifyOnReport on.`)
+      const hostVerifyOn = (effective.hostVerifyOnReport ?? settings.hostVerifyOnReport) !== false
+      if (!hostVerifyOn || !Array.isArray(verifyCommands) || verifyCommands.length === 0) {
+        const missing = []
+        if (!hostVerifyOn) missing.push('hostVerifyOnReport is off')
+        if (!Array.isArray(verifyCommands) || verifyCommands.length === 0) missing.push('gitVerifyCommands is empty')
+        throw new Error(`workflow "${workflow.template.name}" has a host-verify stage: configure gitVerifyCommands (or enable autoDiscoverVerifyCommands) and keep hostVerifyOnReport on (${missing.join('; ')}), or plan without workflow.`)
       }
     }
     workflowNotes.push(`workflow "${workflow.template.name}" (${workflow.source}): ${plannedCount} item(s) expanded into ${items.length} stage item(s) (${workflow.template.stages.map((stage) => `${stage.id}:${stage.gate}`).join(' → ')}); stage items must not be rewritten`)
@@ -96,27 +108,32 @@ export async function preparePlanInputs({ args, exec, agent, membership, setting
   const poolEntries = (Array.isArray(args.workers) ? args.workers : []).map((entry) => {
     const name = typeof entry === 'string' ? entry.trim() : typeof entry?.name === 'string' ? entry.name.trim() : ''
     const role = typeof entry === 'object' && entry !== null && typeof entry.role === 'string' ? entry.role.trim() : ''
-    if (name.length === 0) throw new Error('workers[] entries need a member name')
+    if (name.length === 0) throw new Error('workers[] entries need a member name (string or { name, role? })')
     assertMemberName(name, 'workers[]')
     if (role.length > 0) {
-      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(role)) throw new Error(`worker role "${role}" is not lower-kebab-case`)
-      if (settings.roles[role] === undefined) throw new Error(`unknown role "${role}"; configure it under roles in the plugin config`)
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(role)) throw new Error(`worker role "${role}" is not lower-kebab-case (${formatValidRolesHint(settings.roles)})`)
+      if (settings.roles[role] === undefined) throw new Error(`unknown role "${role}" (${formatValidRolesHint(settings.roles)}); configure it under roles in the plugin config`)
       roleAssignments[name] = role
     }
     return { name, role }
   })
+  const duplicatePoolNames = []
   for (const entry of poolEntries) {
     if (!poolNames.includes(entry.name)) poolNames.push(entry.name)
+    else if (entry.name.length > 0 && !duplicatePoolNames.includes(entry.name)) duplicatePoolNames.push(entry.name)
   }
-  if (poolEntries.filter((entry) => entry.name.length > 0).length !== new Set(poolEntries.map((entry) => entry.name)).size) {
-    throw new Error('workers repeats a member name')
+  if (duplicatePoolNames.length > 0) {
+    throw new Error(`workers repeats a member name: ${duplicatePoolNames.join(', ')} (each worker name must be unique)`)
   }
   const fastPathNotes = []
   if (effective.fastPath === true) {
     const verifyCommands = effective.gitVerifyCommands ?? settings.gitVerifyCommands
     const hostVerifyOn = (effective.hostVerifyOnReport ?? settings.hostVerifyOnReport) !== false
     if (!hostVerifyOn || !Array.isArray(verifyCommands) || verifyCommands.length === 0) {
-      throw new Error('team_flow_plan fast path needs host verification: configure gitVerifyCommands and keep hostVerifyOnReport on, or plan without preset "fast-path".')
+      const missing = []
+      if (!hostVerifyOn) missing.push('hostVerifyOnReport is off')
+      if (!Array.isArray(verifyCommands) || verifyCommands.length === 0) missing.push('gitVerifyCommands is empty')
+      throw new Error(`team_flow_plan fast path needs host verification (${missing.join('; ')}): configure gitVerifyCommands (or enable autoDiscoverVerifyCommands) and keep hostVerifyOnReport on, or plan without preset "fast-path" (valid presets: ${WORKFLOW_PRESET_NAMES.join(', ')}).`)
     }
     const solo = poolNames[0] ?? items.find((entry) => typeof entry.owner === 'string' && entry.owner.length > 0)?.owner ?? 'worker'
     assertMemberName(solo, 'fast-path worker')
