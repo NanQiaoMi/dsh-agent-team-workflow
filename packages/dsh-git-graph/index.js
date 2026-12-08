@@ -102,6 +102,7 @@ export function apply(ctx, config = {}) {
     cacheTtlMs: Number.isSafeInteger(config.cacheTtlMs) && config.cacheTtlMs >= 0 ? config.cacheTtlMs : 1500,
     richToolPresentation: config.richToolPresentation === true,
     worktreeAwareness: config.worktreeAwareness !== false,
+    ...(typeof config.workspaceRoot === 'string' && config.workspaceRoot.trim() ? { workspaceRoot: config.workspaceRoot.trim() } : {}),
   }
 
   // 1. Register HTTP snapshot route via Connection service
@@ -170,6 +171,7 @@ export function apply(ctx, config = {}) {
             staged: snapshot.status.staged,
             unstaged: snapshot.status.unstaged,
             untracked: snapshot.status.untracked,
+            unmerged: snapshot.status.unmerged ?? 0,
             changedFiles: snapshot.status.files,
           }
         },
