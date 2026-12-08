@@ -34,6 +34,7 @@ const BARREL_FACADES = new Set([
   'lib/git.js',
   'lib/config.js',
   'lib/protocol.js',
+  'lib/devkit.js',
 ])
 
 const BARREL_BUDGET = 120
