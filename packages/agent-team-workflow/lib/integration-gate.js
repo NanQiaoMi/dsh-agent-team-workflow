@@ -8,6 +8,7 @@ import * as G from './git.js'
 import { normalizeVerifyCommands } from './verify-command.js'
 import { diagnoseFailureOutput } from './verify-diagnostics.js'
 import { resolveTreeSha, secondsToMs, verifyWithCache } from './verify-cache.js'
+import { discoverVerifyCommands } from './verify-discovery.js'
 import { ensureExcludeAgentteam, execGitResult, readRunHeadSha } from './worktree-git.js'
 
 /**
@@ -25,6 +26,7 @@ export function toIntegrationGateRecord(integration) {
     summary: integration.summary ?? null,
     cacheHits: Number.isFinite(integration.cacheHits) ? integration.cacheHits : 0,
     treeSha: integration.treeSha ?? null,
+    ...(typeof integration.verifySource === 'string' && integration.verifySource.length > 0 ? { verifySource: integration.verifySource } : {}),
     ...(integration.itemsSignature ? { itemsSignature: integration.itemsSignature } : {}),
   }
 }
@@ -37,16 +39,35 @@ export function toIntegrationGateRecord(integration) {
  * not the ephemeral temporary worktree, so retrying finalize does not re-run
  * commands that already passed on the same committed content.
  *
- * @param options - `{ cwd, state, timeoutMs?, cacheFile? }`
- * @returns `{ ok, skipped, branch, runSha?, treeSha?, cacheHits, ranAt?, durationMs?, results, error?, summary? }`
+ * @param options - `{ cwd, state, timeoutMs?, cacheFile?, signal?, probeExecutable? }`
+ * @returns `{ ok, skipped, branch, runSha?, treeSha?, cacheHits, ranAt?, durationMs?, results, verifySource, error?, summary? }`
  */
-export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cacheFile = null, signal = null } = {}) {
+export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cacheFile = null, signal = null, probeExecutable = null } = {}) {
   const settings = state?.settings ?? {}
-  const commands = normalizeVerifyCommands(settings.integrationVerifyCommands)
+  let commands = normalizeVerifyCommands(settings.integrationVerifyCommands)
+  let verifySource = commands.length > 0 ? 'configured' : 'none'
   const runBranch = typeof state?.git?.branch === 'string' && state.git.branch.length > 0 ? state.git.branch : null
 
+  if (commands.length === 0 && settings.autoDiscoverIntegrationVerify === true) {
+    const frozenGitCommands = normalizeVerifyCommands(settings.gitVerifyCommands)
+    if (frozenGitCommands.length > 0) {
+      commands = frozenGitCommands
+      verifySource = 'auto-discovered'
+    } else if (typeof cwd === 'string' && cwd.length > 0) {
+      const discovered = await discoverVerifyCommands(
+        cwd,
+        typeof probeExecutable === 'function' ? { probeExecutable } : undefined,
+      )
+      const discoveredCommands = normalizeVerifyCommands(discovered?.commands)
+      if (discoveredCommands.length > 0) {
+        commands = discoveredCommands
+        verifySource = 'auto-discovered'
+      }
+    }
+  }
+
   if (commands.length === 0) {
-    return { ok: true, skipped: true, branch: runBranch, commands: [], results: [], cacheHits: 0, treeSha: null }
+    return { ok: true, skipped: true, branch: runBranch, commands: [], results: [], cacheHits: 0, treeSha: null, verifySource }
   }
   if (typeof cwd !== 'string' || cwd.length === 0) {
     return {
@@ -59,6 +80,7 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cache
       durationMs: 0,
       results: [],
       cacheHits: 0,
+      verifySource,
       error: 'integration verification requires a workspace cwd',
       summary: 'integration verification requires a workspace cwd',
     }
@@ -96,6 +118,7 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cache
           durationMs: Date.now() - startedAt,
           results: [],
           cacheHits: 0,
+          verifySource,
           error: errMsg,
           summary: errMsg,
         }
@@ -129,7 +152,7 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cache
     const cacheHits = Number.isFinite(verified.cacheHits) ? verified.cacheHits : 0
     const verifiedTreeSha = verified.treeSha ?? treeSha
     if (verified.ok === true) {
-      return { ok: true, skipped: false, branch: runBranch, runSha, treeSha: verifiedTreeSha, ranAt, durationMs, results, cacheHits }
+      return { ok: true, skipped: false, branch: runBranch, runSha, treeSha: verifiedTreeSha, ranAt, durationMs, results, cacheHits, verifySource }
     }
     const failing = results.filter((r) => r.exitCode !== 0 && r.allowedFailure !== true)
     const summary = failing.length > 0
@@ -153,6 +176,7 @@ export async function runIntegrationVerify({ cwd, state, timeoutMs = null, cache
       durationMs,
       results,
       cacheHits,
+      verifySource,
       error: verified.error ?? summary,
       summary,
     }

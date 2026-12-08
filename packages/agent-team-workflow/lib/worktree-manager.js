@@ -22,6 +22,7 @@ import {
 import { mergeEarlyStartUpstreams, presyncWorktreeIfNeeded } from './worktree-diff.js'
 
 export { readRunHeadSha, readWorktreeHeadSha } from './worktree-git.js'
+export { inspectOrphanedWorktrees } from './worktree-gc.js'
 export { runIntegrationVerify, toIntegrationGateRecord } from './integration-gate.js'
 export {
   autoCommitWorktreeIfSafe,
