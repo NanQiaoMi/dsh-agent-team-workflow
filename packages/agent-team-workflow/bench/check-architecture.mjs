@@ -7,6 +7,7 @@
  *   2. Strictly acyclic relative ESM import graph inside `packages/agent-team-workflow/lib/`.
  *   3. Line-count budgets for thin barrel facades (`<= 120` lines) and domain modules.
  *   4. Webview bundle sizes (`client.js`), reported as info only (docs/45 H4).
+ *   5. Sibling package library module sizes (`packages/dsh-git-graph/lib/*.js`), reported as info only (docs/47 H3).
  *
  * Usage: node bench/check-architecture.mjs [--check]
  */
@@ -43,6 +44,8 @@ const DEFAULT_MODULE_BUDGET = 750
 const MODULE_BUDGET_OVERRIDES = {}
 // Webview bundles run in the host sandbox as single files; tracked, not gated yet.
 const CLIENT_BUNDLES = ['packages/agent-team-workflow/client.js', 'packages/dsh-git-graph/client.js']
+// Sibling package library directories tracked as info-only line counts (docs/47 H3).
+const INFO_MODULE_DIRS = ['packages/dsh-git-graph/lib']
 
 function listJsFiles(dir) {
   const out = []
@@ -155,6 +158,17 @@ for (const file of libFiles) {
 for (const relBundle of CLIENT_BUNDLES) {
   const source = fs.readFileSync(path.join(REPO_ROOT, relBundle), 'utf8')
   console.log(`info client:${relBundle.padEnd(42)} ${String(countLines(source)).padStart(5)} lines  ${String(Buffer.byteLength(source)).padStart(7)} B`)
+}
+
+// 5. Sibling package library module sizes (info only: tracked without a hard budget, docs/47 H3)
+for (const relDir of INFO_MODULE_DIRS) {
+  const dirPath = path.join(REPO_ROOT, relDir)
+  if (!fs.existsSync(dirPath)) continue
+  for (const file of listJsFiles(dirPath)) {
+    const rel = toPosixRel(REPO_ROOT, file)
+    const source = fs.readFileSync(file, 'utf8')
+    console.log(`info module:${rel.padEnd(42)} ${String(countLines(source)).padStart(5)} lines  ${String(Buffer.byteLength(source)).padStart(7)} B`)
+  }
 }
 
 if (CHECK && failed) {
