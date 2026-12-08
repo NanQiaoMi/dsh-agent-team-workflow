@@ -206,21 +206,183 @@ test('installToolSandbox registers exactly one guard and disposes it', () => {
   assert.equal(guards.length, 0, 'dispose is idempotent')
 })
 
-test('team resolver maps teammates to roles and never blocks others', () => {
-  const lead = { id: 'lead' }
-  const teammate = { id: 'worker-1' }
-  const state = { roleAssignments: {}, items: [{ owner: 'worker-1', role: 'worker' }] }
+test('installToolSandbox preserves live stats and policies getters across calls and setPolicies', () => {
+  const guards = []
   const ctx = {
-    agentTeams: {
-      tryMembership: (agent) =>
-        agent === lead ? { root: lead, role: 'lead', name: 'lead' } : agent === teammate ? { root: lead, role: 'teammate', name: 'worker-1' } : undefined,
+    tools: {
+      guard(fn) {
+        guards.push(fn)
+        return () => {
+          const index = guards.indexOf(fn)
+          if (index >= 0) guards.splice(index, 1)
+        }
+      },
+    },
+    effect(factory) {
+      factory()
+      return () => {}
     },
   }
-  const resolveSubject = createTeamSubjectResolver({ ctx, stateFor: () => state })
-  assert.equal(resolveSubject({ agent: lead }), null)
-  assert.deepEqual(resolveSubject({ agent: teammate }), { key: 'worker-1', role: 'worker' })
-  assert.equal(resolveSubject({ agent: { id: 'outsider' } }), null)
-  assert.equal(resolveSubject({}), null)
+  let shouldThrow = false
+  const handle = installToolSandbox(ctx, {
+    policies: { worker: { readOnly: true } },
+    resolveSubject: (exec) => {
+      if (shouldThrow) throw new Error('subject lookup failed')
+      return { key: 'w', role: exec.role ?? 'worker' }
+    },
+  })
+
+  assert.deepEqual(handle.stats, { checked: 0, denied: 0, failed: 0 })
+  assert.equal(handle.policies.get('worker')?.readOnly, true)
+
+  // Allow call through the registered guard updates live stats.
+  assert.equal(guards[0]({ name: 'read' }), undefined)
+  assert.deepEqual(handle.stats, { checked: 1, denied: 0, failed: 0 })
+
+  // Deny call through the registered guard updates live stats and audit.
+  assert.match(guards[0]({ name: 'write' }), /read-only/)
+  assert.deepEqual(handle.stats, { checked: 2, denied: 1, failed: 0 })
+  assert.equal(handle.audit().length, 1)
+
+  // Failed resolver call updates live failed counter.
+  shouldThrow = true
+  assert.equal(guards[0]({ name: 'write' }), undefined)
+  assert.deepEqual(handle.stats, { checked: 3, denied: 1, failed: 1 })
+  shouldThrow = false
+
+  // Mutating a returned stats snapshot does not mutate internal counters.
+  const snapshot = handle.stats
+  snapshot.checked = 999
+  assert.equal(handle.stats.checked, 3)
+
+  // setPolicies updates handle.policies live and affects the registered guard.
+  const initialMap = handle.policies
+  handle.setPolicies({ worker: { allow: ['read', 'write'] }, auditor: { deny: ['bash'] } })
+  assert.notEqual(handle.policies, initialMap, 'handle.policies must reflect setPolicies()')
+  assert.equal(handle.policies.get('worker')?.readOnly, false)
+  assert.equal(handle.policies.get('auditor')?.denySet.has('bash'), true)
+  assert.equal(guards[0]({ name: 'write', role: 'worker' }), undefined)
+  assert.match(guards[0]({ name: 'bash', role: 'auditor' }), /denies it/)
+  assert.deepEqual(handle.stats, { checked: 5, denied: 2, failed: 1 })
+
+  handle.dispose()
+})
+
+test('failOpen: false fails closed on resolveSubject, resolvePolicy, and outer catch exceptions', () => {
+  const denied = []
+
+  // 1. resolvePolicy throws -> fails closed
+  const policyBoom = createToolSandbox({
+    resolveSubject: () => ({ key: 'w', role: 'worker' }),
+    resolvePolicy: () => {
+      throw new Error('policy backend unavailable')
+    },
+    failOpen: false,
+    onDeny: (entry) => denied.push(entry),
+  })
+  const policyReason = policyBoom.check({ name: 'write' })
+  assert.equal(typeof policyReason, 'string')
+  assert.match(policyReason, /could not resolve a policy/)
+  assert.deepEqual(policyBoom.stats, { checked: 1, denied: 1, failed: 1 })
+  assert.equal(policyBoom.audit().length, 1)
+
+  // 2. Outer catch: throwing exec.name getter -> fails closed (never undefined, never throws)
+  const badExec = {}
+  Object.defineProperty(badExec, 'name', {
+    get() {
+      throw new Error('poisoned exec.name')
+    },
+  })
+  const outerClosed = createToolSandbox({
+    policies: POLICY,
+    resolveSubject: () => ({ key: 'w', role: 'worker' }),
+    failOpen: false,
+    onDeny: (entry) => denied.push(entry),
+  })
+  const outerReason = outerClosed.check(badExec)
+  assert.equal(typeof outerReason, 'string')
+  assert.match(outerReason, /sandbox failed while evaluating this call/)
+  assert.deepEqual(outerClosed.stats, { checked: 1, denied: 1, failed: 1 })
+  assert.equal(outerClosed.audit().length, 1)
+
+  // 3. Outer catch: subject getter throws during deny() evaluation -> fails closed with tool name
+  let roleReads = 0
+  const unstableSubject = {
+    key: 'w',
+    get role() {
+      roleReads += 1
+      if (roleReads === 1) return null
+      throw new Error('subject.role exploded in deny()')
+    },
+  }
+  const denyBoomClosed = createToolSandbox({
+    resolveSubject: () => unstableSubject,
+    resolvePolicy: () => ({ readOnly: true }),
+    failOpen: false,
+  })
+  const denyBoomReason = denyBoomClosed.check({ name: 'write' })
+  assert.equal(typeof denyBoomReason, 'string')
+  assert.match(denyBoomReason, /tool "write" is blocked: the sandbox failed while evaluating this call/)
+  assert.deepEqual(denyBoomClosed.stats, { checked: 1, denied: 1, failed: 1 })
+  assert.equal(denyBoomClosed.audit().length, 1)
+
+  // 4. Same outer-catch failure under failOpen: true still fails open
+  const outerOpen = createToolSandbox({
+    policies: POLICY,
+    resolveSubject: () => ({ key: 'w', role: 'worker' }),
+    failOpen: true,
+  })
+  assert.equal(outerOpen.check(badExec), undefined)
+  assert.deepEqual(outerOpen.stats, { checked: 1, denied: 0, failed: 1 })
+
+  // 5. Broken clock (now() throws) does not turn a denial into an allow
+  const brokenClock = createToolSandbox({
+    policies: { worker: { readOnly: true } },
+    resolveSubject: () => ({ key: 'w', role: 'worker' }),
+    failOpen: false,
+    now: () => {
+      throw new Error('clock broken')
+    },
+  })
+  assert.match(brokenClock.check({ name: 'write' }), /read-only/)
+  assert.deepEqual(brokenClock.stats, { checked: 1, denied: 1, failed: 0 })
+  assert.equal(brokenClock.audit().length, 1)
+  assert.equal(denied.length, 2)
+})
+
+test('team resolver maps teammates to roles via identify or ctx.subagents and never blocks others', () => {
+  const lead = { id: 'lead' }
+  const teammate = { id: 'worker-1' }
+  const outsider = { id: 'outsider' }
+  const state = { roleAssignments: {}, items: [{ owner: 'worker-1', role: 'worker' }] }
+
+  // Explicit identify callback (preferred by plugins with a roster port).
+  const viaIdentify = createTeamSubjectResolver({
+    identify: (agent) =>
+      agent === lead ? { root: lead, role: 'lead', name: 'lead' } : agent === teammate ? { root: lead, role: 'teammate', name: 'worker-1' } : null,
+    stateFor: () => state,
+  })
+  assert.equal(viaIdentify({ agent: lead }), null)
+  assert.deepEqual(viaIdentify({ agent: teammate }), { key: 'worker-1', role: 'worker' })
+  assert.equal(viaIdentify({ agent: outsider }), null)
+  assert.equal(viaIdentify({}), null)
+
+  // Default fallback uses ctx.subagents (rootOf / namesOf) + ctx.agentTeams.isEnabled.
+  const ctx = {
+    agentTeams: {
+      isEnabled: (agent) => agent === lead || agent === teammate,
+    },
+    subagents: {
+      rootOf: (agent) => (agent === lead || agent === teammate ? lead : null),
+      namesOf: (agent) => (agent === teammate ? { self: 'lead/worker-1' } : { self: 'lead' }),
+    },
+  }
+  const viaSubagents = createTeamSubjectResolver({ ctx, stateFor: () => state })
+  assert.equal(viaSubagents({ agent: lead }), null)
+  assert.deepEqual(viaSubagents({ agent: teammate }), { key: 'worker-1', role: 'worker' })
+  assert.equal(viaSubagents({ agent: outsider }), null)
+  assert.equal(viaSubagents({}), null)
+
   assert.equal(roleFromTeamState({ roleAssignments: { a: 'x' } }, 'a'), 'x')
   assert.equal(roleFromTeamState({ items: [{ owner: 'b', role: 'r' }] }, 'b'), 'r')
   assert.equal(roleFromTeamState(null, 'b'), null)

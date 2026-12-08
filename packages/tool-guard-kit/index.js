@@ -166,9 +166,17 @@ export function createToolSandbox(options = {}) {
   const ring = []
   const stats = { checked: 0, denied: 0, failed: 0 }
 
+  const safeNow = () => {
+    try {
+      return now()
+    } catch {
+      return new Date().toISOString()
+    }
+  }
+
   const record = (toolName, subject, reason) => {
     stats.denied += 1
-    const entry = auditEntry(now(), toolName, subject, reason)
+    const entry = auditEntry(safeNow(), toolName, subject, reason)
     ring.push(entry)
     if (ring.length > auditLimit) ring.shift()
     if (onDeny !== null) {
@@ -202,11 +210,12 @@ export function createToolSandbox(options = {}) {
    * @returns denial string or undefined.
    */
   const check = (exec) => {
+    let toolName = ''
+    let subject = null
     try {
       stats.checked += 1
-      const toolName = typeof exec?.name === 'string' ? exec.name : ''
+      toolName = typeof exec?.name === 'string' ? exec.name : ''
       if (toolName.length === 0) return undefined
-      let subject
       try {
         subject = resolveSubject(exec)
       } catch {
@@ -233,7 +242,16 @@ export function createToolSandbox(options = {}) {
       return deny(toolName, subject, policy)
     } catch {
       stats.failed += 1
-      return undefined
+      if (failOpen) return undefined
+      const reason = toolName.length > 0
+        ? `tool "${toolName}" is blocked: the sandbox failed while evaluating this call`
+        : 'tool call is blocked: the sandbox failed while evaluating this call'
+      try {
+        return record(toolName, subject, reason)
+      } catch {
+        stats.denied += 1
+        return reason
+      }
     }
   }
 
@@ -290,7 +308,22 @@ export function installToolSandbox(ctx, options = {}) {
     disposeGuard = ctx.tools.guard((exec) => sandbox.check(exec))
     return uninstall
   }, label)
-  return { ...sandbox, dispose: uninstall }
+  return {
+    check: sandbox.check,
+    setPolicies(next) {
+      return sandbox.setPolicies(next)
+    },
+    get policies() {
+      return sandbox.policies
+    },
+    audit(limit) {
+      return sandbox.audit(limit)
+    },
+    get stats() {
+      return sandbox.stats
+    },
+    dispose: uninstall,
+  }
 }
 
 /**
@@ -320,6 +353,28 @@ export function roleFromTeamState(state, memberName) {
 }
 
 /**
+ * Resolve Team membership from the DSH >= 0.2.1-rc.2 subagent runtime when a
+ * caller omits a custom `identify` callback.
+ * @param ctx - Cordis context exposing `subagents` (and optionally `agentTeams.isEnabled`).
+ * @param agent - live Agent instance.
+ * @returns `{ name, role, root }` for a Team member, or null.
+ */
+function identifyFromSubagents(ctx, agent) {
+  const sub = ctx?.subagents
+  if (sub === undefined || sub === null || typeof sub.rootOf !== 'function') return null
+  const isEnabled = ctx?.agentTeams?.isEnabled
+  if (typeof isEnabled === 'function' && isEnabled(agent) !== true) return null
+  const root = sub.rootOf(agent)
+  if (root === undefined || root === null) return null
+  if (root === agent) return { name: 'lead', role: 'lead', root }
+  const info = typeof sub.namesOf === 'function' ? sub.namesOf(agent) : null
+  const rawSelf = typeof info?.self === 'string' ? info.self.trim() : ''
+  const leaf = rawSelf.length > 0 ? rawSelf.split('/').filter(Boolean).at(-1) : null
+  const role = typeof info?.role === 'string' && info.role.length > 0 ? info.role : 'teammate'
+  return { name: leaf ?? String(agent.id ?? ''), role, root }
+}
+
+/**
  * Build a subject resolver for Agent Teams based plugins.
  *
  * The returned function maps a tool execution to the calling teammate:
@@ -328,9 +383,9 @@ export function roleFromTeamState(state, memberName) {
  * `roleFromState(state, name)` extracts the role synchronously, so the kit
  * stays agnostic about the plugin's state shape.
  *
- * @param input - `{ ctx, identify?, stateFor, roleFromState? }`. `identify(agent)`
- *   returns `{ name, role }` for a Team member and null/undefined otherwise; when
- *   omitted the legacy `ctx.agentTeams.tryMembership` probe is used.
+ * @param input - `{ identify?, ctx?, stateFor, roleFromState? }`. `identify(agent)`
+ *   returns `{ name, role }` for a Team member and null/undefined otherwise;
+ *   when omitted, `ctx.subagents` (`rootOf` / `namesOf`) is queried directly.
  * @returns synchronous subject resolver.
  */
 export function createTeamSubjectResolver(input = {}) {
@@ -339,11 +394,7 @@ export function createTeamSubjectResolver(input = {}) {
   const roleFromState = typeof input.roleFromState === 'function' ? input.roleFromState : roleFromTeamState
   const identify = typeof input.identify === 'function'
     ? input.identify
-    : (agent) => {
-        const teams = ctx?.agentTeams
-        if (teams === undefined || typeof teams.tryMembership !== 'function') return null
-        return teams.tryMembership(agent) ?? null
-      }
+    : (agent) => identifyFromSubagents(ctx, agent)
   return (exec) => {
     try {
       const agent = exec?.agent
