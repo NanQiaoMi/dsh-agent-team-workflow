@@ -53,11 +53,11 @@ export const REVIEW_RUBRICS = Object.freeze({
 
 const HIGH_RISK_SECURITY_RE = /(?:^|\/)(?:auth|authn|authz|crypto|cipher|secret|secrets|token|tokens|permission|permissions|policy|rules|middleware|guard|sandbox|rbac|acl)(?:[._/-]|$)/i
 const HIGH_RISK_DB_RE = /(?:^|\/)(?:migrations?|schema|prisma|drizzle|store|storage)(?:[._/-]|$)|\.sql$/i
-const HIGH_RISK_BUILD_RE = /(?:^|\/)\.github\/workflows\/|(?:^|\/)(?:dockerfile|docker-compose(?:\.[^/]+)?|package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|tsconfig(?:\.[^/]+)?\.json|makefile)$/i
+const HIGH_RISK_BUILD_RE = /(?:^|\/)\.github\/workflows\/|(?:^|\/)(?:dockerfile|docker-compose(?:\.[^/]+)?|package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|tsconfig(?:\.[^/]+)?\.json|makefile|pyproject\.toml|setup\.py|setup\.cfg|requirements[^/]*\.txt|go\.mod|go\.sum|cargo\.toml|cargo\.lock)$/i
 const HIGH_RISK_API_RE = /(?:^|\/)(?:api|protocol|contract|router|endpoint|schema|tools?)(?:[._/-]|$)/i
 
 const DOCS_FILE_RE = /(?:^docs\/|\/docs\/|\.(?:md|mdx|txt|rst)$)/i
-const TEST_FILE_RE = /(?:^|\/)(?:tests?|__tests__|specs?)(?:\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$/i
+const TEST_FILE_RE = /(?:^|\/)(?:tests?|__tests__|specs?)(?:\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.(?:py|go|rs)$/i
 const STYLE_OR_DATA_FILE_RE = /\.(?:css|scss|less|svg|png|jpg|jpeg|gif|webp)$/i
 const NON_CONFIG_JSON_RE = /\.json$/i
 
@@ -190,9 +190,9 @@ export function classifyDiffRisk({ files = [], diff = null, item = null, setting
     profile = explicitProfile
   } else if (uniqueFiles.some((file) => HIGH_RISK_SECURITY_RE.test(file))) {
     profile = 'security'
-  } else if (item?.role === 'writer' || (concreteFiles.length > 0 && concreteFiles.every((file) => DOCS_FILE_RE.test(file)))) {
+  } else if (item?.role === 'writer' || (concreteFiles.length > 0 && concreteFiles.every((file) => DOCS_FILE_RE.test(file) && !HIGH_RISK_BUILD_RE.test(file)))) {
     profile = 'docs'
-  } else if (item?.role === 'verifier' || (concreteFiles.length > 0 && concreteFiles.every((file) => TEST_FILE_RE.test(file)))) {
+  } else if (item?.role === 'verifier' || (concreteFiles.length > 0 && concreteFiles.every((file) => TEST_FILE_RE.test(file) && !HIGH_RISK_BUILD_RE.test(file)))) {
     profile = 'tests'
   } else if (uniqueFiles.some((file) => HIGH_RISK_API_RE.test(file))) {
     profile = 'api'

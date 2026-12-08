@@ -82,14 +82,14 @@ test('scanCodebase handles non-Node projects, missing package.json, and malforme
   const missingRoot = await mkdtemp(join(tmpdir(), 'devkit-non-node-'))
   const brokenRoot = await mkdtemp(join(tmpdir(), 'devkit-malformed-pkg-'))
   try {
-    // Non-Node workspace (e.g. Python/Go files only, no package.json)
+    // Non-Node workspace with no language manifest (e.g. bare .py file, no package.json / pyproject.toml)
     await mkdir(join(missingRoot, 'cmd'), { recursive: true })
     await writeFile(join(missingRoot, 'main.py'), 'def main():\n  pass\n', 'utf8')
     const nonNode = await Devkit.scanCodebase(missingRoot)
     assert.equal(nonNode.project, basename(missingRoot))
-    assert.equal(nonNode.runtime.type, 'node')
-    assert.equal(nonNode.runtime.module, 'commonjs')
-    assert.equal(nonNode.runtime.testRunner, 'node --test')
+    assert.equal(nonNode.runtime.type, 'unknown')
+    assert.equal(nonNode.runtime.module, null)
+    assert.equal(nonNode.runtime.testRunner, null)
     assert.deepEqual(nonNode.commands, {})
     assert.deepEqual(nonNode.modules, {})
 
