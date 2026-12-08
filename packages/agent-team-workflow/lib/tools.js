@@ -35,6 +35,7 @@ export function buildTools({
   refreshMemberTools = null,
   surfaceMetrics = null,
   usageLedger = null,
+  timeline = null,
 }) {
   roster = roster ?? createRoster({ ctx })
   function triggerOrchestrator(agent) {
@@ -55,6 +56,7 @@ export function buildTools({
     refreshMemberTools,
     surfaceMetrics,
     usageLedger,
+    timeline,
     triggerOrchestrator,
   }
 

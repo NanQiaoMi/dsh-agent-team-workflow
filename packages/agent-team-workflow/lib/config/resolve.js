@@ -22,6 +22,7 @@ export function resolveSettings(raw = {}) {
     routeCaching: readBool(config.routeCaching, DEFAULT_SETTINGS.routeCaching),
     boardEfficiency: readBool(config.boardEfficiency, DEFAULT_SETTINGS.boardEfficiency),
     boardEfficiencyTimeline: readBool(config.boardEfficiencyTimeline, DEFAULT_SETTINGS.boardEfficiencyTimeline),
+    persistLiveUsage: readBool(config.persistLiveUsage, DEFAULT_SETTINGS.persistLiveUsage),
     richToolPresentation: readBool(config.richToolPresentation, DEFAULT_SETTINGS.richToolPresentation),
     toolSurfaceStrategy: ['defer', 'stable', 'dynamic'].includes(readString(config.toolSurfaceStrategy, '', 16))
       ? readString(config.toolSurfaceStrategy, '', 16)
@@ -92,6 +93,7 @@ export function resolveSettings(raw = {}) {
     watchdogMaxIntervalSeconds: clampInt(config.watchdogMaxIntervalSeconds, DEFAULT_SETTINGS.watchdogMaxIntervalSeconds, 30, 3600),
     maxStallNudges: clampInt(config.maxStallNudges, DEFAULT_SETTINGS.maxStallNudges, 0, 5),
     stallNudgeDelaySeconds: clampInt(config.stallNudgeDelaySeconds, DEFAULT_SETTINGS.stallNudgeDelaySeconds, 0, 3600),
+    activeStallTimeoutSeconds: clampInt(config.activeStallTimeoutSeconds, DEFAULT_SETTINGS.activeStallTimeoutSeconds, 0, 7200),
     eventDrivenOrchestrator: readBool(config.eventDrivenOrchestrator, DEFAULT_SETTINGS.eventDrivenOrchestrator),
     lazyStaffing: readBool(config.lazyStaffing, DEFAULT_SETTINGS.lazyStaffing),
     statusView: readString(config.statusView, DEFAULT_SETTINGS.statusView, 16) === 'brief' ? 'brief' : 'full',
@@ -192,6 +194,7 @@ export function runSettings(settings) {
     watchdogMaxIntervalSeconds: settings.watchdogMaxIntervalSeconds,
     maxStallNudges: settings.maxStallNudges,
     stallNudgeDelaySeconds: settings.stallNudgeDelaySeconds,
+    activeStallTimeoutSeconds: settings.activeStallTimeoutSeconds,
     eventDrivenOrchestrator: settings.eventDrivenOrchestrator,
     lazyStaffing: settings.lazyStaffing,
     eventDetailMaxChars: settings.eventDetailMaxChars,

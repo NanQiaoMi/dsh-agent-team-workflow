@@ -17,6 +17,8 @@
         routeCaching: true
         # Board efficiency view data: critical path, phase split, member busy time, optimization counters.
         boardEfficiency: true
+        # Fold live/ledger token usage into state.json on commit and flush on Lead disposal/teardown (ADR-054).
+        persistLiveUsage: true
         # Host-local tool cards (presentCall/presentResult); opt-in until a live Desktop probe.
         richToolPresentation: false
         # Do not wake an idle owner just to announce an approval with no further work.
@@ -170,6 +172,8 @@
         # Graduated stall recovery: nudge inactive members without progress up to N times before escalating to Lead.
         maxStallNudges: 2
         stallNudgeDelaySeconds: 45
+        # Warn Lead once when a continuously running member makes no board progress for N seconds (0 disables, ADR-054).
+        activeStallTimeoutSeconds: 420
         # Prune redundant collaboration/devkit tools in lightweight presets (e.g. fast-fix) when inactive.
         presetToolPruning: true
         # Legacy mode: register every tool to every member regardless of role.

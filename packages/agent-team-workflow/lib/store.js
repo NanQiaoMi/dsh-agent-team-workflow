@@ -8,6 +8,7 @@
  * matches the runtime: a Team lives in exactly one Host process.
  */
 
+import { mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 
@@ -424,6 +425,42 @@ export function createStore({ ctx, roster = null, settings, decorate = null }) {
     return parsed
   }
 
+  /**
+   * Synchronously persist a usage snapshot onto an already-cached non-finalized
+   * board during Lead disposal or plugin teardown (ADR-054). Leaves `rev` and
+   * `phase` unchanged; best-effort and never throws.
+   * @param agent - exact live Agent (Lead or team member).
+   * @param usage - usage record produced by `computeUsage`.
+   * @returns whether the snapshot was written.
+   */
+  function flushUsageSync(agent, usage) {
+    if (usage === null || typeof usage !== 'object' || !usage.members || Object.keys(usage.members).length === 0) return false
+    try {
+      const path = statePath(agent)
+      const current = memoryStates.get(path)
+      if (current === undefined || current === null || current.phase === 'finalized') return false
+      const next = cloneJson(current)
+      next.usage = cloneJson(usage)
+      memoryStates.set(path, next)
+      if (!settings.writeArtifacts) return true
+      mkdirSync(dirname(path), { recursive: true })
+      const temporary = `${path}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
+      writeFileSync(temporary, `${JSON.stringify(next)}\n`, 'utf8')
+      renameSync(temporary, path)
+      if (settings.stateReadCache !== false) {
+        try {
+          const info = statSync(path)
+          fileStamps.set(path, { mtimeMs: info.mtimeMs, size: info.size })
+        } catch {
+          fileStamps.delete(path)
+        }
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
   /** Run one operation while holding this Team's board lock. */
   function lock(agent, task) {
     return withLock(statePath(agent), task)
@@ -433,6 +470,7 @@ export function createStore({ ctx, roster = null, settings, decorate = null }) {
     readState,
     mutateState,
     writeState,
+    flushUsageSync,
     writeArtifact,
     archiveItem,
     readArchivedItem,

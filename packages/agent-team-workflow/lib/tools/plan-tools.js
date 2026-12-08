@@ -18,6 +18,7 @@ import { loadWorkflowTemplate } from '../workflow-library.js'
 import { autoProvisionWorktrees } from '../worktree-manager.js'
 import { concludeTurnIfEnabled } from '../actionable.js'
 import { pruneOrphanWorktrees } from '../worktree-gc.js'
+import { itemProgressFingerprint } from '../orchestrator/notifications.js'
 import {
   assertMemberName,
   formatToolValidationError,
@@ -34,7 +35,7 @@ import {
   taskDescription,
 } from './shared.js'
 
-export function buildDomainTools({ ctx, roster, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, triggerOrchestrator }) {
+export function buildDomainTools({ ctx, roster, settings, store, version, tokenUsage, orchestrator, thinkingRouter, refreshMemberTools, surfaceMetrics = null, timeline = null, triggerOrchestrator }) {
   return [
     {
       name: 'team_flow_plan',
@@ -430,9 +431,21 @@ export function buildDomainTools({ ctx, roster, settings, store, version, tokenU
           ...staffed.spawned.map((entry) => entry.name),
           ...staffed.woken,
         ])
+        // `staffEntries` deduplicates by member name and delivers only the first
+        // Wave-1 item brief per owner. Mark only those actually-delivered items
+        // so any secondary Wave-1 item owned by the same worker stays eligible
+        // for immediate orchestrator dispatch once the worker becomes idle (ADR-054).
+        const deliveredItemByOwner = new Map()
+        for (const entry of immediateWorkers) {
+          if (staffedNames.has(entry.name) && !deliveredItemByOwner.has(entry.name)) {
+            deliveredItemByOwner.set(entry.name, entry.item_id)
+          }
+        }
+        const boardTeam = store.teamIdOf?.(agent) ?? teamKey
         for (const item of assignedItems) {
-          if (wave1Ids.has(item.id) && staffedNames.has(item.owner)) {
-            orchestrator?.markNotified?.(teamKey, 'wake-worker', item.owner, item.id, state.rev)
+          if (wave1Ids.has(item.id) && deliveredItemByOwner.get(item.owner) === item.id) {
+            orchestrator?.markNotified?.(teamKey, 'wake-worker', item.owner, item.id, state.rev, itemProgressFingerprint(item))
+            timeline?.dispatched?.(boardTeam, item.id)
           }
         }
         const dualRole = allReviewers.filter((reviewer) => workerNames.has(reviewer))

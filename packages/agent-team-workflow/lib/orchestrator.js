@@ -44,7 +44,7 @@ import { computeUsage } from './telemetry.js'
 import { provisionWorktrees, worktreeHeadReader } from './worktree-manager.js'
 import { worktreeConflictMessage } from './worktree-gc.js'
 import { createNotificationTracker, itemProgressFingerprint } from './orchestrator/notifications.js'
-import { createStallController, createStallEventRecorder } from './orchestrator/stall.js'
+import { createActiveStallController, createStallController, createStallEventRecorder } from './orchestrator/stall.js'
 import { createOrchestratorScheduler } from './orchestrator/scheduler.js'
 import { autoClaimTask, createLazySpawner, createPassDiffCache, flushDispatches } from './orchestrator/dispatch.js'
 import { runConvergencePhase } from './orchestrator/convergence.js'
@@ -182,6 +182,19 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
       actionsTaken,
       stallTracker,
       cooldowns,
+      sendNotice,
+      recordEvent: recordStallEvent,
+      getRunSettings: () => state.settings,
+    })
+
+    const maybeHandleActiveStall = createActiveStallController({
+      root,
+      teamId,
+      settings,
+      now,
+      members,
+      actionsTaken,
+      stallTracker,
       sendNotice,
       recordEvent: recordStallEvent,
       getRunSettings: () => state.settings,
@@ -439,6 +452,14 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
                     : ['item_id', 'summary', 'files', 'commands', 'evidence'],
                 })
               }
+            } else if (m && m.status === 'running') {
+              await maybeHandleActiveStall({
+                action: 'wake-worker',
+                targetName: item.owner,
+                item,
+                role: isRework ? 'worker (rework)' : 'worker',
+                expectedTool: isRework ? 'team_flow_review_respond' : 'team_flow_report',
+              })
             }
           }
         }
@@ -520,6 +541,14 @@ export function createOrchestrator({ ctx, roster = null, store, settings, tokenU
                   requiredFields: ['item_id', 'verdict', 'summary', 'evidence_checked'],
                 })
               }
+            } else if (m && m.status === 'running') {
+              await maybeHandleActiveStall({
+                action: 'wake-reviewer',
+                targetName: revName,
+                item,
+                role: 'reviewer',
+                expectedTool: 'team_flow_review_submit',
+              })
             }
           }
         }
