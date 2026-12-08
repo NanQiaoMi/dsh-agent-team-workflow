@@ -71,6 +71,8 @@
         gitBranchPrefix: agentteam/
         # Verification commands the `verify` action runs (e.g. ["pnpm -r test"]).
         gitVerifyCommands: []
+        # Discover whitelisted standard test commands at plan time when gitVerifyCommands is empty (fail-closed, ADR-055).
+        autoDiscoverVerifyCommands: false
         # Post-merge verification commands executed on runBranch before finalize.
         integrationVerifyCommands: []
         # Require item git verification before the gate accepts it.
