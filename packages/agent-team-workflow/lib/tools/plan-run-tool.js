@@ -19,8 +19,7 @@ export function buildPlanRunTools({ ctx, roster, settings, store, orchestrator, 
   return [
     {
       name: 'team_flow_plan',
-      description:
-        'Lead-only. Create a run with scoped items, DoD, deps, and reviewers.',
+      description: 'Lead-only. Create workflow run.',
       parameters: {
         type: 'object',
         properties: {
