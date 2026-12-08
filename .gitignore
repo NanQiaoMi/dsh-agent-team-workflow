@@ -4,3 +4,5 @@
 node_modules/
 .DS_Store
 *.tmp
+# Local SWE-bench eval run outputs (caches, workdirs, large logs).
+evals/swebench/results/

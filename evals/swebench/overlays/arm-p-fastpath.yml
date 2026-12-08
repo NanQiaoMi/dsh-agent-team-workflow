@@ -1,0 +1,123 @@
+# SWE-bench Verified overlay — Arm P (Arm C + fastPath: true).
+# IMPORTANT: `fastPath: true` replaces peer review with host verification and
+# requires BOTH `hostVerifyOnReport: true` and a non-empty `gitVerifyCommands`
+# list (`team_flow_plan` hard-throws when `gitVerifyCommands` is `[]`).
+# Because SWE-bench Verified spans heterogeneous Python repositories with
+# repo-specific virtualenvs/test commands, `gitVerifyCommands` is intentionally
+# left empty here as a safe placeholder. Before running `--arms p`, populate
+# `gitVerifyCommands` below with the repo/task-appropriate test command(s);
+# `run-eval.mjs` fails early with an actionable error if `gitVerifyCommands` is empty.
+- id: agent-default-model
+  config:
+    provider: magpie
+    model: mistral/deepseek-v4-1-flash-1017
+- id: agent-team
+  config:
+    defaultEnabled: true
+    maxTasks: 64
+- id: agent-team-workflow
+  name: "@local/dsh-agent-team-workflow"
+  config:
+    artifactsDir: .agentteam
+    writeArtifacts: true
+    stateReadCache: true
+    routeCaching: true
+    boardEfficiency: true
+    boardEfficiencyTimeline: true
+    richToolPresentation: false
+    suppressNoOpWakeups: true
+    autoConcludeTerminalTools: false
+    toolSurfaceStrategy: stable
+    compactToolHistory: true
+    briefContextDigest: true
+    structuredFailureDiagnostics: true
+    orphanWorktreeGc: true
+    injectPolicy: true
+    maxReviewRounds: 2
+    maxParallelItems: 4
+    maxItems: 12
+    workerContext: fresh
+    strictScopes: false
+    strictContracts: false
+    enforceWriteScopes: false
+    allowScopeOverlap: false
+    autoNotify: true
+    requireReviewEvidence: true
+    proposalTimeoutMinutes: 15
+    autoStaff: true
+    gitEnabled: true
+    gitBaseBranch: main
+    gitRemote: origin
+    gitBranchPrefix: agentteam/
+    gitVerifyCommands: []
+    integrationVerifyCommands: []
+    gitRequireVerify: false
+    hostVerifyOnReport: true
+    verifyCache: true
+    verifyCacheTtlSeconds: 1800
+    verifyFailureTtlSeconds: 60
+    verifyCacheMaxEntries: 200
+    hostVerifyTimeoutSeconds: 600
+    integrationVerifyTimeoutSeconds: 900
+    verifyCommandConcurrency: 1
+    freshProvider: spawn
+    forkProvider: fork
+    roles: {}
+    hooks: {}
+    customWorkflows: false
+    workflows: {}
+    workflowEditor: false
+    runHistory: true
+    planFirst: false
+    autoApprovePlan: true
+    planApprover: lead
+    tokenBudgetPerMember: 0
+    tokenBudgetPerRun: 0
+    worktreeIsolation: parallel
+    autoWorktree: true
+    deferWorktreeProvision: true
+    lazyWorktreeProvision: true
+    worktreeProvisionConcurrency: 2
+    autoCommitOnReport: true
+    autoPresyncWorktree: true
+    autoMergeWorktree: true
+    autoCleanupWorktrees: true
+    autoOrchestrate: true
+    autoWakeUnblocked: true
+    autoWakeReviewers: true
+    autoNotifyConverged: true
+    autoFinalize: true
+    eventDrivenOrchestrator: true
+    lazyStaffing: true
+    maxActiveWorkers: 0
+    statusView: brief
+    archiveApprovedItems: true
+    reviewDiffLines: 120
+    reviewDiffBytes: 12288
+    eventDetailMaxChars: 800
+    boardPollMs: 1200
+    watchdogIntervalSeconds: 30
+    watchdogMaxIntervalSeconds: 180
+    maxStallNudges: 2
+    stallNudgeDelaySeconds: 45
+    presetToolPruning: true
+    legacyAllTools: false
+    roleToolScoping: true
+    leadStageToolPruning: true
+    preReportCheck: true
+    nitTolerance: true
+    thinkingRouting: auto
+    thinkingDefaultBias: low
+    parallelReviews: true
+    defaultReviewDepth: standard
+    maxReviewDepth: standard
+    strictReviewRubric: false
+    externalReviewGate: off
+    externalReviewReplacesInternalReview: false
+    leadQuiescence: true
+    reviewReuseHostVerify: true
+    leadDowngradeAfterPlan: true
+    earlyDownstreamStart: true
+    autoApproveLowRisk: true
+    reviewerFanout: 2
+    fastPath: true
