@@ -175,3 +175,89 @@ node bench/summarize-ab-runs.mjs --before ../../docs/evidence/live-p6/b --after 
 - **样本不够**：结果在两者之间，或 min–max 区间大幅重叠。此时说明情况，不下结论。
 
 每组 5 次仍然是小样本，汇报时同时给出中位数和 min–max，不要只给中位数。
+
+## 7. P7：补样本与拆开关贡献（ADR-049）
+
+P6-d（ADR-048）之后的第二轮，回答两个问题：
+
+1. **B 对 A 是否真有收益**：ADR-046 中两组各 5 次，区间大幅重叠，结论为样本不够。本轮 A、B 各补 5 次（`a-6`～`a-10`、`b-6`～`b-10`）。
+2. **三个开关各自贡献多少**：用「去掉一个」的做法，以 C 组为基准，每组只关一个开关：
+
+| 组 | 配置文件 | 与 C 的差别 |
+|---|---|---|
+| C 基准（新代码） | [`overlays/arm-c-aggressive.yml`](overlays/arm-c-aggressive.yml) | 无；`c-6`～`c-10` |
+| D | [`overlays/arm-d-no-early.yml`](overlays/arm-d-no-early.yml) | `earlyDownstreamStart: false` |
+| E | [`overlays/arm-e-no-autoapprove.yml`](overlays/arm-e-no-autoapprove.yml) | `autoApproveLowRisk: false` |
+| F | [`overlays/arm-f-no-fanout.yml`](overlays/arm-f-no-fanout.yml) | `reviewerFanout: 1` |
+
+某组相对 C 回升的成本，就是被关掉那个开关的贡献（在其余两个都开着的前提下）。
+
+**代码版本**：本轮插件代码为 `main` `2b4797b`（含 ADR-047 的懒创建评审员提示），P6 的 15 次为 `53738fb`。
+
+- C 必须在新代码上重跑：ADR-047 修的正是 `c-1` 的问题，旧 C 组不能当 D/E/F 的基准。
+- A、B 的旧样本里没有出现评审重置（`repair` 事件为 0），ADR-047 对它们基本不起作用。因此 B 对 A 的结论按「旧 5 + 新 5」合并统计，同时单独列出新 5 次的结果，并注明代码版本不同。
+
+其余固定条件、步骤与判定规则同第 2～6 节。六组交替跑（a、b、c、d、e、f 各一次为一轮，共 5 轮）。
+`bin/p6-capture.mjs` 已支持 `--arm d|e|f`，并按上表核对每组的开关信号。
+
+## 8. P8：单 agent 与快速通道对照组 + 隐藏验收（ADR-051）
+
+P6/P7 只在团队配置之间比较，回答不了「团队比一个 agent 直接做好在哪」。本节补两组对照，并给所有组加一套**事后统一判分**。
+
+| 组 | 配置文件 | 任务 | 说明 |
+|---|---|---|---|
+| S 单 agent | [`overlays/arm-s-solo.yml`](overlays/arm-s-solo.yml) | [`task-solo.txt`](task-solo.txt) | 关闭团队运行时与本插件；同一模型，DSH 默认推理强度 |
+| P 快速通道 | [`overlays/arm-p-fastpath.yml`](overlays/arm-p-fastpath.yml) | [`task.txt`](task.txt) | C 组 + `fastPath: true`：全部 item 交给一个 owner，主机验证通过即批准，无同伴评审 |
+| C 默认团队 | [`overlays/arm-c-aggressive.yml`](overlays/arm-c-aggressive.yml) | [`task.txt`](task.txt) | 与 P7 共用 `c-*` 样本 |
+
+`task-solo.txt` 与 `task.txt` 的目标、验收标准、约束逐条一致，只去掉团队用语（计划、item、owner、reviewer），并改为列出允许修改的文件、要求 agent 自己跑测试。
+
+### 8.1 隐藏验收（所有组）
+
+[`judge/acceptance.test.mjs`](judge/acceptance.test.mjs) 是 8 个不给 agent 看的用例（`average([])`、`normalizeCounts`、`summarizeCounts`、README API 小节、测试是否覆盖空数组等）。
+[`bin/p6-judge.mjs`](../../../packages/agent-team-workflow/bin/p6-judge.mjs) 在**临时副本**上判分，不碰 fixture：
+
+- 团队组：用 `git archive` 取出 `state.git.branch`（不存在时退回 `integrationGate.runSha`）；
+- S 组：复制 fixture 工作区（跳过 `.git`、`node_modules`、`.agentteam`）。
+
+依次跑项目自己的 `test/*.test.mjs`、隐藏用例，并与 [`fixture/files/`](fixture/files/) 对比列出改动文件；改了允许范围外的文件记为越界。三者都通过才算 `passed`。结果写成 `judge.json`。
+
+`p6-capture` 归档时自动判分：S、P 组缺少隐藏用例会拒绝归档；A–F 组只告警。判分失败、或运行分支已不存在，都只告警，照常归档但不写 `judge.json`。也可以单独运行：
+
+```bash
+cd packages/agent-team-workflow
+node bin/p6-judge.mjs --fixture <fixture> --working-tree        # 或 --ref <分支>
+```
+
+### 8.2 采集
+
+S 组每次都用全新 fixture 目录（`fixture/init.sh <新目录>`），在该目录下开**一个**新会话，以 `task-solo.txt` 全文作为指令，agent 结束后归档：
+
+```bash
+cd packages/agent-team-workflow
+node bin/p6-capture.mjs --arm s --label s-1 --fixture <fixture> \
+  --dsh-version <DSH 版本> --model mistral/deepseek-v4-1-flash-1017 --thinking "DSH default"
+```
+
+S 组没有 `state.json`。token 与时间取自 DSH 会话投影缓存（`~/.dsh/storages/session_projcache/sessions/*.json`，`--dsh-home` 可改），工作目录等于 fixture 的会话都算这次运行（顶层会话及其子代理）。实际使用的推理强度记在 `meta.reasoningEffort`。归档写 `s/<编号>/{solo.json, judge.json}` 与 `runs/<标签>/`。
+
+P 组的步骤与第 3 节相同，`--arm p`；脚本额外核对单 owner、无同伴评审、`host:fast-path` 批准。
+
+### 8.3 轮换与汇总
+
+P7 剩余轮次与 S、P 交替：每轮按 a、b、c、d、e、f、s、p 各一次。S、P 各至少 5 次。
+
+```bash
+cd packages/agent-team-workflow
+node bench/summarize-ab-runs.mjs --before ../../docs/evidence/live-p6/s --after ../../docs/evidence/live-p6/c
+node bench/summarize-ab-runs.mjs --before ../../docs/evidence/live-p6/p --after ../../docs/evidence/live-p6/c
+```
+
+汇总脚本同时读取 `solo.json` 与旁边的 `judge.json`，新增「Hidden acceptance cases passed」一行，并在每组标题后写「hidden judge passed x/y」。
+
+### 8.4 限制（下结论时必须写明）
+
+- **只是小任务**：3 个 item、5 个文件。单 agent 在这种规模上本来就占优；结论不能外推到大任务。
+- **墙钟口径不同**：团队组从看板创建（`state.createdAt`）到 `finalized`，不含 Lead 出计划前的时间；S 组从第一个会话创建到最后一次缓存写入。两者不等价，墙钟对比只作参考。
+- S 组只有 token、缓存命中率、墙钟三项；其余团队指标显示 `n/a`，不是 0。
+- 推理强度：S 组用 DSH 默认值，团队组由 thinking 路由决定；两者都如实记在 `meta.reasoningEffort`，不强行对齐。

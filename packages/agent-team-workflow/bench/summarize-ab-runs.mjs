@@ -18,10 +18,16 @@
  *
  * A directory may be the workspace root (the script searches recursively for
  * `state.json`), a `.agentteam/teams` directory, or one team directory.
+ *
+ * Solo control runs (arm s, docs/evidence/live-p6 README §8) have no board:
+ * their `solo.json` (from bin/p6-capture.mjs) is read alongside, and only the
+ * metrics a single session records are filled; the team-only ones stay `n/a`.
+ * A `judge.json` beside a `state.json` or `solo.json` adds the hidden
+ * acceptance result (bin/p6-judge.mjs).
  */
 
-import { readFile, writeFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { collectStateFiles } from '../lib/run-history.js'
@@ -180,18 +186,116 @@ export function runMetrics(state) {
 }
 
 /**
- * Read every state file under `root`. Unreadable or invalid JSON files are
- * reported and skipped, never guessed.
+ * Metrics for one solo run record. A single session has no board, items,
+ * reviews or router snapshot, so only tokens, cache ratio and wall-clock are
+ * recorded; every team-only metric is null (`n/a`), never zero.
+ * @param {object|null} solo - `solo.json` written by bin/p6-capture.mjs.
+ * @returns {object} the same keys as `runMetrics`.
+ */
+export function soloMetrics(solo) {
+  const totals = solo?.usage?.totals ?? null
+  const trusted = solo?.usage?.complete !== false
+  const started = Date.parse(solo?.startedAt ?? '')
+  const ended = Date.parse(solo?.endedAt ?? '')
+  const missingSessions = (Array.isArray(solo?.sessions) ? solo.sessions : [])
+    .filter((session) => session?.totals == null || sumTokens(session.totals) === 0)
+    .map((session) => session?.id)
+    .filter((id) => typeof id === 'string' && id.length > 0)
+  const usageMissing =
+    missingSessions.length > 0
+      ? missingSessions
+      : solo?.usage?.complete === false
+        ? ['solo']
+        : []
+  return {
+    runId: null,
+    phase: 'solo',
+    finalized: Number.isFinite(ended),
+    totalItems: null,
+    approvedItems: null,
+    usageComplete: typeof solo?.usage?.complete === 'boolean' ? solo.usage.complete : null,
+    usageMissing,
+    totalTokens: trusted ? sumTokens(totals) : null,
+    cacheHitRatio: trusted ? cacheRatioOf(totals) : null,
+    leadTokens: null,
+    wallMs: Number.isFinite(started) && Number.isFinite(ended) && ended >= started ? ended - started : null,
+    leadCalls: null,
+    modelCalls: null,
+    implementMs: null,
+    reviewMs: null,
+    leadEventsAfterFinalize: null,
+    firstPassApproveRate: null,
+    stallNudges: null,
+    reworkRounds: null,
+    verifyCacheHitRate: null,
+  }
+}
+
+/** Every `solo.json` under `root`, sorted; same skips as `collectStateFiles`. */
+export async function collectSoloFiles(root) {
+  const out = []
+  async function walk(dir) {
+    let entries
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === 'worktrees') continue
+        await walk(join(dir, entry.name))
+      } else if (entry.isFile() && entry.name === 'solo.json') {
+        out.push(join(dir, entry.name))
+      }
+    }
+  }
+  await walk(resolve(root))
+  return out.sort()
+}
+
+/**
+ * The hidden judge result stored beside one run file.
+ * @returns `{ judged, judgePassed, hiddenAcceptance }`; unjudged runs carry nulls.
+ */
+async function judgeOf(file) {
+  let judge
+  try {
+    judge = JSON.parse(await readFile(join(dirname(file), 'judge.json'), 'utf8'))
+  } catch {
+    return { judged: false, judgePassed: null, hiddenAcceptance: null }
+  }
+  const total = Number.isFinite(judge?.acceptance?.total) ? judge.acceptance.total : 0
+  const failed = Array.isArray(judge?.acceptance?.failed) ? judge.acceptance.failed.length : null
+  const hiddenAcceptance =
+    total > 0 && failed !== null
+      ? (total - failed) / total
+      : judge?.passed === false && judge?.acceptance?.total === 0
+        ? 0
+        : null
+  return {
+    judged: true,
+    judgePassed: judge?.passed === true,
+    hiddenAcceptance,
+  }
+}
+
+/**
+ * Read every state file and solo record under `root`. Unreadable or invalid
+ * JSON files are reported and skipped, never guessed.
  * @returns {Promise<{ runs: object[], skipped: { file: string, error: string }[] }>}
  */
 export async function readRuns(root) {
-  const files = await collectStateFiles(root)
   const runs = []
   const skipped = []
-  for (const file of files) {
+  const sources = [
+    ...(await collectStateFiles(root)).map((file) => ({ file, metrics: runMetrics })),
+    ...(await collectSoloFiles(root)).map((file) => ({ file, metrics: soloMetrics })),
+  ]
+  for (const { file, metrics } of sources) {
     try {
-      const state = JSON.parse(await readFile(file, 'utf8'))
-      runs.push({ file, ...runMetrics(state) })
+      const record = JSON.parse(await readFile(file, 'utf8'))
+      runs.push({ file, ...metrics(record), ...(await judgeOf(file)) })
     } catch (err) {
       skipped.push({ file, error: err?.message ?? String(err) })
     }
@@ -228,6 +332,7 @@ export const METRICS = [
   { key: 'stallNudges', label: 'Stall nudges', higherIsBetter: false, format: 'number' },
   { key: 'reworkRounds', label: 'Rework rounds', higherIsBetter: false, format: 'number' },
   { key: 'verifyCacheHitRate', label: 'Verify-cache hit rate', higherIsBetter: true, format: 'percent' },
+  { key: 'hiddenAcceptance', label: 'Hidden acceptance cases passed', higherIsBetter: true, format: 'percent' },
 ]
 
 /** @returns the summary object for one side (before/after). */
@@ -236,6 +341,8 @@ export function summarizeRuns(runs) {
     runCount: runs.length,
     finalized: runs.filter((run) => run.finalized).length,
     usageIncomplete: runs.filter((run) => run.usageComplete === false).length,
+    judged: runs.filter((run) => run.judged === true).length,
+    judgePassed: runs.filter((run) => run.judgePassed === true).length,
     metrics: {},
   }
   for (const metric of METRICS) {
@@ -299,7 +406,8 @@ export function renderMarkdown(report) {
   lines.push('')
   for (const side of [report.before, report.after]) {
     const partial = side.usageIncomplete > 0 ? `, **${side.usageIncomplete} with incomplete token capture (token rows exclude them)**` : ''
-    lines.push(`- **${side.label}**: ${side.runCount} run(s), ${side.finalized} finalized, ${side.skipped} unreadable file(s)${partial}`)
+    const judged = side.judged > 0 ? `, hidden judge passed ${side.judgePassed}/${side.judged}` : ''
+    lines.push(`- **${side.label}**: ${side.runCount} run(s), ${side.finalized} finalized, ${side.skipped} unreadable file(s)${partial}${judged}`)
   }
   lines.push('')
   lines.push('| Metric | Before median | After median | Before min–max | After min–max | Δ median |')
@@ -320,6 +428,8 @@ export function renderMarkdown(report) {
   lines.push('- `KV-cache hit ratio` is `cacheReadTokens / (cacheReadTokens + uncachedInputTokens + cacheWriteTokens)`.')
   lines.push('- `First-pass approve rate` counts approved items with no change-requesting review round.')
   lines.push('- `Verify-cache hit rate` is `verify/cache-hit` events over those plus host verify runs; runs that never verify show `n/a`.')
+  lines.push('- `Hidden acceptance cases passed` and the judge pass count come from `judge.json` (bin/p6-judge.mjs): the same hidden cases graded after the run on a copy of its result; unjudged runs show `n/a`.')
+  lines.push('- Solo runs (`solo.json`) record only tokens, cache ratio and wall-clock; team-only rows show `n/a` for them. Their wall-clock runs from session creation to the last session-cache write, while a team run\'s runs from board creation to finalize (README §8).')
   lines.push('- This file is generated from real DSH runs only. Structural bench numbers (`runtime-baseline.md`) are a separate evidence class (ADR-008).')
   lines.push('')
   return lines.join('\n')
@@ -352,7 +462,7 @@ async function main(argv) {
     }
   }
   if (before.runs.length === 0 || after.runs.length === 0) {
-    console.error('warning: one side has no state.json files; metrics will show n/a')
+    console.error('warning: one side has no state.json or solo.json files; metrics will show n/a')
   }
   for (const run of [...before.runs, ...after.runs]) {
     if (run.usageComplete === false) {

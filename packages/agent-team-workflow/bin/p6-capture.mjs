@@ -10,9 +10,15 @@
  * null.
  *
  * Usage:
- *   node bin/p6-capture.mjs --arm <a|b|c> --label <arm-seq> --fixture <fixture repo path>
+ *   node bin/p6-capture.mjs --arm <a|b|c|d|e|f|p|s> --label <arm-seq> --fixture <fixture repo path>
  *     [--evidence <dir>] [--dsh-version <s>] [--model <s>] [--thinking <s>]
- *     [--notes <s>] [--failed <reason>] [--dry-run]
+ *     [--notes <s>] [--failed <reason>] [--dsh-home <dir>] [--dry-run]
+ *
+ * Arm s (solo, README §8) has no team board: its tokens and timing come from
+ * the DSH session cache (bin/p6-solo-source.mjs) and are archived as
+ * `solo.json`. Every arm is graded by the hidden acceptance judge
+ * (bin/p6-judge.mjs) when the evidence directory carries it; arms s and p
+ * require it.
  */
 
 import { constants as fsConstants } from 'node:fs'
@@ -25,6 +31,8 @@ import { collectStateFiles } from '../lib/run-history.js'
 import { usageCoverage } from '../lib/telemetry.js'
 import { normalizeVerifyCommands } from '../lib/verify-command.js'
 import { isLeadQuiescent } from '../lib/workflow/constants.js'
+import { judgeRun, teamRunRef } from './p6-judge.mjs'
+import { DEFAULT_DSH_HOME, buildSoloRecord, readSoloSessions } from './p6-solo-source.mjs'
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url))
 
@@ -39,14 +47,49 @@ export const ARM_OVERLAYS = Object.freeze({
   a: 'arm-a-baseline.yml',
   b: 'arm-b-default.yml',
   c: 'arm-c-aggressive.yml',
+  d: 'arm-d-no-early.yml',
+  e: 'arm-e-no-autoapprove.yml',
+  f: 'arm-f-no-fanout.yml',
+  p: 'arm-p-fastpath.yml',
+  s: 'arm-s-solo.yml',
+})
+
+/** Task prompt per arm, relative to the evidence root: solo gets the same task without team wording. */
+export const ARM_TASKS = Object.freeze({ s: 'task-solo.txt' })
+
+/** Arms graded only with the hidden judge present (README §8). */
+const JUDGE_REQUIRED_ARMS = new Set(['p', 's'])
+
+/**
+ * The three P3 review switches each arm sets (README §1, §7). d/e/f are the
+ * P7 leave-one-out arms: arm C with exactly one switch turned back off.
+ */
+export const ARM_SWITCHES = Object.freeze({
+  a: Object.freeze({ earlyDownstreamStart: false, autoApproveLowRisk: false, reviewerFanout: 1 }),
+  b: Object.freeze({ earlyDownstreamStart: false, autoApproveLowRisk: false, reviewerFanout: 1 }),
+  c: Object.freeze({ earlyDownstreamStart: true, autoApproveLowRisk: true, reviewerFanout: 2 }),
+  d: Object.freeze({ earlyDownstreamStart: false, autoApproveLowRisk: true, reviewerFanout: 2 }),
+  e: Object.freeze({ earlyDownstreamStart: true, autoApproveLowRisk: false, reviewerFanout: 2 }),
+  f: Object.freeze({ earlyDownstreamStart: true, autoApproveLowRisk: true, reviewerFanout: 1 }),
+  // Arm p is arm C plus `fastPath`: the three switches stay on but no review runs.
+  p: Object.freeze({ earlyDownstreamStart: true, autoApproveLowRisk: true, reviewerFanout: 2 }),
 })
 
 /** Arm labels used by the summarizer hint. */
-const ARM_NAMES = Object.freeze({ a: 'A 基线', b: 'B 默认', c: 'C 激进' })
+const ARM_NAMES = Object.freeze({
+  a: 'A 基线',
+  b: 'B 默认',
+  c: 'C 激进',
+  d: 'D 去提前开工',
+  e: 'E 去自动通过',
+  f: 'F 去双审查者',
+  p: 'P 快速通道',
+  s: 'S 单 agent',
+})
 
 const USAGE =
-  'usage: node bin/p6-capture.mjs --arm <a|b|c> --label <arm-seq, e.g. b-3 or b-3b> --fixture <fixture repo path> ' +
-  '[--evidence <dir>] [--dsh-version <s>] [--model <s>] [--thinking <s>] [--notes <s>] [--failed <reason>] [--dry-run]'
+  'usage: node bin/p6-capture.mjs --arm <a|b|c|d|e|f|p|s> --label <arm-seq, e.g. b-3 or b-3b> --fixture <fixture repo path> ' +
+  '[--evidence <dir>] [--dsh-version <s>] [--model <s>] [--thinking <s>] [--notes <s>] [--failed <reason>] [--dsh-home <dir>] [--dry-run]'
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -105,6 +148,7 @@ export function parseCaptureArgs(argv, { cwd = process.cwd(), repoRoot = DEFAULT
     notes: null,
     failed: null,
     dryRun: false,
+    dshHome: DEFAULT_DSH_HOME,
     repoRoot: resolvedRepoRoot,
     seq: null,
     overlay: null,
@@ -130,16 +174,17 @@ export function parseCaptureArgs(argv, { cwd = process.cwd(), repoRoot = DEFAULT
       const reason = nextValue(arg).trim()
       if (reason.length === 0) throw new Error(`--failed needs a non-empty reason\n${USAGE}`)
       options.failed = reason
-    } else if (arg === '--dry-run') options.dryRun = true
+    } else if (arg === '--dsh-home') options.dshHome = resolve(cwd, nextValue(arg))
+    else if (arg === '--dry-run') options.dryRun = true
     else if (arg === '--help' || arg === '-h') throw new Error(USAGE)
     else if (arg.startsWith('--')) throw new Error(`unknown option ${arg}\n${USAGE}`)
     else throw new Error(`unexpected argument ${arg}\n${USAGE}`)
   }
   if (options.arm === null) throw new Error(`--arm is required\n${USAGE}`)
-  if (!Object.hasOwn(ARM_OVERLAYS, options.arm)) throw new Error(`--arm must be one of a, b or c (got "${options.arm}")\n${USAGE}`)
+  if (!Object.hasOwn(ARM_OVERLAYS, options.arm)) throw new Error(`--arm must be one of a, b, c, d, e, f, p or s (got "${options.arm}")\n${USAGE}`)
   if (options.label === null) throw new Error(`--label is required\n${USAGE}`)
-  const match = /^([abc])-([0-9]+[a-z]?)$/.exec(options.label)
-  if (match === null) throw new Error(`--label must match ^[abc]-\\d+[a-z]?$ (e.g. b-3 or b-3b)\n${USAGE}`)
+  const match = /^([a-fps])-([0-9]+[a-z]?)$/.exec(options.label)
+  if (match === null) throw new Error(`--label must match ^[a-fps]-\\d+[a-z]?$ (e.g. b-3 or b-3b)\n${USAGE}`)
   if (match[1] !== options.arm) throw new Error(`--label prefix "${match[1]}-" does not match --arm "${options.arm}"\n${USAGE}`)
   if (options.fixture === null) throw new Error(`--fixture is required\n${USAGE}`)
   options.seq = match[2]
@@ -174,35 +219,49 @@ function verifyCommandsOf(state) {
 }
 
 /**
- * Build the README §4 meta record from the state, git and CLI values.
- * Every unknown value stays null; `checks` is the only extra key.
+ * Build the README §4 meta record from the state (or a solo record), git and
+ * CLI values. Every unknown value stays null. `checks` and the §8 additions
+ * `reasoningEffort` / `judgePassed` follow the README keys.
  */
-export function buildMeta({ options, state, commit = null, fixtureHead = null, checks = [], now = new Date().toISOString() }) {
-  const coverage = usageCoverage(state)
+export function buildMeta({
+  options,
+  state = null,
+  solo = null,
+  commit = null,
+  fixtureHead = null,
+  checks = [],
+  judge = null,
+  now = new Date().toISOString(),
+}) {
+  const coverage = solo === null ? usageCoverage(state) : null
+  const team = solo === null
   return {
     label: options.label,
     arm: options.arm,
     overlay: options.overlay ?? `overlays/${ARM_OVERLAYS[options.arm]}`,
     commit: commit ?? null,
     date: now,
-    startedAt: isoOrNull(state?.createdAt),
-    endedAt: isoOrNull(state?.finalizedAt),
-    phase: textOf(state?.phase, '') || null,
-    runId: textOf(state?.runId, '') || null,
+    startedAt: team ? isoOrNull(state?.createdAt) : isoOrNull(solo.startedAt),
+    endedAt: team ? isoOrNull(state?.finalizedAt) : isoOrNull(solo.endedAt),
+    phase: team ? textOf(state?.phase, '') || null : null,
+    runId: team ? textOf(state?.runId, '') || null : null,
     dshVersion: options.dshVersion ?? null,
     node: process.version,
     os: process.platform,
-    provider: routingValue(state, 'provider'),
-    model: options.model ?? routingValue(state, 'model'),
+    provider: team ? routingValue(state, 'provider') : (solo.model?.provider ?? null),
+    model: options.model ?? (team ? routingValue(state, 'model') : (solo.model?.model ?? null)),
     thinking: options.thinking ?? null,
     fixtureHead: fixtureHead ?? null,
-    itemCount: Array.isArray(state?.items) ? state.items.length : null,
-    reviewDepth: stateSetting(state, 'defaultReviewDepth'),
-    worktreeMode: stateSetting(state, 'worktreeIsolation'),
-    verifyCommands: verifyCommandsOf(state),
-    usageCoverageComplete: coverage === null ? null : coverage.complete,
+    itemCount: team && Array.isArray(state?.items) ? state.items.length : null,
+    reviewDepth: team ? stateSetting(state, 'defaultReviewDepth') : null,
+    worktreeMode: team ? stateSetting(state, 'worktreeIsolation') : null,
+    verifyCommands: team ? verifyCommandsOf(state) : null,
+    usageCoverageComplete: team ? (coverage === null ? null : coverage.complete) : solo.usage?.complete ?? null,
     notes: options.notes ?? null,
     checks,
+    // One effort shared by every routed member, or the solo session's last effort; mixed efforts stay null.
+    reasoningEffort: team ? routingValue(state, 'resolvedEffort') : (solo.model?.reasoningEffort ?? null),
+    judgePassed: judge === null ? null : judge.passed === true,
   }
 }
 
@@ -320,16 +379,59 @@ function reviewReuseObservation(state) {
   )
 }
 
+function check(name, expected, observed) {
+  return { name, expected, observed, ok: observed === null ? null : observed === expected }
+}
+
+/**
+ * Arm p checks: the fast path put every item on one worker, ran no peer
+ * review, and approved each item through host verification.
+ * @returns `[{ name, expected, observed, ok }]`.
+ */
+export function buildFastPathChecks(state) {
+  const items = (Array.isArray(state?.items) ? state.items : []).filter(isRecord)
+  const any = items.length > 0
+  const owners = uniqueStrings(items.map((item) => item.owner))
+  const reviews = items.flatMap((item) => (Array.isArray(item.reviews) ? item.reviews : []))
+  const coverage = usageCoverage(state)
+  return [
+    check('fastPath/singleOwner', true, any ? owners.length === 1 : null),
+    check('fastPath/noPeerReview', true, any ? reviews.length === 0 : null),
+    check('fastPath/hostApproved', true, any ? items.every((item) => item.approvedBy === 'host:fast-path') : null),
+    check('usageCoverageComplete', true, coverage === null ? null : coverage.complete),
+    { name: 'info/leadQuiescence', expected: null, observed: leadQuiescenceObservation(state), ok: null },
+  ]
+}
+
+/**
+ * Arm s checks: one top-level session (a fresh fixture), no team board under
+ * the fixture, complete token totals, and the effort the session last used.
+ * @returns `[{ name, expected, observed, ok }]`.
+ */
+export function buildSoloChecks(solo, { teamStateCount = 0 } = {}) {
+  const sessions = Array.isArray(solo?.sessions) ? solo.sessions : []
+  return [
+    check('solo/singleTopLevelSession', true, sessions.length === 0 ? null : sessions.filter((s) => !s.subagent).length === 1),
+    check('solo/noTeamBoard', true, teamStateCount === 0),
+    check('usageCoverageComplete', true, solo?.usage?.complete ?? null),
+    { name: 'info/reasoningEffort', expected: null, observed: solo?.model?.reasoningEffort ?? null, ok: null },
+    { name: 'info/subagentSessions', expected: null, observed: sessions.filter((s) => s.subagent).length, ok: null },
+  ]
+}
+
 /**
  * Derive the switch-effect checks from the state's items/events.
  * A check whose signal is absent has `observed: null, ok: null`.
  * @param state - persisted run state.
- * @param arm - `a`, `b` or `c`.
+ * @param arm - one of `ARM_SWITCHES`' keys.
  * @returns `[{ name, expected, observed, ok }]`.
  */
 export function buildChecks(state, arm) {
-  const aggressive = arm === 'c'
-  const expectedFixReviewer = aggressive ? 'reviewer-2' : 'reviewer'
+  if (arm === 'p') return buildFastPathChecks(state)
+  const switches = ARM_SWITCHES[arm] ?? ARM_SWITCHES.a
+  const expectAuto = switches.autoApproveLowRisk
+  const expectEarly = switches.earlyDownstreamStart
+  const expectedFixReviewer = switches.reviewerFanout >= 2 ? 'reviewer-2' : 'reviewer'
   const autoObserved = autoApprovedObservation(state, 'docs-api')
   const fixObserved = reviewerObservation(state, 'fix-normalize')
   const addObserved = reviewerObservation(state, 'add-summarize')
@@ -338,9 +440,9 @@ export function buildChecks(state, arm) {
   return [
     {
       name: 'autoApproveLowRisk/docs-api',
-      expected: aggressive,
+      expected: expectAuto,
       observed: autoObserved,
-      ok: autoObserved === null ? null : autoObserved === aggressive,
+      ok: autoObserved === null ? null : autoObserved === expectAuto,
     },
     {
       name: 'reviewerFanout/fix-normalize',
@@ -356,9 +458,9 @@ export function buildChecks(state, arm) {
     },
     {
       name: 'earlyDownstreamStart/docs-api',
-      expected: aggressive,
+      expected: expectEarly,
       observed: earlyObserved,
-      ok: earlyObserved === null ? null : earlyObserved === aggressive,
+      ok: earlyObserved === null ? null : earlyObserved === expectEarly,
     },
     {
       name: 'usageCoverageComplete',
@@ -434,17 +536,122 @@ function failedMarkdown({ options, state, statePath, now }) {
 }
 
 /**
+ * Grade the run with the hidden judge when the evidence directory carries it.
+ * Arms s and p need it; for the older arms a missing judge is only a warning.
+ * A judge error never loses the archive: it is reported and judge.json is skipped.
+ * @param source - `{ ref }`, `{ workingTree: true }`, or null when nothing resolves.
+ * @returns the judge record, or null.
+ */
+async function judgeIfPossible({ options, source, exec, warnings, now }) {
+  const inputs = [join(options.evidence, 'judge', 'acceptance.test.mjs'), join(options.evidence, 'fixture', 'files')]
+  const missing = []
+  for (const input of inputs) if (!(await pathExists(input))) missing.push(input)
+  if (missing.length > 0) {
+    if (JUDGE_REQUIRED_ARMS.has(options.arm)) throw new Error(`arm ${options.arm} needs the hidden judge; missing ${missing.join(', ')}`)
+    warnings.push('hidden judge not found under the evidence dir; the run was not judged')
+    return null
+  }
+  if (source === null) {
+    warnings.push('neither the run branch nor the integration gate commit resolves in the fixture; the run was not judged')
+    return null
+  }
+  try {
+    return await judgeRun({ fixture: options.fixture, ...source, evidence: options.evidence, now }, { exec })
+  } catch (error) {
+    warnings.push(`judge failed: ${error?.message ?? String(error)}; judge.json not written`)
+    return null
+  }
+}
+
+async function refuseExisting(paths, seq) {
+  for (const existing of paths) {
+    if (await pathExists(existing)) {
+      throw new Error(`refusing to overwrite: ${existing} already exists; choose a new label (for example ${seq}b)`)
+    }
+  }
+}
+
+/** @returns overlay and task sources for one arm, after checking they exist. */
+async function archiveInputs(options) {
+  const overlaySrc = join(options.evidence, 'overlays', ARM_OVERLAYS[options.arm])
+  const taskSrc = join(options.evidence, ARM_TASKS[options.arm] ?? 'task.txt')
+  for (const required of [overlaySrc, taskSrc]) {
+    const info = await stat(required).catch(() => null)
+    if (info === null || !info.isFile()) throw new Error(`missing archive input: ${required}`)
+  }
+  return { overlaySrc, taskSrc }
+}
+
+function jsonText(value) {
+  return `${JSON.stringify(value, null, 2)}\n`
+}
+
+/**
+ * Archive one solo (arm s) run from the DSH session cache.
+ * Layout: `<evidence>/s/<seq>/{solo.json, judge.json}` for the summarizer and
+ * `<evidence>/runs/<label>/{solo.json, overlay.yml, task.txt, judge.json, meta.json, FAILED.md?}`.
+ */
+async function captureSoloRun(options, { exec, now, warnings, armDir, runDir }) {
+  const sessions = await readSoloSessions({ dshHome: options.dshHome, fixture: options.fixture })
+  const built = buildSoloRecord(sessions, { fixture: options.fixture })
+  const solo = built.record
+  warnings.push(...built.warnings)
+  const teamStateCount = (await collectStateFiles(join(options.fixture, '.agentteam', 'teams'))).length
+  const { overlaySrc, taskSrc } = await archiveInputs(options)
+  const commit = await readGitHead(options.repoRoot, exec, warnings)
+  const fixtureHead = await resolveFixtureHead(options.fixture, exec, warnings)
+  const nowIso = now()
+  const judge = await judgeIfPossible({ options, source: { workingTree: true }, exec, warnings, now: nowIso })
+  const checks = buildSoloChecks(solo, { teamStateCount })
+  const meta = buildMeta({ options, solo, commit, fixtureHead, checks, judge, now: nowIso })
+  const paths = {
+    armSolo: join(armDir, 'solo.json'),
+    armJudge: judge === null ? null : join(armDir, 'judge.json'),
+    runSolo: join(runDir, 'solo.json'),
+    runOverlay: join(runDir, 'overlay.yml'),
+    runTask: join(runDir, 'task.txt'),
+    runJudge: judge === null ? null : join(runDir, 'judge.json'),
+    meta: join(runDir, 'meta.json'),
+    failed: options.failed === null ? null : join(runDir, 'FAILED.md'),
+  }
+  const files = Object.values(paths).filter((path) => path !== null)
+  const result = { statePath: null, teamId: null, state: null, solo, judge, checks, meta, warnings, files, armDir, runDir }
+  if (options.dryRun) return { dryRun: true, ...result }
+
+  const exclusive = { encoding: 'utf8', flag: 'wx' }
+  await mkdir(armDir, { recursive: true })
+  await writeFile(paths.armSolo, jsonText(solo), exclusive)
+  if (paths.armJudge !== null) await writeFile(paths.armJudge, jsonText(judge), exclusive)
+  await mkdir(runDir, { recursive: true })
+  await writeFile(paths.runSolo, jsonText(solo), exclusive)
+  await copyFile(overlaySrc, paths.runOverlay, fsConstants.COPYFILE_EXCL)
+  await copyFile(taskSrc, paths.runTask, fsConstants.COPYFILE_EXCL)
+  if (paths.runJudge !== null) await writeFile(paths.runJudge, jsonText(judge), exclusive)
+  await writeFile(paths.meta, jsonText(meta), exclusive)
+  if (paths.failed !== null) {
+    await writeFile(paths.failed, failedMarkdown({ options, state: null, statePath: 'DSH session cache', now: nowIso }), exclusive)
+  }
+  return { dryRun: false, ...result }
+}
+
+/**
  * Archive one run. Throws on validation/preflight errors; a failed
- * switch-effect check only produces a warning, never a refusal.
+ * switch-effect check or a failing judge only produces a warning, never a refusal.
  * @param options - output of `parseCaptureArgs`.
  * @param context - `{ exec, now }` injection points for tests.
- * @returns `{ dryRun, statePath, teamId, state, checks, meta, warnings, files, armDir, runDir }`.
+ * @returns `{ dryRun, statePath, teamId, state, solo?, judge, checks, meta, warnings, files, armDir, runDir }`.
  */
 export async function captureRun(options, { exec = null, now = () => new Date().toISOString() } = {}) {
   const warnings = []
   const fixtureInfo = await stat(options.fixture).catch(() => null)
   if (fixtureInfo === null || !fixtureInfo.isDirectory()) {
     throw new Error(`fixture not found or not a directory: ${options.fixture}`)
+  }
+  const armDir = join(options.evidence, options.arm, options.seq)
+  const runDir = join(options.evidence, 'runs', options.label)
+  if (options.arm === 's') {
+    await refuseExisting([armDir, runDir], options.seq)
+    return captureSoloRun(options, { exec, now, warnings, armDir, runDir })
   }
 
   const statePath = await newestStateFile(options.fixture)
@@ -459,13 +666,7 @@ export async function captureRun(options, { exec = null, now = () => new Date().
   const teamDir = dirname(statePath)
   const teamId =
     typeof state.teamId === 'string' && state.teamId.length > 0 ? state.teamId : basename(teamDir)
-  const armDir = join(options.evidence, options.arm, options.seq)
-  const runDir = join(options.evidence, 'runs', options.label)
-  for (const existing of [armDir, runDir]) {
-    if (await pathExists(existing)) {
-      throw new Error(`refusing to overwrite: ${existing} already exists; choose a new label (for example ${options.seq}b)`)
-    }
-  }
+  await refuseExisting([armDir, runDir], options.seq)
 
   if (options.failed === null && state.phase !== 'finalized') {
     throw new Error(
@@ -477,55 +678,59 @@ export async function captureRun(options, { exec = null, now = () => new Date().
     warnings.push('state has no runId; the summarizer will skip this sample')
   }
 
-  const overlaySrc = join(options.evidence, 'overlays', ARM_OVERLAYS[options.arm])
-  const taskSrc = join(options.evidence, 'task.txt')
-  for (const required of [overlaySrc, taskSrc]) {
-    const info = await stat(required).catch(() => null)
-    if (info === null || !info.isFile()) throw new Error(`missing archive input: ${required}`)
-  }
+  const { overlaySrc, taskSrc } = await archiveInputs(options)
   const reportSrc = join(teamDir, 'report.md')
   const hasReport = await pathExists(reportSrc)
 
   const commit = await readGitHead(options.repoRoot, exec, warnings)
   const fixtureHead = await resolveFixtureHead(options.fixture, exec, warnings)
   const nowIso = now()
+  const ref = await teamRunRef(state, options.fixture, exec)
+  const judge = await judgeIfPossible({ options, source: ref === null ? null : { ref }, exec, warnings, now: nowIso })
   const checks = buildChecks(state, options.arm)
-  const meta = buildMeta({ options, state, commit, fixtureHead, checks, now: nowIso })
+  const meta = buildMeta({ options, state, commit, fixtureHead, checks, judge, now: nowIso })
 
   const armStatePath = join(armDir, '.agentteam', 'teams', safeSegment(teamId, 'team'), 'state.json')
+  const armJudgePath = judge === null ? null : join(dirname(armStatePath), 'judge.json')
   const runStatePath = join(runDir, 'state.json')
   const runOverlayPath = join(runDir, 'overlay.yml')
   const runTaskPath = join(runDir, 'task.txt')
   const runReportPath = hasReport ? join(runDir, 'report.md') : null
+  const runJudgePath = judge === null ? null : join(runDir, 'judge.json')
   const metaPath = join(runDir, 'meta.json')
   const failedPath = options.failed === null ? null : join(runDir, 'FAILED.md')
   const files = [
     armStatePath,
+    armJudgePath,
     runStatePath,
     runOverlayPath,
     runTaskPath,
-    ...(runReportPath === null ? [] : [runReportPath]),
+    runReportPath,
+    runJudgePath,
     metaPath,
-    ...(failedPath === null ? [] : [failedPath]),
-  ]
+    failedPath,
+  ].filter((path) => path !== null)
 
   if (options.dryRun) {
-    return { dryRun: true, statePath, teamId, state, checks, meta, warnings, files, armDir, runDir }
+    return { dryRun: true, statePath, teamId, state, judge, checks, meta, warnings, files, armDir, runDir }
   }
 
   const exclusiveCopy = (source, target) => copyFile(source, target, fsConstants.COPYFILE_EXCL)
+  const exclusive = { encoding: 'utf8', flag: 'wx' }
   await mkdir(dirname(armStatePath), { recursive: true })
   await exclusiveCopy(statePath, armStatePath)
+  if (armJudgePath !== null) await writeFile(armJudgePath, jsonText(judge), exclusive)
   await mkdir(runDir, { recursive: true })
   await exclusiveCopy(statePath, runStatePath)
   await exclusiveCopy(overlaySrc, runOverlayPath)
   await exclusiveCopy(taskSrc, runTaskPath)
   if (runReportPath !== null) await exclusiveCopy(reportSrc, runReportPath)
-  await writeFile(metaPath, `${JSON.stringify(meta, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' })
+  if (runJudgePath !== null) await writeFile(runJudgePath, jsonText(judge), exclusive)
+  await writeFile(metaPath, jsonText(meta), exclusive)
   if (failedPath !== null) {
-    await writeFile(failedPath, failedMarkdown({ options, state, statePath, now: nowIso }), { encoding: 'utf8', flag: 'wx' })
+    await writeFile(failedPath, failedMarkdown({ options, state, statePath, now: nowIso }), exclusive)
   }
-  return { dryRun: false, statePath, teamId, state, checks, meta, warnings, files, armDir, runDir }
+  return { dryRun: false, statePath, teamId, state, judge, checks, meta, warnings, files, armDir, runDir }
 }
 
 function show(value) {
@@ -544,7 +749,15 @@ function printChecks(checks) {
 }
 
 function summarizerHint(options) {
-  const pair = options.arm === 'c' ? ['b', 'c'] : ['a', 'b']
+  // Controls (s, p) are the baseline side: the delta reads as "what the team changes".
+  const pair =
+    options.arm === 'a' || options.arm === 'b'
+      ? ['a', 'b']
+      : options.arm === 'c'
+        ? ['b', 'c']
+        : options.arm === 's' || options.arm === 'p'
+          ? [options.arm, 'c']
+          : ['c', options.arm]
   const packageRoot = resolve(options.repoRoot, 'packages', 'agent-team-workflow')
   const base = relative(packageRoot, options.evidence).split(sep).join('/') || '.'
   const dir = (arm) => (base === '.' ? arm : `${base}/${arm}`)
@@ -561,10 +774,17 @@ async function main(argv) {
   console.log(`${result.dryRun ? 'dry run' : 'archived'} ${options.label} (arm ${options.arm})`)
   console.log(`  runId: ${result.meta.runId ?? 'n/a'}`)
   console.log(`  phase: ${result.meta.phase ?? 'n/a'}`)
-  console.log(`  source: ${result.statePath}`)
-  console.log(`  arm state: ${result.files[0]}`)
+  console.log(`  source: ${result.statePath ?? `DSH session cache (${result.solo?.sessions.length ?? 0} session(s))`}`)
+  console.log(`  arm record: ${result.files[0]}`)
   console.log(`  run dir: ${result.runDir}`)
   printChecks(result.checks)
+  if (result.judge) {
+    const { acceptance, projectTests, outOfScope } = result.judge
+    console.log(
+      `hidden judge: ${result.judge.passed ? 'PASS' : 'FAIL'} (project tests ${projectTests.passed ? 'pass' : 'fail'}, ` +
+        `hidden ${acceptance.total - acceptance.failed.length}/${acceptance.total}, out of scope ${outOfScope.length})`,
+    )
+  }
   for (const warning of result.warnings) console.warn(`warning: ${warning}`)
   const failedChecks = result.checks.filter((check) => check.ok === false)
   if (failedChecks.length > 0) {

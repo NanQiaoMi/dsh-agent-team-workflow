@@ -41,6 +41,8 @@ const META_KEYS = [
   'usageCoverageComplete',
   'notes',
   'checks',
+  'reasoningEffort',
+  'judgePassed',
 ]
 
 async function git(cwd, args) {
@@ -248,7 +250,9 @@ test('parseCaptureArgs validates the arm, label prefix, required inputs and defa
   assert.equal(defaults.failed, null)
 
   assert.throws(() => parseCaptureArgs(['--label', 'b-1', '--fixture', 'f'], { repoRoot: '/repo' }), /--arm is required/)
-  assert.throws(() => parseCaptureArgs(['--arm', 'd', '--label', 'd-1', '--fixture', 'f'], { repoRoot: '/repo' }), /--arm must be one of/)
+  assert.throws(() => parseCaptureArgs(['--arm', 'g', '--label', 'g-1', '--fixture', 'f'], { repoRoot: '/repo' }), /--arm must be one of/)
+  const leaveOneOut = parseCaptureArgs(['--arm', 'f', '--label', 'f-2', '--fixture', 'f'], { repoRoot: '/repo' })
+  assert.equal(leaveOneOut.overlay, 'overlays/arm-f-no-fanout.yml')
   assert.throws(() => parseCaptureArgs(['--arm', 'c', '--label', 'b-1', '--fixture', 'f'], { repoRoot: '/repo' }), /prefix/)
   assert.throws(() => parseCaptureArgs(['--arm', 'b', '--label', 'b-x', '--fixture', 'f'], { repoRoot: '/repo' }), /--label must match/)
   assert.throws(() => parseCaptureArgs(['--arm', 'b', '--label', 'b-1'], { repoRoot: '/repo' }), /--fixture is required/)
@@ -298,6 +302,8 @@ test('buildMeta follows the README template and keeps unknown values null', () =
   assert.equal(meta.usageCoverageComplete, true)
   assert.equal(meta.notes, null)
   assert.deepEqual(meta.checks, [{ name: 'x', expected: true, observed: true, ok: true }])
+  assert.equal(meta.reasoningEffort, null, 'no resolvedEffort recorded in the routing snapshot')
+  assert.equal(meta.judgePassed, null, 'not judged')
 
   const unknown = buildMeta({ options: { ...options, label: 'a-1', arm: 'a' }, state: { phase: 'executing' }, now: NOW })
   assert.equal(unknown.startedAt, null)
@@ -361,6 +367,31 @@ test('arm c shows the three aggressive signals; arm a shows none of them', () =>
   afterBoth.items[2].git = { worktreeCreatedAt: '2026-12-04T10:11:30.000Z' }
   const afterEarly = buildChecks(afterBoth, 'c').find((check) => check.name === 'earlyDownstreamStart/docs-api')
   assert.equal(afterEarly.observed, false)
+})
+
+test('leave-one-out arms d/e/f expect arm C with exactly one switch off', () => {
+  const checksFor = (arm, overrides) =>
+    Object.fromEntries(buildChecks(syntheticState({ arm: 'c', ...overrides }), arm).map((check) => [check.name, check]))
+  const d = checksFor('d', { early: false })
+  assert.deepEqual(
+    [d['earlyDownstreamStart/docs-api'].expected, d['autoApproveLowRisk/docs-api'].expected, d['reviewerFanout/fix-normalize'].expected],
+    [false, true, 'reviewer-2'],
+  )
+  assert.equal(d['earlyDownstreamStart/docs-api'].ok, true)
+  const e = checksFor('e', { auto: false })
+  assert.deepEqual(
+    [e['earlyDownstreamStart/docs-api'].expected, e['autoApproveLowRisk/docs-api'].expected, e['reviewerFanout/fix-normalize'].expected],
+    [true, false, 'reviewer-2'],
+  )
+  assert.equal(e['autoApproveLowRisk/docs-api'].ok, true)
+  const f = checksFor('f', { fixReviewer: 'reviewer' })
+  assert.deepEqual(
+    [f['earlyDownstreamStart/docs-api'].expected, f['autoApproveLowRisk/docs-api'].expected, f['reviewerFanout/fix-normalize'].expected],
+    [true, true, 'reviewer'],
+  )
+  assert.equal(f['reviewerFanout/fix-normalize'].ok, true)
+  const fWrong = checksFor('f', {})
+  assert.equal(fWrong['reviewerFanout/fix-normalize'].ok, false, 'a fanned-out reviewer in arm f is flagged')
 })
 
 test('capture writes the documented layout and derives meta from state and git', async () => {
