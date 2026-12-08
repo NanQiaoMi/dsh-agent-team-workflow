@@ -26,6 +26,7 @@ export { runIntegrationVerify, toIntegrationGateRecord } from './integration-gat
 export {
   autoCommitWorktreeIfSafe,
   createApprovalMergeContext,
+  findMisplacedMainCheckoutFiles,
   getWorktreeDiffSummary,
   worktreeHeadReader,
 } from './worktree-diff.js'
@@ -337,11 +338,17 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
     diagnostics: state.settings?.structuredFailureDiagnostics !== false,
   })
   if (merged.ok !== true) {
-    if (typeof merged.error === 'string' && /nothing to commit/i.test(merged.error)) {
+    if (
+      typeof merged.error === 'string' &&
+      /nothing to commit|no changes added to commit|nothing added to commit/i.test(merged.error)
+    ) {
       // Worktree had no new changes; treat as merged cleanly
     } else {
-      await recordWorktreeMergeError(merged.error)
-      return { ok: false, error: merged.error, conflict: true }
+      const dirtyRoot = /(?:local changes to the following files would be overwritten|commit your changes or stash them before you (?:switch|merge))/i.test(
+        merged.error ?? '',
+      )
+      await recordWorktreeMergeError(merged.error, { worktreeMergeDirtyRoot: dirtyRoot || null })
+      return { ok: false, error: merged.error, conflict: true, ...(dirtyRoot ? { dirtyRoot: true } : {}) }
     }
   }
 
@@ -357,6 +364,7 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
         worktreeMergeSha: mergeSha,
         worktreeMergeMethod: 'squash',
         worktreeMergeError: null,
+        worktreeMergeDirtyRoot: null,
         worktreeConflictedFiles: null,
         ...(presynced ? { worktreePresyncedAt: mergedAt, worktreePresyncSha: presyncSha } : {}),
       }
@@ -379,7 +387,7 @@ export async function autoMergeApprovedWorktree({ cwd, state, itemId, agent, sto
   })
 
   repoContext.branch = state.git.branch
-  repoContext.runHeadSha = mergeSha
+  if (mergeSha !== null) repoContext.runHeadSha = mergeSha
   return { ok: true, itemId: item.id, mergedAt, presynced, headSha: mergeSha }
 }
 

@@ -8,7 +8,7 @@ import { reviewRequestMessageWithHead } from '../protocol.js'
 import { classifyDiffRisk } from '../review-policy.js'
 import { runHostVerifyIfEnabled } from '../host-verify.js'
 import * as W from '../workflow.js'
-import { autoCommitWorktreeIfSafe, worktreeHeadReader } from '../worktree-manager.js'
+import { autoCommitWorktreeIfSafe, findMisplacedMainCheckoutFiles, worktreeHeadReader } from '../worktree-manager.js'
 import { mergeAndProvisionAfterApproval } from '../review-merge.js'
 import {
   assertRoleAllowed,
@@ -133,6 +133,21 @@ export function buildDomainTools({ ctx, roster, settings, store, orchestrator, t
               if (normalized.length > 0 && !files.includes(normalized)) {
                 files.push(normalized)
               }
+            }
+          }
+          if (
+            autoCommit?.ok !== false &&
+            autoCommit?.clean === true &&
+            snapshotSettings.preReportCheck !== false &&
+            !args.deviation &&
+            files.length > 0 &&
+            targetItem.git?.worktreePath
+          ) {
+            const misplaced = await findMisplacedMainCheckoutFiles({ cwd, item: targetItem, reportedFiles: files })
+            if (misplaced.length > 0) {
+              throw new Error(
+                `team_flow_report rejected: item "${targetItem.id}" has an isolated worktree (${targetItem.git.worktree ?? targetItem.git.worktreePath}), but edits (${misplaced.slice(0, 8).join(', ')}) were modified in the main checkout instead of the item worktree (worktree branch has 0 commits). Apply your changes inside ${targetItem.git.worktree ?? targetItem.git.worktreePath} and restore the main checkout before reporting, or explain in "deviation".`,
+              )
             }
           }
           hostVerified = await runHostVerifyIfEnabled({

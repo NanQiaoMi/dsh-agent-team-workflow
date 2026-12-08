@@ -57,12 +57,19 @@ async function sweepStaleTmp(dir, removed, cutoff, base = dir, depth = 0) {
   }
 }
 
+const DIRTY_ROOT_MERGE_RE =
+  /(?:local changes to the following files would be overwritten|commit your changes or stash them before you (?:switch|merge))/i
+
 /**
  * The wake message for an item whose worktree auto-merge conflicted.
  * Names the conflicted files (bounded to 8) so the owner does not have to
  * rediscover them from `git status` (PR-7).
  */
 export function worktreeConflictMessage(item, runBranch) {
+  const mergeError = item?.git?.worktreeMergeError ?? ''
+  if (item?.git?.worktreeMergeDirtyRoot === true || DIRTY_ROOT_MERGE_RE.test(mergeError)) {
+    return `[AUTO_DISPATCH] Task ${item.id} "${item.subject}" is APPROVED, but uncommitted local changes in the main checkout (branch "${runBranch ?? ''}") blocked auto-merge of item ${item.id}.\nError: ${mergeError}\nAction required: Lead should inspect the main checkout and clean, commit, or relocate uncommitted main-checkout edits so "${item.id}" can merge cleanly.`
+  }
   const files = Array.isArray(item?.git?.worktreeConflictedFiles) ? item.git.worktreeConflictedFiles.filter((file) => typeof file === 'string' && file.length > 0) : []
   const filesLine = files.length > 0
     ? `\nConflicted files: ${files.slice(0, 8).join(', ')}${files.length > 8 ? ` (+${files.length - 8} more)` : ''}`
